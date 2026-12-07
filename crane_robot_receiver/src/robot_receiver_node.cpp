@@ -308,8 +308,9 @@ public:
       std::string ip = std::format("{}.{}", ip_base, i + ip_offset);
       int port = port_base + i;
       try {
-        receivers.push_back(std::make_shared<RobotFeedbackReceiver>(
-          asio_ctx_.io_context, ip, port, i, feedback_format));
+        receivers.push_back(
+          std::make_shared<RobotFeedbackReceiver>(
+            asio_ctx_.io_context, ip, port, i, feedback_format));
       } catch (const std::exception & e) {
         RCLCPP_WARN(
           get_logger(), "Failed to listen on %s:%d for robot %d: %s", ip.c_str(), port, i,

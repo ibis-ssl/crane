@@ -184,8 +184,8 @@ inline auto validateLegacyPayload(const BufferT & buffer) -> bool
 // buffer.size() をパケット長と見なしてはならない。
 template <typename BufferT>
 inline auto validatePacket(
-  const BufferT & buffer, size_t received_size,
-  FeedbackFormat format = FeedbackFormat::Common) -> PacketValidationResult
+  const BufferT & buffer, size_t received_size, FeedbackFormat format = FeedbackFormat::Common)
+  -> PacketValidationResult
 {
   PacketValidationResult result;
   result.size_valid = received_size == PACKET_SIZE && buffer.size() >= PACKET_SIZE;
@@ -387,8 +387,8 @@ inline auto decodeLegacyPacket(const std::vector<char> & buf, rclcpp::Time stamp
 
 // validatePacket が受理したパケットに対して使用する。
 inline auto decodePacket(
-  const std::vector<char> & buf, rclcpp::Time stamp,
-  FeedbackFormat format = FeedbackFormat::Common) -> RobotFeedback
+  const std::vector<char> & buf, rclcpp::Time stamp, FeedbackFormat format = FeedbackFormat::Common)
+  -> RobotFeedback
 {
   if (format == FeedbackFormat::Legacy) {
     return decodeLegacyPacket(buf, stamp);
