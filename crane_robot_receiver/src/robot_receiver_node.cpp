@@ -18,6 +18,7 @@
 #include <mutex>
 #include <optional>
 #include <rclcpp/rclcpp.hpp>
+#include <stdexcept>
 #include <thread>
 
 namespace asio = boost::asio;
@@ -31,8 +32,10 @@ public:
   // 以前は port - 50100 と直書きしており、port_base パラメータを変更すると
   // robot_id が丸ごとずれていた（port_base=50800 なら robot_id が 700 台になる）。
   RobotFeedbackReceiver(
-    asio::io_context & io_ctx, const std::string & host, const int port, const int robot_id)
+    asio::io_context & io_ctx, const std::string & host, const int port, const int robot_id,
+    protocol::FeedbackFormat feedback_format)
   : robot_id(robot_id),
+    feedback_format_(feedback_format),
     async_receiver_(
       std::make_unique<crane::AsyncUdpReceiver>(io_ctx, host, port, protocol::BUFFER_SIZE)),
     clock(RCL_ROS_TIME)
@@ -48,7 +51,7 @@ public:
     std::lock_guard<std::mutex> lock(mutex_);
     // 検証条件は protocol::validatePacket に一本化する。
     // ここに独自の検証を足すと、ヘッダ側の定義と乖離したまま両方が生き残る。
-    const auto validation = protocol::validatePacket(buf, size);
+    const auto validation = protocol::validatePacket(buf, size, feedback_format_);
     if (!validation.size_valid) {
       ++size_mismatch_count_;
       ++invalid_packet_count_;
@@ -59,13 +62,18 @@ public:
       ++invalid_packet_count_;
       return;
     }
-    if (!validation.crc_valid) {
+    if (feedback_format_ == protocol::FeedbackFormat::Common && !validation.crc_valid) {
       ++crc_error_count_;
       ++invalid_packet_count_;
       return;
     }
 
-    RobotFeedback new_packet = parseBuffer(buf, stamp);
+    if (!validation.valid()) {
+      ++invalid_packet_count_;
+      return;
+    }
+
+    RobotFeedback new_packet = protocol::decodePacket(buf, stamp, feedback_format_);
     updateCounterStatsLocked(new_packet.counter);
     ++valid_packet_count_;
     packet_queue_.push_back(new_packet);
@@ -192,84 +200,6 @@ public:
   const int robot_id;
 
 private:
-  auto parseBuffer(const std::vector<char> & buf, rclcpp::Time stamp) -> RobotFeedback
-  {
-    RobotFeedback feedback;
-    feedback.received_stamp = stamp;
-
-    // 基本情報
-    feedback.counter = protocol::readByte(buf, protocol::offset::COUNTER);
-    feedback.yaw_angle = protocol::readFloat(buf, protocol::offset::YAW_ANGLE);
-    feedback.voltage[0] = protocol::readFloat(buf, protocol::offset::VOLTAGE_0);
-
-    // ボール検出
-    feedback.ball_detection[0] = protocol::readByte(buf, protocol::offset::BALL_DETECTION_0);
-    feedback.ball_detection[1] = protocol::readByte(buf, protocol::offset::BALL_DETECTION_1);
-    feedback.ball_detection[2] = protocol::readByte(buf, protocol::offset::BALL_DETECTION_2);
-    feedback.kick_state =
-      protocol::readByte(buf, protocol::offset::KICK_STATE) * protocol::KICK_STATE_SCALE;
-
-    // エラー情報
-    feedback.error_id = protocol::readUint16(buf, protocol::offset::ERROR_ID);
-    feedback.error_info = protocol::readUint16(buf, protocol::offset::ERROR_INFO);
-    feedback.error_value = protocol::readFloat(buf, protocol::offset::ERROR_VALUE);
-
-    // モーター電流
-    for (int i = 0; i < 4; ++i) {
-      feedback.motor_current[i] = protocol::readByte(buf, protocol::offset::MOTOR_CURRENT_0 + i) /
-                                  protocol::MOTOR_CURRENT_SCALE;
-    }
-
-    // 温度
-    // RobotFeedback.msg の TEMP_* の並び（モーター 4、FET、コイル 2）に合わせる
-    for (int i = 0; i < 4; ++i) {
-      feedback.temperature[i] = protocol::readByte(buf, protocol::offset::TEMP_MOTOR_0 + i);
-    }
-    feedback.temperature[4] = protocol::readByte(buf, protocol::offset::TEMP_FET);
-    feedback.temperature[5] = protocol::readByte(buf, protocol::offset::TEMP_COIL_0);
-    feedback.temperature[6] = protocol::readByte(buf, protocol::offset::TEMP_COIL_1);
-
-    // 角度と電圧
-    feedback.diff_angle = protocol::readFloat(buf, protocol::offset::DIFF_ANGLE);
-    feedback.voltage[1] = protocol::readFloat(buf, protocol::offset::VOLTAGE_1);
-
-    // オドメトリ
-    feedback.odom[0] = protocol::readFloat(buf, protocol::offset::ODOM_X);
-    feedback.odom[1] = protocol::readFloat(buf, protocol::offset::ODOM_Y);
-    feedback.odom_speed[0] = protocol::readFloat(buf, protocol::offset::ODOM_SPEED_X);
-    feedback.odom_speed[1] = protocol::readFloat(buf, protocol::offset::ODOM_SPEED_Y);
-
-    // マウスセンサー
-    feedback.mouse_odom[0] = protocol::readFloat(buf, protocol::offset::MOUSE_ODOM_X);
-    feedback.mouse_odom[1] = protocol::readFloat(buf, protocol::offset::MOUSE_ODOM_Y);
-    feedback.mouse_vel[0] = protocol::readFloat(buf, protocol::offset::MOUSE_VEL_X);
-    feedback.mouse_vel[1] = protocol::readFloat(buf, protocol::offset::MOUSE_VEL_Y);
-
-    // RobotFeedback.msg の VALUES_* の並び
-    const std::array<int, 14> values_offsets = {
-      protocol::offset::MOUSE_ODOM_X,
-      protocol::offset::MOUSE_ODOM_Y,
-      protocol::offset::MOUSE_VEL_X,
-      protocol::offset::MOUSE_VEL_Y,
-      protocol::offset::OUTPUT_VEL_X,
-      protocol::offset::OUTPUT_VEL_Y,
-      protocol::offset::MOTOR_FEEDBACK_0,
-      protocol::offset::MOTOR_FEEDBACK_0 + protocol::FLOAT_SIZE,
-      protocol::offset::MOTOR_FEEDBACK_0 + 2 * protocol::FLOAT_SIZE,
-      protocol::offset::MOTOR_FEEDBACK_0 + 3 * protocol::FLOAT_SIZE,
-      protocol::offset::LOCAL_ODOM_SPEED_MVF_X,
-      protocol::offset::LOCAL_ODOM_SPEED_MVF_Y,
-      protocol::offset::LOCAL_ODOM_SPEED_MVF_W,
-      protocol::offset::MOUSE_QUALITY,
-    };
-    feedback.values.reserve(values_offsets.size());
-    for (const int values_offset : values_offsets) {
-      feedback.values.push_back(protocol::readFloat(buf, values_offset));
-    }
-
-    return feedback;
-  }
-
   void updateCounterStatsLocked(uint8_t counter)
   {
     if (has_last_counter_) {
@@ -327,6 +257,7 @@ private:
     return {mean, min_val, max_val, std::sqrt(var / static_cast<float>(n))};
   }
 
+  const protocol::FeedbackFormat feedback_format_;
   std::unique_ptr<crane::AsyncUdpReceiver> async_receiver_;
   std::mutex mutex_;
   std::vector<RobotFeedback> packet_queue_;
@@ -359,14 +290,26 @@ public:
     int port_base = crane::get_or_declare_parameter(this, "port_base", 50100);
     int ip_offset = crane::get_or_declare_parameter(this, "ip_octet_offset", 100);
 
-    RCLCPP_INFO(get_logger(), "Listening for robot feedbacks (max_robot_id: %d)", max_robot_id);
+    rcl_interfaces::msg::ParameterDescriptor format_descriptor;
+    format_descriptor.read_only = true;
+    format_descriptor.description = "Robot feedback wire format: common or legacy";
+    const auto format_name =
+      declare_parameter<std::string>("feedback_format", "common", format_descriptor);
+    if (format_name != "common" && format_name != "legacy") {
+      throw std::invalid_argument("feedback_format must be 'common' or 'legacy'");
+    }
+    const auto feedback_format =
+      format_name == "legacy" ? protocol::FeedbackFormat::Legacy : protocol::FeedbackFormat::Common;
+    RCLCPP_INFO(
+      get_logger(), "Listening for robot feedbacks (max_robot_id: %d, feedback_format: %s)",
+      max_robot_id, format_name.c_str());
 
     for (int i = 0; i <= max_robot_id; i++) {
       std::string ip = std::format("{}.{}", ip_base, i + ip_offset);
       int port = port_base + i;
       try {
-        receivers.push_back(
-          std::make_shared<RobotFeedbackReceiver>(asio_ctx_.io_context, ip, port, i));
+        receivers.push_back(std::make_shared<RobotFeedbackReceiver>(
+          asio_ctx_.io_context, ip, port, i, feedback_format));
       } catch (const std::exception & e) {
         RCLCPP_WARN(
           get_logger(), "Failed to listen on %s:%d for robot %d: %s", ip.c_str(), port, i,
