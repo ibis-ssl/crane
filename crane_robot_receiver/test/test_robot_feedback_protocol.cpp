@@ -267,7 +267,7 @@ TEST(RobotFeedbackProtocolTest, LegacyFeedbackRequiresSimulation)
   EXPECT_EQ(protocol::feedbackFormatForMode("legacy", true), FeedbackFormat::Legacy);
 }
 
-TEST(RobotFeedbackProtocolTest, KickStateMustFitAfterScaling)
+TEST(RobotFeedbackProtocolTest, LegacyKickStateMustFitAfterScaling)
 {
   auto common = makeValidPacket();
   auto legacy = makeLegacyPacket();
@@ -285,7 +285,7 @@ TEST(RobotFeedbackProtocolTest, KickStateMustFitAfterScaling)
   finalizeCrc(common);
   const auto common_result = protocol::validatePacket(common, common.size());
   EXPECT_TRUE(common_result.crc_valid);
-  EXPECT_FALSE(common_result.valid());
+  EXPECT_TRUE(common_result.valid());
   EXPECT_FALSE(
     protocol::validatePacket(legacy, protocol::PACKET_SIZE, protocol::FeedbackFormat::Legacy)
       .valid());
@@ -301,7 +301,8 @@ TEST(RobotFeedbackAggregationTest, FiniteExtremesStayFiniteWhenAveraged)
   packets[0].yaw_angle = 179.0f;
   packets[1].yaw_angle = -179.0f;
 
-  const auto result = crane::robot_receiver::aggregateFeedback(packets);
+  const auto result =
+    crane::robot_receiver::aggregateFeedback(packets, protocol::FeedbackFormat::Legacy);
   ASSERT_TRUE(result);
   EXPECT_EQ(result->odom, packet.odom);
   EXPECT_EQ(result->odom_speed, packet.odom_speed);
@@ -311,15 +312,24 @@ TEST(RobotFeedbackAggregationTest, FiniteExtremesStayFiniteWhenAveraged)
   EXPECT_FLOAT_EQ(std::abs(result->yaw_angle), 180.0f);
 }
 
-TEST(RobotFeedbackAggregationTest, RejectsNonFiniteOutput)
+TEST(RobotFeedbackAggregationTest, OnlyLegacyRejectsNonFiniteOutput)
 {
   std::array<crane::robot_receiver::RobotFeedback, 1> packets;
-  ASSERT_TRUE(crane::robot_receiver::aggregateFeedback(packets));
+  ASSERT_TRUE(crane::robot_receiver::aggregateFeedback(packets, protocol::FeedbackFormat::Legacy));
   auto & packet = packets.front();
   packet.voltage[0] = std::numeric_limits<float>::infinity();
-  EXPECT_FALSE(crane::robot_receiver::aggregateFeedback(packets));
+  EXPECT_FALSE(crane::robot_receiver::aggregateFeedback(packets, protocol::FeedbackFormat::Legacy));
 
   packet.voltage[0] = 0.0f;
   packet.values = {std::numeric_limits<float>::quiet_NaN()};
-  EXPECT_FALSE(crane::robot_receiver::aggregateFeedback(packets));
+  packet.odom = {1.0f, 2.0f};
+  packet.voltage = {24.0f, 200.0f};
+  EXPECT_FALSE(crane::robot_receiver::aggregateFeedback(packets, protocol::FeedbackFormat::Legacy));
+
+  const auto common =
+    crane::robot_receiver::aggregateFeedback(packets, protocol::FeedbackFormat::Common);
+  ASSERT_TRUE(common);
+  EXPECT_TRUE(std::isnan(common->values.front()));
+  EXPECT_EQ(common->odom, packet.odom);
+  EXPECT_EQ(common->voltage, packet.voltage);
 }

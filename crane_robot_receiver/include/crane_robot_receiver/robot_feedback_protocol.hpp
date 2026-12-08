@@ -148,11 +148,10 @@ struct PacketValidationResult
   bool sync_valid = false;
   bool crc_valid = false;
   bool legacy_valid = false;
-  bool kick_state_valid = false;
 
   [[nodiscard]] auto valid() const -> bool
   {
-    return size_valid && sync_valid && kick_state_valid && (crc_valid || legacy_valid);
+    return size_valid && sync_valid && (crc_valid || legacy_valid);
   }
 };
 
@@ -179,6 +178,11 @@ inline auto validateLegacyPayload(const BufferT & buffer) -> bool
 
   // シミュレーションの座標や速度の範囲は制限せず、非有限値だけを拒否する。
   namespace legacy = legacy_offset;
+  if (
+    readRawByte(buffer, legacy::KICK_STATE) >
+    std::numeric_limits<uint8_t>::max() / KICK_STATE_SCALE) {
+    return false;
+  }
   constexpr std::array scalar_offsets{
     legacy::YAW_ANGLE,  legacy::VOLTAGE_0,    legacy::ERROR_VALUE,
     legacy::DIFF_ANGLE, legacy::VOLTAGE_1,    legacy::ODOM_X,
@@ -213,10 +217,6 @@ inline auto validatePacket(
 
   result.sync_valid = readRawByte(buffer, offset::SYNC_0) == SYNC_0_VALUE &&
                       readRawByte(buffer, offset::SYNC_1) == SYNC_1_VALUE;
-  const int kick_state_offset =
-    format == FeedbackFormat::Legacy ? legacy_offset::KICK_STATE : offset::KICK_STATE;
-  result.kick_state_valid = readRawByte(buffer, kick_state_offset) <=
-                            std::numeric_limits<uint8_t>::max() / KICK_STATE_SCALE;
   if (format == FeedbackFormat::Legacy) {
     result.legacy_valid = result.sync_valid && validateLegacyPayload(buffer);
     return result;

@@ -94,7 +94,7 @@ public:
       return last_output_;
     }
 
-    auto result = crane::robot_receiver::aggregateFeedback(packet_queue_);
+    auto result = crane::robot_receiver::aggregateFeedback(packet_queue_, feedback_format_);
     packet_queue_.clear();
     if (result) {
       applyPacketStatsLocked(*result);

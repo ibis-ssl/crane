@@ -17,7 +17,8 @@
 
 namespace crane::robot_receiver
 {
-inline auto aggregateFeedback(std::span<const RobotFeedback> packets)
+inline auto aggregateFeedback(
+  std::span<const RobotFeedback> packets, protocol::FeedbackFormat format)
   -> std::optional<RobotFeedback>
 {
   if (packets.empty()) {
@@ -84,17 +85,19 @@ inline auto aggregateFeedback(std::span<const RobotFeedback> packets)
     result.voltage[i] = sum_voltage[i] / n;
   }
 
-  const auto is_finite = [](float value) { return std::isfinite(value); };
-  if (
-    !is_finite(result.yaw_angle) || !is_finite(result.diff_angle) ||
-    !is_finite(result.error_value) || !std::ranges::all_of(result.values, is_finite) ||
-    !std::ranges::all_of(result.motor_current, is_finite) ||
-    !std::ranges::all_of(result.odom, is_finite) ||
-    !std::ranges::all_of(result.odom_speed, is_finite) ||
-    !std::ranges::all_of(result.mouse_odom, is_finite) ||
-    !std::ranges::all_of(result.mouse_vel, is_finite) ||
-    !std::ranges::all_of(result.voltage, is_finite)) {
-    return std::nullopt;
+  if (format == protocol::FeedbackFormat::Legacy) {
+    const auto is_finite = [](float value) { return std::isfinite(value); };
+    if (
+      !is_finite(result.yaw_angle) || !is_finite(result.diff_angle) ||
+      !is_finite(result.error_value) || !std::ranges::all_of(result.values, is_finite) ||
+      !std::ranges::all_of(result.motor_current, is_finite) ||
+      !std::ranges::all_of(result.odom, is_finite) ||
+      !std::ranges::all_of(result.odom_speed, is_finite) ||
+      !std::ranges::all_of(result.mouse_odom, is_finite) ||
+      !std::ranges::all_of(result.mouse_vel, is_finite) ||
+      !std::ranges::all_of(result.voltage, is_finite)) {
+      return std::nullopt;
+    }
   }
   return result;
 }
