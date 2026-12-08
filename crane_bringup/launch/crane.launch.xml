@@ -25,6 +25,11 @@ limitations under the License.
   <arg name="team" default="ibis" description="チーム名"/>
   <arg name="sim" default="true" description="シミュレータフラグ（true: シミュレーション, false: 実機）"/>
   <arg name="feedback_format" default="common" description="ロボット通信形式 (common または旧 cm4_sim 用の legacy)"/>
+  <!-- 実機モードの形式をネットワークノードの起動前に検証する。 -->
+  <group unless="$(var sim)">
+    <let name="feedback_format" if="$(equals $(var feedback_format) legacy)"
+         value="$(eval &quot;int('feedback_format:=legacy requires sim:=true')&quot;)"/>
+  </group>
   <arg name="planner" default="rvo2" description="局所経路計画アルゴリズム (rvo2 または visibility_graph)"/>
   <arg name="team_color" default="YELLOW" description="Referee受信前の初期チーム色 (YELLOW または BLUE)"/>
 
@@ -199,6 +204,7 @@ limitations under the License.
   </node>
 
   <node pkg="crane_robot_receiver" exec="robot_receiver_node" output="screen" respawn="true">
+    <param name="sim_mode" value="$(var sim)"/>
     <param name="feedback_format" value="$(var feedback_format)"/>
     <param name="max_robot_id" value="11"/>
   </node>

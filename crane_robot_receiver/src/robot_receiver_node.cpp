@@ -4,13 +4,12 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
-#include <array>
 #include <boost/asio.hpp>
 #include <cmath>
 #include <crane_comm/unicast.hpp>
 #include <crane_msgs/msg/robot_feedback.hpp>
 #include <crane_msgs/msg/robot_feedback_array.hpp>
-#include <crane_robot_receiver/robot_feedback_protocol.hpp>
+#include <crane_robot_receiver/robot_feedback_aggregation.hpp>
 #include <crane_utils/parameter.hpp>
 #include <deque>
 #include <format>
@@ -37,7 +36,11 @@ public:
   : robot_id(robot_id),
     feedback_format_(feedback_format),
     async_receiver_(
-      std::make_unique<crane::AsyncUdpReceiver>(io_ctx, host, port, protocol::BUFFER_SIZE)),
+      std::make_unique<crane::AsyncUdpReceiver>(
+        io_ctx, host, port, protocol::BUFFER_SIZE,
+        feedback_format == protocol::FeedbackFormat::Legacy
+          ? std::optional{asio::ip::address_v4::loopback()}
+          : std::nullopt)),
     clock(RCL_ROS_TIME)
   {
     async_receiver_->startReceive(
@@ -91,70 +94,12 @@ public:
       return last_output_;
     }
 
-    // キュー内の全パケットを平均して出力
-    const auto & latest = packet_queue_.back();
-    RobotFeedback result;
-
-    // 離散値: 最新パケットの値を採用
-    result.received_stamp = latest.received_stamp;
-    result.counter = latest.counter;
-    result.kick_state = latest.kick_state;
-    result.error_id = latest.error_id;
-    result.error_info = latest.error_info;
-    result.error_value = latest.error_value;
-    result.ball_sensor = latest.ball_sensor;
-    result.values = latest.values;
-    std::copy(
-      std::begin(latest.ball_detection), std::end(latest.ball_detection),
-      std::begin(result.ball_detection));
-    std::copy(
-      std::begin(latest.temperature), std::end(latest.temperature), std::begin(result.temperature));
-
-    // 連続値: 算術平均
-    const float n = static_cast<float>(packet_queue_.size());
-    // 角度は算術平均してはならない。実機の yaw_deg は ICM20602_normAngle() で
-    // [-180, 180) に折り返されて送られてくるため、179.9 と -179.9 の算術平均は
-    // 0 になるが、正しい平均は 180 である（真値と 180 度ずれる）。
-    // 単位ベクトルの平均から atan2 で戻す円周平均を使う。
-    // diff_angle も実機側で yaw_deg - vision_theta の生の差として送られ、
-    // 折り返しの影響を受けるため同様に扱う。
-    double sum_yaw_sin = 0.0, sum_yaw_cos = 0.0;
-    double sum_diff_sin = 0.0, sum_diff_cos = 0.0;
-    float sum_motor[4] = {};
-    std::array<float, 2> sum_odom = {}, sum_odom_speed = {}, sum_mouse_odom = {},
-                         sum_mouse_vel = {}, sum_voltage = {};
-    for (const auto & p : packet_queue_) {
-      const double yaw_rad = p.yaw_angle * M_PI / 180.0;
-      sum_yaw_sin += std::sin(yaw_rad);
-      sum_yaw_cos += std::cos(yaw_rad);
-      const double diff_rad = p.diff_angle * M_PI / 180.0;
-      sum_diff_sin += std::sin(diff_rad);
-      sum_diff_cos += std::cos(diff_rad);
-      for (int i = 0; i < 4; ++i) sum_motor[i] += p.motor_current[i];
-      for (int i = 0; i < 2; ++i) {
-        sum_odom[i] += p.odom[i];
-        sum_odom_speed[i] += p.odom_speed[i];
-        sum_mouse_odom[i] += p.mouse_odom[i];
-        sum_mouse_vel[i] += p.mouse_vel[i];
-        sum_voltage[i] += p.voltage[i];
-      }
-    }
-    // 全ベクトルが打ち消し合う縮退時は atan2(0, 0) = 0 になるが、
-    // 単一ロボットの短い窓ではばらつきが小さいため実運用では起きない。
-    result.yaw_angle = static_cast<float>(std::atan2(sum_yaw_sin, sum_yaw_cos) * 180.0 / M_PI);
-    result.diff_angle = static_cast<float>(std::atan2(sum_diff_sin, sum_diff_cos) * 180.0 / M_PI);
-    for (int i = 0; i < 4; ++i) result.motor_current[i] = sum_motor[i] / n;
-    for (int i = 0; i < 2; ++i) {
-      result.odom[i] = sum_odom[i] / n;
-      result.odom_speed[i] = sum_odom_speed[i] / n;
-      result.mouse_odom[i] = sum_mouse_odom[i] / n;
-      result.mouse_vel[i] = sum_mouse_vel[i] / n;
-      result.voltage[i] = sum_voltage[i] / n;
-    }
-
-    applyPacketStatsLocked(result);
+    auto result = crane::robot_receiver::aggregateFeedback(packet_queue_);
     packet_queue_.clear();
-    last_output_ = result;
+    if (result) {
+      applyPacketStatsLocked(*result);
+      last_output_ = std::move(result);
+    }
     return last_output_;
   }
 
@@ -283,11 +228,8 @@ public:
   explicit RobotReceiverNode(const rclcpp::NodeOptions & options = rclcpp::NodeOptions())
   : rclcpp::Node("robot_receiver_node", options), clock(RCL_ROS_TIME)
   {
-    publisher = create_publisher<crane_msgs::msg::RobotFeedbackArray>("/robot_feedback", 10);
-
     int max_robot_id = crane::get_or_declare_parameter(this, "max_robot_id", 15);
     std::string ip_base = crane::get_or_declare_parameter(this, "multicast_ip_base", "224.5.20");
-    int port_base = crane::get_or_declare_parameter(this, "port_base", 50100);
     int ip_offset = crane::get_or_declare_parameter(this, "ip_octet_offset", 100);
 
     rcl_interfaces::msg::ParameterDescriptor format_descriptor;
@@ -295,11 +237,19 @@ public:
     format_descriptor.description = "Robot feedback wire format: common or legacy";
     const auto format_name =
       declare_parameter<std::string>("feedback_format", "common", format_descriptor);
-    if (format_name != "common" && format_name != "legacy") {
-      throw std::invalid_argument("feedback_format must be 'common' or 'legacy'");
+    format_descriptor.description = "Allow simulator-only feedback formats";
+    const bool sim_mode = declare_parameter<bool>("sim_mode", false, format_descriptor);
+    const auto feedback_format = protocol::feedbackFormatForMode(format_name, sim_mode);
+    const bool legacy = feedback_format == protocol::FeedbackFormat::Legacy;
+    const int port_base = crane::get_or_declare_parameter(
+      this, "port_base", legacy ? protocol::LEGACY_PORT_BASE : 50100);
+    if (
+      legacy &&
+      (port_base != protocol::LEGACY_PORT_BASE || max_robot_id < 0 || max_robot_id > 15)) {
+      throw std::invalid_argument(
+        "legacy feedback requires port_base=50800 and max_robot_id in [0, 15]");
     }
-    const auto feedback_format =
-      format_name == "legacy" ? protocol::FeedbackFormat::Legacy : protocol::FeedbackFormat::Common;
+    publisher = create_publisher<crane_msgs::msg::RobotFeedbackArray>("/robot_feedback", 10);
     RCLCPP_INFO(
       get_logger(), "Listening for robot feedbacks (max_robot_id: %d, feedback_format: %s)",
       max_robot_id, format_name.c_str());
@@ -312,6 +262,9 @@ public:
           std::make_shared<RobotFeedbackReceiver>(
             asio_ctx_.io_context, ip, port, i, feedback_format));
       } catch (const std::exception & e) {
+        if (legacy) {
+          throw;
+        }
         RCLCPP_WARN(
           get_logger(), "Failed to listen on %s:%d for robot %d: %s", ip.c_str(), port, i,
           e.what());

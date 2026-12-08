@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#include "crane_robot_receiver/robot_feedback_protocol.hpp"
+#include "crane_robot_receiver/robot_feedback_aggregation.hpp"
 
 namespace protocol = crane::robot_receiver::protocol;
 
@@ -256,4 +256,70 @@ TEST(RobotFeedbackProtocolTest, LegacyAndCommonDecodeToTheSameFeedbackFields)
   EXPECT_EQ(a.mouse_vel, b.mouse_vel);
   ASSERT_EQ(b.values.size(), 14U);
   EXPECT_EQ(a.values, b.values);
+}
+
+TEST(RobotFeedbackProtocolTest, LegacyFeedbackRequiresSimulation)
+{
+  using protocol::FeedbackFormat;
+  EXPECT_EQ(protocol::feedbackFormatForMode("common", false), FeedbackFormat::Common);
+  EXPECT_EQ(protocol::feedbackFormatForMode("common", true), FeedbackFormat::Common);
+  EXPECT_THROW(protocol::feedbackFormatForMode("legacy", false), std::invalid_argument);
+  EXPECT_EQ(protocol::feedbackFormatForMode("legacy", true), FeedbackFormat::Legacy);
+}
+
+TEST(RobotFeedbackProtocolTest, KickStateMustFitAfterScaling)
+{
+  auto common = makeValidPacket();
+  auto legacy = makeLegacyPacket();
+
+  common[protocol::offset::KICK_STATE] = 25;
+  legacy[protocol::legacy_offset::KICK_STATE] = 25;
+  finalizeCrc(common);
+  ASSERT_TRUE(protocol::validatePacket(common, common.size()).valid());
+  ASSERT_TRUE(
+    protocol::validatePacket(legacy, protocol::PACKET_SIZE, protocol::FeedbackFormat::Legacy)
+      .valid());
+
+  common[protocol::offset::KICK_STATE] = 26;
+  legacy[protocol::legacy_offset::KICK_STATE] = 26;
+  finalizeCrc(common);
+  const auto common_result = protocol::validatePacket(common, common.size());
+  EXPECT_TRUE(common_result.crc_valid);
+  EXPECT_FALSE(common_result.valid());
+  EXPECT_FALSE(
+    protocol::validatePacket(legacy, protocol::PACKET_SIZE, protocol::FeedbackFormat::Legacy)
+      .valid());
+}
+
+TEST(RobotFeedbackAggregationTest, FiniteExtremesStayFiniteWhenAveraged)
+{
+  crane::robot_receiver::RobotFeedback packet;
+  const float maximum = std::numeric_limits<float>::max();
+  packet.odom = {maximum, -maximum};
+  packet.odom_speed = packet.mouse_odom = packet.mouse_vel = packet.voltage = packet.odom;
+  std::array packets{packet, packet};
+  packets[0].yaw_angle = 179.0f;
+  packets[1].yaw_angle = -179.0f;
+
+  const auto result = crane::robot_receiver::aggregateFeedback(packets);
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->odom, packet.odom);
+  EXPECT_EQ(result->odom_speed, packet.odom_speed);
+  EXPECT_EQ(result->mouse_odom, packet.mouse_odom);
+  EXPECT_EQ(result->mouse_vel, packet.mouse_vel);
+  EXPECT_EQ(result->voltage, packet.voltage);
+  EXPECT_FLOAT_EQ(std::abs(result->yaw_angle), 180.0f);
+}
+
+TEST(RobotFeedbackAggregationTest, RejectsNonFiniteOutput)
+{
+  std::array<crane::robot_receiver::RobotFeedback, 1> packets;
+  ASSERT_TRUE(crane::robot_receiver::aggregateFeedback(packets));
+  auto & packet = packets.front();
+  packet.voltage[0] = std::numeric_limits<float>::infinity();
+  EXPECT_FALSE(crane::robot_receiver::aggregateFeedback(packets));
+
+  packet.voltage[0] = 0.0f;
+  packet.values = {std::numeric_limits<float>::quiet_NaN()};
+  EXPECT_FALSE(crane::robot_receiver::aggregateFeedback(packets));
 }

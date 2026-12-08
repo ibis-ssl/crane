@@ -11,7 +11,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <rclcpp/time.hpp>
+#include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace crane::robot_receiver
@@ -103,6 +106,20 @@ constexpr int VALUES_COUNT = 14;
 
 enum class FeedbackFormat { Common, Legacy };
 
+// Reserve a relay port range distinct from the common receiver's default.
+constexpr int LEGACY_PORT_BASE = 50800;
+
+inline auto feedbackFormatForMode(std::string_view format, bool sim_mode) -> FeedbackFormat
+{
+  if (format == "common") {
+    return FeedbackFormat::Common;
+  }
+  if (format == "legacy" && sim_mode) {
+    return FeedbackFormat::Legacy;
+  }
+  throw std::invalid_argument("feedback_format must be common, or legacy with sim_mode=true");
+}
+
 // 定数値
 constexpr float MOTOR_CURRENT_SCALE = 10.0f;
 constexpr int KICK_STATE_SCALE = 10;
@@ -131,10 +148,11 @@ struct PacketValidationResult
   bool sync_valid = false;
   bool crc_valid = false;
   bool legacy_valid = false;
+  bool kick_state_valid = false;
 
   [[nodiscard]] auto valid() const -> bool
   {
-    return size_valid && sync_valid && (crc_valid || legacy_valid);
+    return size_valid && sync_valid && kick_state_valid && (crc_valid || legacy_valid);
   }
 };
 
@@ -195,6 +213,10 @@ inline auto validatePacket(
 
   result.sync_valid = readRawByte(buffer, offset::SYNC_0) == SYNC_0_VALUE &&
                       readRawByte(buffer, offset::SYNC_1) == SYNC_1_VALUE;
+  const int kick_state_offset =
+    format == FeedbackFormat::Legacy ? legacy_offset::KICK_STATE : offset::KICK_STATE;
+  result.kick_state_valid = readRawByte(buffer, kick_state_offset) <=
+                            std::numeric_limits<uint8_t>::max() / KICK_STATE_SCALE;
   if (format == FeedbackFormat::Legacy) {
     result.legacy_valid = result.sync_valid && validateLegacyPayload(buffer);
     return result;
