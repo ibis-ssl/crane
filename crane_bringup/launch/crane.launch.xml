@@ -47,6 +47,10 @@ limitations under the License.
   <let name="vision_port" value="10006" unless="$(var sim)"/>
   <let name="referee_port" value="10003" unless="$(var sim)"/>
 
+  <!-- sim の条件と同じ判定で、ROS パラメータ用の真偽値に揃える。 -->
+  <let name="sim_mode" value="true" if="$(var sim)"/>
+  <let name="sim_mode" value="false" unless="$(var sim)"/>
+
   <!-- 共通固定設定 -->
   <let name="tracker_port" value="11010"/>
   <let name="ibis_target_address" value="127.0.0.1"/>
@@ -204,7 +208,7 @@ limitations under the License.
   </node>
 
   <node pkg="crane_robot_receiver" exec="robot_receiver_node" output="screen" respawn="true">
-    <param name="sim_mode" value="$(var sim)"/>
+    <param name="sim_mode" value="$(var sim_mode)"/>
     <param name="feedback_format" value="$(var feedback_format)"/>
     <param name="max_robot_id" value="11"/>
   </node>
@@ -258,7 +262,7 @@ limitations under the License.
   <node pkg="crane_robot_receiver" exec="diagnostic_publisher_node">
     <!-- ここは feedback_sim_mode ではなく sim に追従させる。このノードはソケットを開かず、
          sim_mode は「ping/feedback が無い状態を正常とみなすか」の診断判定にしか使わないため。 -->
-    <param name="sim_mode" value="$(var sim)"/>
+    <param name="sim_mode" value="$(var sim_mode)"/>
   </node>
 
   <!-- 診断情報の集約 -->
