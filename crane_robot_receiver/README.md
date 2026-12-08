@@ -19,7 +19,6 @@
 - ソースディレクトリ: [crane_robot_receiver](https://github.com/ibis-ssl/crane/tree/develop/crane_robot_receiver)
 - エラー定義: [robot_errors.hpp](https://github.com/ibis-ssl/crane/blob/develop/crane_robot_receiver/include/crane_robot_receiver/robot_errors.hpp)
 
-
 ### 旧 CM4 シミュレーターのフィードバック
 
 旧形式を使う場合は、旧 `cm4_sim` の起動引数に
