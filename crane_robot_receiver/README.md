@@ -18,3 +18,16 @@
 
 - ソースディレクトリ: [crane_robot_receiver](https://github.com/ibis-ssl/crane/tree/develop/crane_robot_receiver)
 - エラー定義: [robot_errors.hpp](https://github.com/ibis-ssl/crane/blob/develop/crane_robot_receiver/include/crane_robot_receiver/robot_errors.hpp)
+
+### 旧 CM4 シミュレーターのフィードバック
+
+旧形式を使う場合は、旧 `cm4_sim` の起動引数に
+`--multicast-if 127.0.0.1 --feedback-relay-port-base 50800` を指定し、
+Crane を `ros2 launch crane_bringup crane.launch.xml sim:=true feedback_format:=legacy`
+で起動する。受信ノードを直接起動する場合は `sim_mode:=true` と
+`feedback_format:=legacy` を ROS パラメータで指定する。
+
+旧形式の再配信はループバック上の機体別ポート（`50800 + 機体番号`）に限定する。
+`--feedback-port-base` はシミュレーターから CM4 への入力ポートなので、
+再配信ポートの変更に合わせて変更する必要はない。旧形式の専用ポートは
+旧 CM4 の再配信だけに割り当てる。

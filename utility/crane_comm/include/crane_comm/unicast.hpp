@@ -22,6 +22,7 @@
 #include <boost/asio.hpp>
 #include <exception>
 #include <functional>
+#include <optional>
 #include <rclcpp/logging.hpp>
 #include <stdexcept>
 #include <string>
@@ -68,7 +69,8 @@ class AsyncUdpReceiver
 {
 public:
   AsyncUdpReceiver(
-    asio::io_context & io_ctx, const std::string & host, const int port, size_t buffer_size = 2048)
+    asio::io_context & io_ctx, const std::string & host, const int port, size_t buffer_size = 2048,
+    std::optional<asio::ip::address_v4> multicast_interface = std::nullopt)
   : socket_(io_ctx, asio::ip::udp::v4()), recv_buffer_(buffer_size)
   {
     asio::ip::address addr = asio::ip::address::from_string(host);
@@ -77,16 +79,28 @@ public:
     socket_.set_option(asio::socket_base::reuse_address(true), ec);
     socket_.set_option(reuse_port(true), ec);
 
+    if (multicast_interface) {
+      if (!addr.is_multicast()) {
+        throw std::invalid_argument("multicast_interface requires a multicast destination");
+      }
+      // Linux defaults to delivering traffic for groups joined by other sockets.
+      using multicast_all = asio::detail::socket_option::boolean<IPPROTO_IP, IP_MULTICAST_ALL>;
+      socket_.set_option(multicast_all(false));
+    }
+
     socket_.bind(
-      addr.is_multicast() ? asio::ip::udp::endpoint(asio::ip::udp::v4(), port)
-                          : asio::ip::udp::endpoint(addr, port),
+      addr.is_multicast() && !multicast_interface
+        ? asio::ip::udp::endpoint(asio::ip::udp::v4(), port)
+        : asio::ip::udp::endpoint(addr, port),
       ec);
     if (ec) {
       RCLCPP_ERROR(rclcpp::get_logger("crane_comm"), "[ERROR] bind失敗: %s", ec.message().c_str());
       throw std::runtime_error("bind failed: " + ec.message());
     }
 
-    if (addr.is_multicast()) {
+    if (multicast_interface) {
+      socket_.set_option(asio::ip::multicast::join_group(addr.to_v4(), *multicast_interface));
+    } else if (addr.is_multicast()) {
       try {
         struct ifaddrs * interfaces = nullptr;
         if (getifaddrs(&interfaces) == -1) {

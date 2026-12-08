@@ -21,8 +21,10 @@
 #include <cstring>
 #include <format>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <rclcpp/rclcpp.hpp>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -46,6 +48,26 @@ constexpr int AI_CMD_V2_ROBOT_NUM = 11;
 constexpr int AI_CMD_V2_PACKET_SIZE = AI_CMD_V2_SIZE + 1;
 // 位置制御設定パケットのフォーマット版（Orion_CM4 cm4/bridge/config_packet.h の byte 4）
 constexpr uint8_t POSITION_CONTROL_CONFIG_VERSION = 2;
+// 旧 cm4_sim (Orion_CM4 d7a2e07) は [robot_id][64B] を 11 スロット受け取る。
+struct LegacyCommandFrame
+{
+  static constexpr uint8_t EMPTY_ID = 0xFF;
+  std::array<uint8_t, AI_CMD_V2_ROBOT_NUM * AI_CMD_V2_PACKET_SIZE> bytes{};
+
+  LegacyCommandFrame()
+  {
+    for (int id = 0; id < AI_CMD_V2_ROBOT_NUM; ++id) {
+      bytes[id * AI_CMD_V2_PACKET_SIZE] = EMPTY_ID;
+    }
+  }
+
+  void setCommand(uint8_t id, const RobotCommandSerializedV2 & command)
+  {
+    const auto offset = id * AI_CMD_V2_PACKET_SIZE;
+    bytes[offset] = id;
+    std::memcpy(bytes.data() + offset + 1, command.data, AI_CMD_V2_SIZE);
+  }
+};
 }  // namespace CommConfig
 
 class IbisSenderNode : public rclcpp::Node
@@ -83,6 +105,8 @@ private:
 
   boost::asio::io_service udp_io_service_;
   boost::asio::ip::udp::socket udp_socket_;
+
+  bool legacy_command_format_ = false;
 
   // 位置制御設定パケットは指令と同じアドレスでポートだけ分ける。
   std::array<boost::asio::ip::udp::endpoint, CommConfig::AI_CMD_V2_ROBOT_NUM> command_endpoints_;
@@ -133,6 +157,18 @@ public:
     // false: 全機体を target_address の機体別ポート sim_port_base + id へ送る（シミュレーション）
     const bool unicast_to_robot_ip =
       crane::get_or_declare_parameter(this, "unicast_to_robot_ip", true);
+    rcl_interfaces::msg::ParameterDescriptor format_descriptor;
+    format_descriptor.read_only = true;
+    format_descriptor.description = "Simulator transport format: common or legacy";
+    const auto format_name =
+      declare_parameter<std::string>("feedback_format", "common", format_descriptor);
+    if (format_name != "common" && format_name != "legacy") {
+      throw std::invalid_argument("feedback_format must be 'common' or 'legacy'");
+    }
+    legacy_command_format_ = format_name == "legacy";
+    if (legacy_command_format_ && unicast_to_robot_ip) {
+      throw std::invalid_argument("legacy command format requires unicast_to_robot_ip=false");
+    }
     const std::string target_address =
       crane::get_or_declare_parameter(this, "target_address", std::string("127.0.0.1"));
     const int target_port =
@@ -157,7 +193,8 @@ public:
       for (int id = 0; id < CommConfig::AI_CMD_V2_ROBOT_NUM; ++id) {
         const auto address = boost::asio::ip::address::from_string(
           unicast_to_robot_ip ? robotAddress(id) : target_address);
-        const int command_port = unicast_to_robot_ip ? target_port : sim_port_base + id;
+        const int command_port =
+          (unicast_to_robot_ip || legacy_command_format_) ? target_port : sim_port_base + id;
         command_endpoints_[id] = boost::asio::ip::udp::endpoint(address, command_port);
         config_endpoints_[id] =
           boost::asio::ip::udp::endpoint(address, position_control_config_port);
@@ -415,6 +452,10 @@ private:
     const auto available_ids = world_model->ours().robotsWhere().available().getIds();
 
     last_sent_robot_ids_.clear();
+    std::optional<CommConfig::LegacyCommandFrame> legacy_frame;
+    if (legacy_command_format_) {
+      legacy_frame.emplace();
+    }
     for (auto & command : msg.robot_commands) {
       if (command.robot_id >= CommConfig::AI_CMD_V2_ROBOT_NUM) {
         continue;
@@ -435,6 +476,11 @@ private:
         command, "SenderAccelerationLimit", formatPlanningDouble(packet.acceleration_limit));
       addOrUpdatePlanningFactor(
         command, "SenderElapsedVisionMs", std::to_string(packet.elapsed_time_ms_since_last_vision));
+
+      if (legacy_frame) {
+        legacy_frame->setCommand(command.robot_id, serialized_packet);
+        continue;
+      }
 
       std::array<uint8_t, CommConfig::AI_CMD_V2_PACKET_SIZE> buf{};
       // 受信側（ai_cmd_v2.out）は先頭が本体の CHECK_COUNTER と一致しないデータグラムを捨てる
@@ -459,7 +505,39 @@ private:
       addOrUpdatePlanningFactor(command, "SenderSent", sent ? "1" : "0");
     }
 
+    if (legacy_frame) {
+      sendLegacyCommands(msg, *legacy_frame);
+    }
     sendPositionControlConfig();
+  }
+
+  void sendLegacyCommands(
+    crane_msgs::msg::RobotCommands & msg, const CommConfig::LegacyCommandFrame & frame)
+  {
+    const auto & endpoint = command_endpoints_.front();
+    bool sent = false;
+    const auto has_commands = std::ranges::any_of(msg.robot_commands, [](const auto & command) {
+      return command.robot_id < CommConfig::AI_CMD_V2_ROBOT_NUM;
+    });
+    if (has_commands) {
+      try {
+        udp_socket_.send_to(boost::asio::buffer(frame.bytes), endpoint);
+        sent = true;
+      } catch (const std::exception & e) {
+        RCLCPP_ERROR_THROTTLE(
+          get_logger(), *get_clock(), 1000, "Legacy command send error (%s:%d): %s",
+          endpoint.address().to_string().c_str(), endpoint.port(), e.what());
+      }
+    }
+    for (auto & command : msg.robot_commands) {
+      if (command.robot_id >= CommConfig::AI_CMD_V2_ROBOT_NUM) {
+        continue;
+      }
+      if (sent) {
+        last_sent_robot_ids_.push_back(command.robot_id);
+      }
+      addOrUpdatePlanningFactor(command, "SenderSent", sent ? "1" : "0");
+    }
   }
 
   /**
