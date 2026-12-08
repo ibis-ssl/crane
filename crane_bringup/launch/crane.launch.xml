@@ -24,7 +24,7 @@ limitations under the License.
   <!-- ============================================================ -->
   <arg name="team" default="ibis" description="チーム名"/>
   <arg name="sim" default="true" description="シミュレータフラグ（true: シミュレーション, false: 実機）"/>
-  <arg name="feedback_format" default="common" description="ロボットフィードバックの受信形式 (common または legacy)"/>
+  <arg name="feedback_format" default="common" description="ロボット通信形式 (common または旧 cm4_sim 用の legacy)"/>
   <arg name="planner" default="rvo2" description="局所経路計画アルゴリズム (rvo2 または visibility_graph)"/>
   <arg name="team_color" default="YELLOW" description="Referee受信前の初期チーム色 (YELLOW または BLUE)"/>
 
@@ -32,7 +32,7 @@ limitations under the License.
   <!-- ネットワークポート/アドレス自動設定（sim引数に基づく） -->
   <!-- ============================================================ -->
   <!-- sim=true の場合（ローカルシミュレーション） -->
-  <!-- 全機体の指令を同じ cm4_sim へ送る（cm4_sim が先頭の robot_id で振り分ける） -->
+  <!-- common は機体別ポート、legacy は旧 cm4_sim の単一ポートへ一括送信する -->
   <let name="ibis_unicast_to_robot_ip" value="false" if="$(var sim)"/>
   <let name="vision_port" value="10020" if="$(var sim)"/>
   <let name="referee_port" value="11003" if="$(var sim)"/>
@@ -159,6 +159,7 @@ limitations under the License.
 
   <!-- sender -->
   <node pkg="crane_sender" exec="ibis_sender_node">
+    <param name="feedback_format" value="$(var feedback_format)"/>
     <param name="no_movement" value="false"/>
     <param name="unicast_to_robot_ip" value="$(var ibis_unicast_to_robot_ip)"/>
     <param name="target_address" value="$(var ibis_target_address)"/>
