@@ -113,7 +113,9 @@ class Feedback:
     def to_json(self) -> dict[str, object]:
         # 未取得の4WS帰還をJSONのnullにし、NaNをWebクライアントへ渡さない。
         def finite(value):
-            return None if isinstance(value, float) and not math.isfinite(value) else value
+            return (
+                None if isinstance(value, float) and not math.isfinite(value) else value
+            )
 
         fields = {
             "counter": self.counter,
@@ -137,7 +139,9 @@ class Feedback:
             "boot_like": self.boot_like,
         }
         return {
-            key: [finite(x) for x in value] if isinstance(value, list) else finite(value)
+            key: [finite(x) for x in value]
+            if isinstance(value, list)
+            else finite(value)
             for key, value in fields.items()
         }
 
@@ -148,8 +152,12 @@ def decode_feedback(data: bytes) -> Feedback:
 
     # sync_valid は同期バイトと CRC-8/ATM の両方が合っていること
     sync = (data[_OFF["SYNC_0"]], data[_OFF["SYNC_1"]])
-    machine = {L.FEEDBACK_SYNC: "orion", L.FEEDBACK_SYNC_4WS: "4ws"}.get(sync, "unknown")
-    sync_valid = machine != "unknown" and crc8(data[_OFF["COUNTER"] :]) == data[_OFF["CRC"]]
+    machine = {L.FEEDBACK_SYNC: "orion", L.FEEDBACK_SYNC_4WS: "4ws"}.get(
+        sync, "unknown"
+    )
+    sync_valid = (
+        machine != "unknown" and crc8(data[_OFF["COUNTER"] :]) == data[_OFF["CRC"]]
+    )
     # RobotFeedback.msg の TEMP_*（モーター 4、FET、コイル 2）の並び
     temperature = (
         *(data[_OFF["TEMP_MOTOR_0"] + i] for i in range(4)),
