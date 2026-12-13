@@ -34,10 +34,4 @@ if(BUILD_TESTING)
   ament_lint_auto_find_test_dependencies()
 endif()
 
-# 起動時にこのワークスペースの dev Compose を読む。ビルド時の選択値は保存しない。
-file(RELATIVE_PATH DEV_COMPOSE "${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../docker/dev/docker-compose.yaml")
-configure_file(dev-tracker.sh.in dev-tracker.sh @ONLY)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/dev-tracker.sh" DESTINATION share/${PROJECT_NAME})
-
 ament_auto_package(INSTALL_TO_SHARE launch config)

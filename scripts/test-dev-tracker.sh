@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 目的: dev Compose の 1 行だけで Crane の購読先が切り替わることを調べる。
-# 期待: 既定は external。Duck を選んでも AutoRef を残し、実機と sim の出力を分ける。
+# 目的: dev Compose のコメントだけで Crane に追跡結果を送るサービスが切り替わることを調べる。
+# 期待: Duck は既定で無効。選択時の 11010 は Duck 専用で、審判と録画には ER-Force が送る。
 # docker compose config のみを使い、コンテナも実機通信も起動しない。
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,18 +11,30 @@ mkdir -p docker/dev scripts
 compose=docker/dev/docker-compose.yaml
 cp "$root/$compose" "$compose"
 cp "$root/scripts/docker-dev.sh" scripts/
-sed "s|@DEV_COMPOSE@|$compose|" "$root/crane_bringup/dev-tracker.sh.in" >select.sh
 unset DOCKER_CONTEXT DUCK_TRACKER_IMAGE DUCK_TRACKER_REVISION COMPOSE_PROFILES
+unset TRACKER_PORT VISION_PORT REFEREE_PORT
 export DOCKER_HOST="unix://$work/no-daemon.sock"
 
-# 既定構成は Docker がなくても使える。他の作業コピーの選択を拾わない。
-mkdir -p other/docker/dev
-cp select.sh other/
-cp "$compose" "other/$compose"
-mkdir bin
-printf '#!/bin/sh\nexit 97\n' >bin/docker
-chmod +x bin/docker
-[[ $(PATH="$work/bin:$PATH" bash select.sh 10020) == external ]]
+# x- で始まる未選択の定義を除き、実際に起動するサービスの設定だけを検査する。
+resolved() {
+    bash scripts/docker-dev.sh "$1" config "$2" | sed -n '/^services:$/,/^[^ ]/p'
+}
+check_tracking() {
+    local mode=$1 tracker=$2 gc=$3
+    resolved "$mode" autoref-erforce >ref
+    resolved "$mode" ssl-game-controller >controller
+    resolved "$mode" ssl-log-recorder >recorder
+    grep -A1 -- '--tracker-port' ref | grep -Fq "\"$tracker\""
+    grep -A1 -- '-trackerAddress' controller | grep -Fq "224.5.23.2:$gc"
+    grep -A1 -- '-vision-tracker-address' recorder | grep -Fq "224.5.23.2:$tracker"
+}
+for mode in sim real; do
+    bash scripts/docker-dev.sh "$mode" config --services >services
+    ! grep -qx duck-tracker services || exit 1
+done
+check_tracking sim 11010 11010
+check_tracking real 10010 11010
+
 # local の版未指定で未選択の起動や停止まで拒否しない。実際に起動はしない。
 # サービス名だけ本物の Compose で解決し、ネットワーク設定と操作コマンドは記録だけにする。
 mkdir stub
@@ -43,10 +55,9 @@ local_command() {
 local_command sim up
 grep -q '^stub: .* up$' out
 local_command real config --services
-sed -i 's/^  # duck-tracker:/  duck-tracker:/' "$compose"
-[[ $(bash select.sh 10020) == duck_compose ]]
-[[ $(bash select.sh 10006) == duck_compose ]]
-[[ $(bash other/select.sh 10020) == external ]]
+sed -i -e 's/^  <<: \*erforce-tracking$/  # <<: *erforce-tracking/' -e 's/^  # <<: \*duck-tracking$/  <<: *duck-tracking/' "$compose"
+check_tracking sim 11011 11011
+check_tracking real 10010 10010
 local_command sim down
 grep -q '^stub: .* down$' out
 local_command real stop
@@ -64,7 +75,9 @@ for mode in sim real; do
     bash scripts/docker-dev.sh "$mode" config --services >services
     grep -qx autoref-erforce services
     [[ $(grep -cx duck-tracker services) == 1 ]]
-    bash scripts/docker-dev.sh "$mode" config duck-tracker >"$mode"
+    resolved "$mode" duck-tracker >"$mode"
+    grep -q 'Publish__Port: "11010"' "$mode"
+    grep -q 'image: ghcr.io/ibis-ssl/duck-tracker:main' "$mode"
     grep -q 'pull_policy: always' "$mode"
 done
 grep -q 'Tracker__ActiveProfileName: sim' sim
@@ -72,17 +85,12 @@ grep -q 'VisionReceiver__Port: "10020"' sim
 grep -q 'Tracker__ActiveProfileName: default' real
 grep -q 'VisionReceiver__Port: "10006"' real
 grep -q 'Tracker__Profiles__default__Publish__MulticastAddress: 127.0.0.1' real
-DUCK_TRACKER_REVISION=test bash scripts/docker-dev.sh sim config duck-tracker >local
+DUCK_TRACKER_REVISION=test resolved sim duck-tracker >local
 grep -q 'image: duck-tracker:test' local
 grep -q 'pull_policy: never' local
 digest=ghcr.io/ibis-ssl/duck-tracker@sha256:$(printf '%064d' 1)
-DUCK_TRACKER_IMAGE="$digest" bash scripts/docker-dev.sh sim config duck-tracker >fixed
+DUCK_TRACKER_IMAGE="$digest" resolved sim duck-tracker >fixed
 grep -Fq "image: $digest" fixed
 grep -q 'pull_policy: missing' fixed
 
-# 無効なプロファイルやソースのない環境では、以前の選択を持ち越さない。
-sed -i '/^x-duck-tracker:/a\  profiles: [inactive]' "$compose"
-[[ $(bash select.sh 10020) == external ]]
-mv "$compose" "$compose.disabled"
-[[ $(bash select.sh 10020) == external ]]
 echo 'dev Compose のトラッカー選択: OK'

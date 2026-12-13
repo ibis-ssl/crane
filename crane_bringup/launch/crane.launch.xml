@@ -41,55 +41,15 @@ limitations under the License.
   <let name="vision_port" value="10006" unless="$(var sim)"/>
   <let name="referee_port" value="10003" unless="$(var sim)"/>
 
-  <!-- トラッカー選択：通常は従来の外部送信元を購読するだけ -->
-  <arg name="tracker" default="$(env CRANE_TRACKER auto)" description="追跡結果の送信元">
-    <choice value="auto"/>
-    <choice value="duck_compose"/>
-    <choice value="external"/>
-    <choice value="duck"/>
-  </arg>
-  <let name="tracker" if="$(equals $(var tracker) auto)"
-       value="$(command 'bash &quot;$(find-pkg-share crane_bringup)/dev-tracker.sh&quot; $(var vision_port)' warn)"/>
-  <let name="duck_main" value="ghcr.io/ibis-ssl/duck-tracker:main"/>
-  <let name="duck_default" value="$(var duck_main)"/>
-  <let name="duck_default" value="local" unless="$(equals $(env DUCK_TRACKER_REVISION unset) unset)"/>
-  <arg name="duck_image" default="$(env DUCK_TRACKER_IMAGE $(var duck_default))"
-       description="Duck のイメージ参照。無指定は GHCR の main、local は DUCK_TRACKER_REVISION を使用"/>
-  <let name="tracker_address" value="224.5.23.2"/>
-  <let name="tracker_port" value="11010"/>
-  <!-- Compose 管理時は購読だけ行う。明示的に duck を指定したときだけ launch が起動する。 -->
-  <group unless="$(equals $(var tracker) external)" scoped="false">
-    <!-- 実機では Duck の出力を大会ネットワークへ送らない -->
-    <let name="tracker_address" value="127.0.0.1" unless="$(var sim)"/>
-    <let name="tracker_port" value="11011"/>
-  </group>
-  <group if="$(equals $(var tracker) duck)" scoped="false">
-    <let name="duck_profile" value="sim" if="$(var sim)"/>
-    <let name="duck_profile" value="default" unless="$(var sim)"/>
-    <let name="selected_duck_image" value="$(var duck_image)"/>
-    <let name="duck_pull" value="missing"/>
-    <let name="duck_pull" value="always" if="$(equals $(var duck_image) $(var duck_main))"/>
-    <let name="duck_pull" value="never" if="$(equals $(var duck_image) local)"/>
-    <let name="selected_duck_image" value="duck-tracker:$(env DUCK_TRACKER_REVISION)"
-         if="$(equals $(var duck_image) local)"/>
-    <executable name="duck_tracker" output="screen" on_exit="shutdown"
-      cmd="/usr/bin/env docker run --rm --pull=$(var duck_pull) --network=host --name crane-duck-tracker
-           -e VisionReceiver__Port=$(var vision_port)
-           -e Tracker__SourceName=duck-crane
-           -e Tracker__ActiveProfileName=$(var duck_profile)
-           -e Tracker__Profiles__$(var duck_profile)__Publish__MulticastAddress=$(var tracker_address)
-           -e Tracker__Profiles__$(var duck_profile)__Publish__Port=$(var tracker_port)
-           $(var selected_duck_image)"/>
-  </group>
-
   <!-- 共通固定設定 -->
+  <let name="tracker_port" value="11010"/>
   <let name="ibis_target_address" value="127.0.0.1"/>
   <let name="ibis_target_port" value="12345"/>
   <!-- cm4_sim の機体別受信ポートの基準（機体 N は 12400 + N） -->
   <let name="ibis_sim_port_base" value="12400"/>
 
   <!-- 使用ポート情報の表示 -->
-  <log message="[crane.launch.xml] sim=$(var sim), team=$(var team), initial_color=$(var team_color) | Ports: Vision=$(var vision_port), Referee=$(var referee_port), Tracker=$(var tracker_port), source=$(var tracker), address=$(var tracker_address)"/>
+  <log message="[crane.launch.xml] sim=$(var sim), team=$(var team), initial_color=$(var team_color) | Ports: Vision=$(var vision_port), Referee=$(var referee_port), Tracker=$(var tracker_port)"/>
 
   <!-- ============================================================ -->
   <!-- ロボット性能パラメータ -->
@@ -252,7 +212,7 @@ limitations under the License.
     <param name="team_name" value="$(var team)"/>
     <param name="vision_address" value="224.5.23.2"/>
     <param name="vision_port" value="$(var vision_port)"/>
-    <param name="tracker_address" value="$(var tracker_address)"/>
+    <param name="tracker_address" value="224.5.23.2"/>
     <param name="tracker_port" value="$(var tracker_port)"/>
     <param name="is_emplace_positive_side" value="$(var is_emplace_positive_side)"/>
     <param name="slack.robot_max_acceleration" value="$(var slack.robot_max_acceleration)"/>
