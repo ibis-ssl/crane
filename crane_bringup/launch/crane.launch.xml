@@ -46,6 +46,7 @@ limitations under the License.
     <choice value="external"/>
     <choice value="duck"/>
   </arg>
+  <arg name="duck_image" default="$(env DUCK_TRACKER_IMAGE local)" description="Duck のイメージ参照。local では DUCK_TRACKER_REVISION を使用"/>
   <let name="tracker_address" value="224.5.23.2"/>
   <let name="tracker_port" value="11010"/>
   <group if="$(equals $(var tracker) duck)" scoped="false">
@@ -54,6 +55,9 @@ limitations under the License.
     <let name="tracker_port" value="11011"/>
     <let name="duck_profile" value="sim" if="$(var sim)"/>
     <let name="duck_profile" value="default" unless="$(var sim)"/>
+    <let name="selected_duck_image" value="$(var duck_image)"/>
+    <let name="selected_duck_image" value="duck-tracker:$(env DUCK_TRACKER_REVISION)"
+         if="$(equals $(var duck_image) local)"/>
     <executable name="duck_tracker" output="screen" on_exit="shutdown"
       cmd="/usr/bin/env docker run --rm --pull=never --network=host --name crane-duck-tracker
            -e VisionReceiver__Port=$(var vision_port)
@@ -61,7 +65,7 @@ limitations under the License.
            -e Tracker__ActiveProfileName=$(var duck_profile)
            -e Tracker__Profiles__$(var duck_profile)__Publish__MulticastAddress=$(var tracker_address)
            -e Tracker__Profiles__$(var duck_profile)__Publish__Port=$(var tracker_port)
-           duck-tracker:$(env DUCK_TRACKER_REVISION)"/>
+           $(var selected_duck_image)"/>
   </group>
 
   <!-- 共通固定設定 -->

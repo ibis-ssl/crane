@@ -53,14 +53,23 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 
 ### 準備
 
-[Duck のビルド手順](https://github.com/ibis-ssl/Duck/blob/main/Tracker/Tracker.RuntimeHost/README.md)で最新の main からイメージを用意します。
-Crane に .NET は不要です。Crane と同じ Linux ホストの Docker エンジンにイメージを置き、ビルド時のコミットを指定します。
+Crane に .NET は不要です。Crane と同じ Linux ホスト上の Docker に、使うイメージを事前に用意します。
+起動中にイメージの取得や更新は行いません。
+
+[Duck の公開手順](https://github.com/ibis-ssl/Duck/blob/main/Tracker/Tracker.RuntimeHost/README.md)で初回公開が済んだら、次のように `main` のテストを通過した最新版を取得し、内容を固定します。
 
 ```bash
-export DUCK_TRACKER_REVISION="ビルド時の40桁のコミットID"
-docker image inspect "duck-tracker:$DUCK_TRACKER_REVISION" \
-  --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}'
+image=ghcr.io/ibis-ssl/duck-tracker
+docker pull "$image:main"
+export DUCK_TRACKER_IMAGE=$(docker image inspect "$image:main" --format '{{index .RepoDigests 0}}')
+docker image inspect "$DUCK_TRACKER_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
 ```
+
+試合時には事前確認した `ghcr.io/ibis-ssl/duck-tracker@sha256:…` をそのまま使います。
+環境変数の代わりに、起動コマンドへ `duck_image:="$DUCK_TRACKER_IMAGE"` を付けても指定できます。
+
+公開前や手元で試す場合は、Duck の手順で `duck-tracker:<コミットID>` をビルドし、
+`DUCK_TRACKER_IMAGE` を未設定にして `DUCK_TRACKER_REVISION` にビルドしたコミットを設定します。
 
 ### Duck を選んで起動する
 
