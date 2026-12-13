@@ -62,6 +62,8 @@ local_command real config --services
 # 目的: 従来の実機起動にも誤って専用 LAN の確認を要求しない。
 local_command real --minimal up
 grep -q '^stub: .* up ssl-game-controller ssl-vision-client web-debugger$' out
+local_command real -p ssl-game-controller up
+grep -q '^stub: .* -p ssl-game-controller up$' out
 select_duck() {
     sed -e 's/^  <<: \*erforce-tracking$/  # <<: *erforce-tracking/' \
         -e "s/^  # <<: \\*$1$/  <<: *$1/" "$root/$compose" >"$compose"
@@ -116,13 +118,23 @@ for selected in duck-tracking duck-only; do
             check_tracking "$mode" none 11010
         fi
         if [[ $mode == real ]]; then
-            for operation in up start restart; do
-                if PATH="$work/stub:$PATH" bash scripts/docker-dev.sh real "$operation" >out 2>&1; then
-                    echo '実機の Duck 起動が専用 LAN の確認なしに通りました。' >&2
+            # 目的: プロジェクト名やログ表示先がサービス名でも、起動対象の指定とは限らない。
+            # 期待: 全体起動は専用 LAN の確認が必要。参照・停止と他サービスの明示起動は妨げない。
+            for operation in up start restart 'up --attach ssl-game-controller' \
+                'up --no-attach ssl-game-controller' '-p ssl-game-controller up' \
+                '--project-name ssl-game-controller up'; do
+                read -r -a args <<<"$operation"
+                if PATH="$work/stub:$PATH" bash scripts/docker-dev.sh real "${args[@]}" >out 2>&1; then
+                    echo "実機の Duck 起動が専用 LAN の確認なしに通りました: $operation" >&2
                     exit 1
                 fi
                 grep -q 'DUCK_REAL_EXCLUSIVE' out
             done
+            local_command real up -d ssl-game-controller
+            local_command real -p ssl-game-controller down
+            local_command real logs duck-tracker
+            PATH="$work/stub:$PATH" bash scripts/docker-dev.sh sim up --attach ssl-game-controller >out 2>&1
+            grep -q '^stub: .* up --attach ssl-game-controller$' out
         fi
         PATH="$work/stub:$PATH" DUCK_REAL_EXCLUSIVE=1 bash scripts/docker-dev.sh "$mode" --minimal up >out 2>&1
         grep -q '^stub: .* duck-tracker' out

@@ -114,13 +114,16 @@ targets_duck() {
     if [[ $MINIMAL == true && $COMPOSE_COMMAND == up ]]; then
         return 0
     fi
-    for arg in "${DOCKER_ARGS[@]}"; do
-        if [[ $arg == duck-tracker ]]; then
-            return 0
-        fi
-        if grep -Fxq -- "$arg" <<<"$services"; then
-            targeted=true
-        fi
+    # 他サービスだけと確定できる単純な指定だけを除外する。
+    # -p のプロジェクト名や --attach の表示先は、起動対象ではない。
+    [[ ${DOCKER_ARGS[0]:-} == "$COMPOSE_COMMAND" ]] || return 0
+    for arg in "${DOCKER_ARGS[@]:1}"; do
+        case "$arg" in
+        -d | --detach) continue ;;
+        duck-tracker | -*) return 0 ;;
+        esac
+        grep -Fxq -- "$arg" <<<"$services" || return 0
+        targeted=true
     done
     # 起動対象の指定を省略すると、有効なサービスがすべて選ばれる。
     [[ $targeted == false ]]
