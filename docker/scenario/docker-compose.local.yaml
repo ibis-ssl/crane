@@ -7,7 +7,7 @@
 # run_test.sh の CRANE_SIM_PORT_BASE / FEEDBACK_SIM_MODE から渡される。
 services:
   erforce-sim:
-    image: ghcr.io/ibis-ssl/framework-simulatorcli:${SIMULATOR_CLI_TAG:-a52b6bd}
+    image: ghcr.io/ibis-ssl/framework-simulatorcli:${SIMULATOR_CLI_TAG:-c7a7f7d}
     container_name: erforce-sim
     network_mode: host
     entrypoint: ["tini", "--"]
@@ -24,7 +24,7 @@ services:
   # 実機の CM4 に相当するプロセス。設定の意味は docker-compose.yaml の cm4-sim を参照。
   # イメージは同じ commit SHA に固定する（両ファイルで食い違わせないこと）。
   cm4-sim:
-    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-bc1a9afd63ff73b5fee8450ee4b6e21e4eb578ba}
+    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-c6b3934dd51aecaa22ef661dd3f727ee4a4d8736}
     container_name: cm4-sim
     network_mode: host
     entrypoint: ["tini", "--"]

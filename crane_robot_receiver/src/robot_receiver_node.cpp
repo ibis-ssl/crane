@@ -17,7 +17,6 @@
 #include <mutex>
 #include <optional>
 #include <rclcpp/rclcpp.hpp>
-#include <stdexcept>
 #include <thread>
 
 namespace asio = boost::asio;
@@ -31,16 +30,10 @@ public:
   // 以前は port - 50100 と直書きしており、port_base パラメータを変更すると
   // robot_id が丸ごとずれていた（port_base=50800 なら robot_id が 700 台になる）。
   RobotFeedbackReceiver(
-    asio::io_context & io_ctx, const std::string & host, const int port, const int robot_id,
-    protocol::FeedbackFormat feedback_format)
+    asio::io_context & io_ctx, const std::string & host, const int port, const int robot_id)
   : robot_id(robot_id),
-    feedback_format_(feedback_format),
     async_receiver_(
-      std::make_unique<crane::AsyncUdpReceiver>(
-        io_ctx, host, port, protocol::BUFFER_SIZE,
-        feedback_format == protocol::FeedbackFormat::Legacy
-          ? std::optional{asio::ip::address_v4::loopback()}
-          : std::nullopt)),
+      std::make_unique<crane::AsyncUdpReceiver>(io_ctx, host, port, protocol::BUFFER_SIZE)),
     clock(RCL_ROS_TIME)
   {
     async_receiver_->startReceive(
@@ -54,7 +47,7 @@ public:
     std::lock_guard<std::mutex> lock(mutex_);
     // 検証条件は protocol::validatePacket に一本化する。
     // ここに独自の検証を足すと、ヘッダ側の定義と乖離したまま両方が生き残る。
-    const auto validation = protocol::validatePacket(buf, size, feedback_format_);
+    const auto validation = protocol::validatePacket(buf, size);
     if (!validation.size_valid) {
       ++size_mismatch_count_;
       ++invalid_packet_count_;
@@ -65,18 +58,13 @@ public:
       ++invalid_packet_count_;
       return;
     }
-    if (feedback_format_ == protocol::FeedbackFormat::Common && !validation.crc_valid) {
+    if (!validation.crc_valid) {
       ++crc_error_count_;
       ++invalid_packet_count_;
       return;
     }
 
-    if (!validation.valid()) {
-      ++invalid_packet_count_;
-      return;
-    }
-
-    RobotFeedback new_packet = protocol::decodePacket(buf, stamp, feedback_format_);
+    RobotFeedback new_packet = protocol::decodePacket(buf, stamp);
     updateCounterStatsLocked(new_packet.counter);
     ++valid_packet_count_;
     packet_queue_.push_back(new_packet);
@@ -94,7 +82,7 @@ public:
       return last_output_;
     }
 
-    auto result = crane::robot_receiver::aggregateFeedback(packet_queue_, feedback_format_);
+    auto result = crane::robot_receiver::aggregateFeedback(packet_queue_);
     packet_queue_.clear();
     if (result) {
       applyPacketStatsLocked(*result);
@@ -202,7 +190,6 @@ private:
     return {mean, min_val, max_val, std::sqrt(var / static_cast<float>(n))};
   }
 
-  const protocol::FeedbackFormat feedback_format_;
   std::unique_ptr<crane::AsyncUdpReceiver> async_receiver_;
   std::mutex mutex_;
   std::vector<RobotFeedback> packet_queue_;
@@ -230,41 +217,19 @@ public:
   {
     int max_robot_id = crane::get_or_declare_parameter(this, "max_robot_id", 15);
     std::string ip_base = crane::get_or_declare_parameter(this, "multicast_ip_base", "224.5.20");
+    int port_base = crane::get_or_declare_parameter(this, "port_base", 50100);
     int ip_offset = crane::get_or_declare_parameter(this, "ip_octet_offset", 100);
 
-    rcl_interfaces::msg::ParameterDescriptor format_descriptor;
-    format_descriptor.read_only = true;
-    format_descriptor.description = "Robot feedback wire format: common or legacy";
-    const auto format_name =
-      declare_parameter<std::string>("feedback_format", "common", format_descriptor);
-    format_descriptor.description = "Allow simulator-only feedback formats";
-    const bool sim_mode = declare_parameter<bool>("sim_mode", false, format_descriptor);
-    const auto feedback_format = protocol::feedbackFormatForMode(format_name, sim_mode);
-    const bool legacy = feedback_format == protocol::FeedbackFormat::Legacy;
-    const int port_base = crane::get_or_declare_parameter(
-      this, "port_base", legacy ? protocol::LEGACY_PORT_BASE : 50100);
-    if (
-      legacy &&
-      (port_base != protocol::LEGACY_PORT_BASE || max_robot_id < 0 || max_robot_id > 15)) {
-      throw std::invalid_argument(
-        "legacy feedback requires port_base=50800 and max_robot_id in [0, 15]");
-    }
     publisher = create_publisher<crane_msgs::msg::RobotFeedbackArray>("/robot_feedback", 10);
-    RCLCPP_INFO(
-      get_logger(), "Listening for robot feedbacks (max_robot_id: %d, feedback_format: %s)",
-      max_robot_id, format_name.c_str());
+    RCLCPP_INFO(get_logger(), "Listening for robot feedbacks (max_robot_id: %d)", max_robot_id);
 
     for (int i = 0; i <= max_robot_id; i++) {
       std::string ip = std::format("{}.{}", ip_base, i + ip_offset);
       int port = port_base + i;
       try {
         receivers.push_back(
-          std::make_shared<RobotFeedbackReceiver>(
-            asio_ctx_.io_context, ip, port, i, feedback_format));
+          std::make_shared<RobotFeedbackReceiver>(asio_ctx_.io_context, ip, port, i));
       } catch (const std::exception & e) {
-        if (legacy) {
-          throw;
-        }
         RCLCPP_WARN(
           get_logger(), "Failed to listen on %s:%d for robot %d: %s", ip.c_str(), port, i,
           e.what());
