@@ -45,6 +45,54 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 
 受信ノードは共通仕様の同期値でOrionと4WSを識別し、初回と機種変更時に機体番号と機種をログに出します。4WSで姿勢または位置が未取得の場合は受信統計だけを更新し、制御用の集計・配信から除外します。
 
+## Crane だけ Duck の追跡結果に切り替える
+
+通常の起動手順のうち、`ros2 launch` にだけ `tracker:=duck` を追加します。
+シミュレーターや実機用のネットワーク設定、Game Controller、AutoRef、録画側の設定は変えません。
+引数と環境変数が無指定なら従来どおり `224.5.23.2:11010` を購読し、Crane は Docker を呼びません。
+
+### 準備
+
+[Duck のビルド手順](https://github.com/ibis-ssl/Duck/blob/main/Tracker/Tracker.RuntimeHost/README.md)で最新の main からイメージを用意します。
+Crane に .NET は不要です。Crane と同じ Linux ホストの Docker エンジンにイメージを置き、ビルド時のコミットを指定します。
+
+```bash
+export DUCK_TRACKER_REVISION="ビルド時の40桁のコミットID"
+docker image inspect "duck-tracker:$DUCK_TRACKER_REVISION" \
+  --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}'
+```
+
+### Duck を選んで起動する
+
+先に利用環境に応じた[ネットワーク設定と起動手順](#起動)を済ませ、次のうち一方を使います。
+
+```bash
+# シミュレーション
+ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph tracker:=duck
+
+# 実機
+ros2 launch crane_bringup crane.launch.xml sim:=false planner:=visibility_graph tracker:=duck
+```
+
+| 用途 | Duck の設定 | Vision 入力 | Crane が受け取る追跡結果 |
+|---|---|---|---|
+| シミュレーション | `sim` | `224.5.23.2:10020` | `224.5.23.2:11011` |
+| 実機 | `default` | `224.5.23.2:10006` | `127.0.0.1:11011` |
+
+`--network=host` でネットワークを共有するため、実機では Duck の出力を同じホストの Crane にだけ渡せます。
+リモートの Docker エンジンや独立したコンテナ内の Crane は対象外です。
+[実機の自動再起動スクリプト](https://github.com/ibis-ssl/crane/blob/develop/scripts/auto_restart.bash)を使う場合は、
+起動時に `CRANE_TRACKER=duck` を渡します。手動の `tracker:=external` 指定があればそちらが優先されます。
+
+### 確認と停止
+
+起動ログの `Tracker=11011` と、`/world_model` の `delay_checkpoints` に
+`tracker_udp_received` と `tracker_parsed` が続けて出ることを確認します。座標だけでは Vision からの代替表示と区別できません。
+
+Crane を終了すると、一緒に起動した Duck コンテナも終了して削除されます。
+Docker がない、イメージがない、同名のコンテナがあるなどで Duck が起動できない場合は、エラーを表示して起動を中断します。
+他のトラッカーへ自動では切り替えません。
+
 ## ロボット側の位置制御
 
 位置制御ループはシステム全体で 1 つだけで、ロボットの CM4（シミュレーションでは `cm4-sim`）が閉じます。Crane 側に位置制御ループを作らないでください。Crane は位置指令を送るだけなので、無線区間は制御ループの外側に出ます。制御則と既定値は [CM4 の位置制御](https://github.com/ibis-ssl/Orion_CM4/blob/main/doc/position_control.md) を参照してください。
