@@ -315,7 +315,28 @@ float floatAt(const std::vector<uint8_t> & d, size_t offset)
 }
 }  // namespace
 
-TEST_F(SenderCallbackTest, PositionControlConfigDefaultsToVersion2With28Bytes)
+TEST_F(SenderCallbackTest, PositionControlConfigVersion2With28BytesWhenRequested)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50998));
+  rx.non_blocking(true);
+  startSender(false, {rclcpp::Parameter("position_control.config_version", 2)});
+  publishWorldModel(0ms);
+  RobotCommands msg;
+  msg.robot_commands = {command(1)};
+  ASSERT_TRUE(send(msg).has_value());
+  spinUntil([] { return false; }, 200ms);
+
+  const auto d = receiveConfig(rx);
+  ASSERT_EQ(d.size(), 28u);
+  EXPECT_EQ(d[4], 2);
+  EXPECT_EQ(d[5], 0xFF);
+  EXPECT_FLOAT_EQ(floatAt(d, 8), 2.0f);   // kp の既定
+  EXPECT_FLOAT_EQ(floatAt(d, 12), 3.0f);  // deceleration の既定
+}
+
+TEST_F(SenderCallbackTest, PositionControlConfigDefaultsToVersion3With40Bytes)
 {
   boost::asio::io_service io;
   boost::asio::ip::udp::socket rx(
@@ -329,11 +350,12 @@ TEST_F(SenderCallbackTest, PositionControlConfigDefaultsToVersion2With28Bytes)
   spinUntil([] { return false; }, 200ms);
 
   const auto d = receiveConfig(rx);
-  ASSERT_EQ(d.size(), 28u);
-  EXPECT_EQ(d[4], 2);
-  EXPECT_EQ(d[5], 0xFF);
-  EXPECT_FLOAT_EQ(floatAt(d, 8), 2.0f);   // kp の既定
-  EXPECT_FLOAT_EQ(floatAt(d, 12), 3.0f);  // deceleration の既定
+  ASSERT_EQ(d.size(), 40u);
+  EXPECT_EQ(d[4], 3);
+  // 追加項目の既定は specs の既定値
+  EXPECT_FLOAT_EQ(floatAt(d, 28), 1.3f);
+  EXPECT_FLOAT_EQ(floatAt(d, 32), 1.2f);
+  EXPECT_FLOAT_EQ(floatAt(d, 36), 0.3f);
 }
 
 TEST_F(SenderCallbackTest, PositionControlConfigVersion3Has40BytesWithExtraFields)

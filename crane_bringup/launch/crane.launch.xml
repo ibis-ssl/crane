@@ -174,9 +174,9 @@ limitations under the License.
     <param name="position_control.kd" value="0.0"/>
     <param name="position_control.deceleration" value="$(var robot_acceleration.deceleration_high)"/>
     <param name="position_control.tolerance" value="0.01"/>
-    <!-- version 3 の追加項目。config_version を 3 にするのは全機の CM4 と cm4-sim が対応してから。
+    <!-- version 3 の追加項目。version 3 に対応していない CM4・cm4-sim が混ざる間は config_version を 2 にする。
          path_deceleration は crane の計画減速度と同じ値を送る（deceleration とは別に管理する） -->
-    <param name="position_control.config_version" value="2"/>
+    <param name="position_control.config_version" value="3"/>
     <param name="position_control.path_deceleration" value="$(var planning_deceleration)"/>
     <param name="robot_acceleration.acceleration" value="$(var robot_acceleration.acceleration)"/>
     <param name="robot_acceleration.deceleration_high" value="$(var robot_acceleration.deceleration_high)"/>
