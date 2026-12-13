@@ -103,6 +103,9 @@ private:
   rclcpp::Publisher<crane_msgs::msg::PositionControlConfig>::SharedPtr position_control_config_pub_;
 
   int counter_{0};
+  // 機体ごとの送信連番（specs common/motion_control_packets.md「送信連番」）。
+  // CHECK_COUNTER と違い機体ごとに数え、データグラムを実際に送れたときだけ進める。
+  std::array<uint16_t, CommConfig::AI_CMD_V2_ROBOT_NUM> tx_sequences_{};
 
 public:
   explicit IbisSenderNode(const rclcpp::NodeOptions & options)
@@ -326,7 +329,7 @@ private:
     const crane_msgs::msg::RobotCommand & command, int counter,
     const std::vector<uint8_t> & available_ids)
   {
-    RobotCommandV2 packet;
+    RobotCommandV2 packet{};
     const float resolved_max_velocity =
       std::max(0.0f, command.local_planner_config.final_planned_max_velocity.value);
     const float resolved_max_acceleration =
@@ -351,6 +354,11 @@ private:
     packet.dribble_power = std::clamp(command.dribble_power, 0.f, 1.f);
     packet.enable_chip = command.chip_enable;
     packet.stop_emergency = command.stop_flag;
+    // 通常の指令はすべて連番を載せる。STEER_INIT / PAD_POLAR の指令は crane からは送らない。
+    if (command.robot_id < tx_sequences_.size()) {
+      packet.sequence_valid = true;
+      packet.tx_sequence = tx_sequences_[command.robot_id];
+    }
 
     double current_speed = std::hypot(command.current_velocity.x, command.current_velocity.y);
     double target_speed = resolved_max_velocity;
@@ -435,6 +443,7 @@ private:
         command, "SenderAccelerationLimit", formatPlanningDouble(packet.acceleration_limit));
       addOrUpdatePlanningFactor(
         command, "SenderElapsedVisionMs", std::to_string(packet.elapsed_time_ms_since_last_vision));
+      addOrUpdatePlanningFactor(command, "SenderTxSequence", std::to_string(packet.tx_sequence));
 
       std::array<uint8_t, CommConfig::AI_CMD_V2_PACKET_SIZE> buf{};
       // 受信側（ai_cmd_v2.out）は先頭が本体の CHECK_COUNTER と一致しないデータグラムを捨てる
@@ -448,6 +457,8 @@ private:
         udp_socket_.send_to(boost::asio::buffer(buf), command_endpoints_[command.robot_id]);
         sent = true;
         last_sent_robot_ids_.push_back(command.robot_id);
+        // 65535 の次は 0（uint16 の剰余）。
+        ++tx_sequences_[command.robot_id];
       } catch (std::exception & e) {
         RCLCPP_ERROR_THROTTLE(
           get_logger(), *get_clock(), 1000, "❌ Packet Send Error (robot_id=%d, %s): %s",

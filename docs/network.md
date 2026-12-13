@@ -102,6 +102,11 @@ ros2 topic echo /position_control_config &
 ros2 bag play --rate 10 <bag>
 ```
 
+### 指令に載せる値
+
+- `VISION_GLOBAL_*` には Tracker の推定値を外挿せずに入れます。`LATENCY_TIME_MS` は送った観測の遅延を表し、Main の遅延補償と二重にならないようにします（[制御パケット](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md#各フィールドの使われ方)）。
+- 指令の byte 61..62 に機体ごとの送信連番を載せ、FLAGS の `SEQUENCE_VALID` を立てます。連番はデータグラムを送れた機体だけ進みます。CM4 が欠落の診断に使います（[送信連番](https://github.com/ibis-ssl/specs/blob/main/common/motion_control_packets.md#送信連番)。実装待ちの仕様）。
+
 ## 動かないとき
 
 [診断](diagnostics.md)を確認し、Craneの指令生成、UDP送信、CM4の受信・UART中継、G474の解釈、フィードバックの順に切り分けます。届いているのに動作が違う場合は、モード・座標・単位・パケット互換性を確認します。

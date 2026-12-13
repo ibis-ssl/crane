@@ -295,3 +295,54 @@ TEST_F(SenderCallbackTest, SendsOne65ByteDatagramPerRobotToItsOwnPort)
     EXPECT_EQ(datagram[0], datagram[1 + CHECK_COUNTER]);
   }
 }
+
+TEST_F(SenderCallbackTest, TxSequenceIsPerRobotAndAdvancesPerDatagram)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx1(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50991));
+  boost::asio::ip::udp::socket rx3(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50993));
+  rx1.non_blocking(true);
+  rx3.non_blocking(true);
+
+  startSender(false);
+  publishWorldModel(0ms);
+
+  const auto receiveOne = [](boost::asio::ip::udp::socket & rx) {
+    std::array<uint8_t, 1024> buf{};
+    boost::system::error_code ec;
+    const auto n = rx.receive(boost::asio::buffer(buf), 0, ec);
+    return ec ? std::vector<uint8_t>{} : std::vector<uint8_t>(buf.begin(), buf.begin() + n);
+  };
+  // 機体 1 は毎回、機体 3 は 2 回目だけ送る。連番は機体ごとに数える
+  const auto sequenceOf = [](const std::vector<uint8_t> & datagram) {
+    EXPECT_EQ(datagram.size(), 65u);
+    EXPECT_NE(datagram[1 + FLAGS] & (1 << SEQUENCE_VALID), 0);
+    return convertTwoByteToUInt16(datagram[1 + TX_SEQUENCE_HIGH], datagram[1 + TX_SEQUENCE_LOW]);
+  };
+  const auto sendAndReceive = [&](std::vector<uint8_t> ids) {
+    RobotCommands msg;
+    for (const auto id : ids) msg.robot_commands.push_back(command(id));
+    EXPECT_TRUE(send(msg).has_value());
+    std::vector<uint8_t> d1;
+    std::vector<uint8_t> d3;
+    spinUntil([&] {
+      if (d1.empty()) d1 = receiveOne(rx1);
+      if (d3.empty()) d3 = receiveOne(rx3);
+      const bool want1 = std::ranges::count(ids, 1) > 0;
+      const bool want3 = std::ranges::count(ids, 3) > 0;
+      return (!want1 || !d1.empty()) && (!want3 || !d3.empty());
+    });
+    return std::make_pair(d1, d3);
+  };
+
+  auto [first1, first3] = sendAndReceive({1});
+  ASSERT_FALSE(first1.empty());
+  EXPECT_EQ(sequenceOf(first1), 0);
+  auto [second1, second3] = sendAndReceive({1, 3});
+  ASSERT_FALSE(second1.empty());
+  ASSERT_FALSE(second3.empty());
+  EXPECT_EQ(sequenceOf(second1), 1);
+  EXPECT_EQ(sequenceOf(second3), 0);
+}
