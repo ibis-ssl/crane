@@ -11,6 +11,9 @@ env:
 permissions:
   contents: read
   packages: write
+  # 失敗時に PR へログ URL をコメントするため
+  issues: write
+  pull-requests: write
 
 jobs:
   create_scenario_test_image:
@@ -248,7 +251,7 @@ jobs:
         id: pytest
         run: |
           source env/bin/activate
-          pytest scenario_test/${{ matrix.env.TEST }}.py --vision_port=10020 --logging --log_recorder=./ssl-log-recorder
+          pytest scenario_test/${{ matrix.env.TEST }}.py --vision_port=10020 --referee_port=11003 --logging --log_recorder=./ssl-log-recorder
           echo "LOG_EXISTS=$(find . -maxdepth 1 -name '*.log.gz' -print -quit)" >> "$GITHUB_ENV"
 
       - name: Get and print logs
@@ -294,7 +297,9 @@ jobs:
           path: '*.log'
 
       - name: Comment PR with Artifact URL
-        if: ${{ failure() }}
+        if: ${{ failure() && github.event_name == 'pull_request' }}
+        # フォーク PR では書き込み権限が無く 403 になる。本来のテスト失敗を隠さないよう無視する
+        continue-on-error: true
         uses: peter-evans/create-or-update-comment@v4
         with:
           issue-number: ${{ github.event.pull_request.number }}
