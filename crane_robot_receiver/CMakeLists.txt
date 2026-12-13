@@ -64,6 +64,12 @@ if(BUILD_TESTING)
   target_include_directories(test_robot_feedback_protocol PRIVATE include)
   ament_target_dependencies(test_robot_feedback_protocol rclcpp)
 
+  ament_add_gtest(
+    test_cm4_diagnostics_protocol
+    test/test_cm4_diagnostics_protocol.cpp
+  )
+  target_include_directories(test_cm4_diagnostics_protocol PRIVATE include)
+
   ament_auto_add_gtest(test_diagnostic_publisher
     test/test_diagnostic_publisher.cpp
     src/diagnostic_publisher.cpp
