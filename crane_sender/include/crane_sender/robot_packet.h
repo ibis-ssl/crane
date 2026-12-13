@@ -146,6 +146,8 @@ typedef struct
   uint8_t data[64];
 } RobotCommandSerializedV2;
 
+// byte 38..60 は mode 4 では経路領域（未使用時は 0）、byte 61..62 は送信連番（経路と独立）。
+// gen_layout.py は enum の中のコメントを取り除かないので、コメントは enum の外に置く。
 enum Address {
   HEADER,
   CHECK_COUNTER,
@@ -178,7 +180,6 @@ enum Address {
   TARGET_GLOBAL_POS_Y_LOW,
   TERMINAL_VELOCITY_HIGH,
   TERMINAL_VELOCITY_LOW,
-  // mode 4 では byte 38..60 を経路領域に割り当てる（未使用時は 0）。連番は経路と独立。
   TX_SEQUENCE_HIGH = 61,
   TX_SEQUENCE_LOW = 62,
   RESERVED_63 = 63,
