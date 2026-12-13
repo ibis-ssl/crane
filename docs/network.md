@@ -46,70 +46,56 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 
 受信ノードは共通仕様の同期値でOrionと4WSを識別し、初回と機種変更時に機体番号と機種をログに出します。4WSで姿勢または位置が未取得の場合は受信統計だけを更新し、制御用の集計・配信から除外します。
 
-## Crane だけ Duck の追跡結果に切り替える
+## Crane のトラッカーを Duck に切り替える
 
-開発環境では [Compose の設定](../docker/dev/docker-compose.yaml)で切り替えます。
-Duck はトラッカーです。審判を担当する AutoRef は構成に残し、Game Controller と録画の設定も変えません。
-同じ Linux ホストの Docker を使うため、ホストに .NET は不要です。
+[開発用 Compose](https://github.com/ibis-ssl/crane/blob/develop/docker/dev/docker-compose.yaml) の `services:` 直下で、**どちらか一方だけ**を有効にします。
+既定は ER-Force です。Crane の受信ポートは常に 11010 で、起動引数の追加やホストへの .NET の導入は不要です。
 
-### 開発環境で切り替える
+1. Crane を終了し、変更前の構成で `./scripts/docker-dev.sh sim down` を実行します（実機は `real down`）。
+2. コメントを次のように入れ替えます。Duck は追跡のみを担当し、自動審判は ER-Force のままです。
 
-1. Crane を終了し、現在のモードで `./scripts/docker-dev.sh sim down`（実機は `real down`）を実行します。
-2. `docker/dev/docker-compose.yaml` の AutoRef の下で **`# duck-tracker: *duck-tracker` の行だけ**コメントを外します。
-3. ネットワークを準備し、同じ作業コピーでビルドした Crane を通常どおり起動します。**`tracker:=duck` は付けず、`CRANE_TRACKER` も設定しません。**
+   ```yaml
+   services:
+     # <<: *erforce-tracking
+     <<: *duck-tracking
+   ```
 
-公開前は[ローカル版](#イメージの選び方)を用意し、下の `docker-dev.sh` を実行する端末で `DUCK_TRACKER_REVISION` を設定してください。
+3. 開発環境と Crane を順に起動します。版を指定しなければ Duck の `main` が使われます。
 
-```bash
-# シミュレーション。実機では sim を real に、sim:=true を sim:=false に変更
-./scripts/docker-dev.sh sim up -d
-ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph
-```
+   ```bash
+   ./scripts/docker-dev.sh sim up -d
+   ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph
+   ```
 
-Crane は起動時にその作業コピーの Compose 設定を読み、Duck が有効なら受信先だけを切り替えます。
-起動ログの `source=duck_compose` が目印です。これは設定の確認で、Duck の稼働確認ではありません。
-
-Crane を終了しても Duck は動き続けます。元に戻すときは必ず **先に同じモードで down** し、
-コメントを戻してから両方を起動してください。既定のまま、または Compose ファイルがない環境では、
-Crane は Docker を呼ばず従来の `224.5.23.2:11010` を購読します。
-
-### Compose で Duck を起動しない場合だけ
-
-Compose で Duck が動いているときは、先に同じモードで `down` してから Duck の行をコメントに戻します。
-[通常の起動手順](#起動)の `ros2 launch` にだけ `tracker:=duck` を追加します。
-[実機の自動再起動スクリプト](../scripts/auto_restart.bash)では `CRANE_TRACKER=duck` でも指定できます。
-
-この場合は Crane が Duck を起動し、Crane の終了時にそのコンテナを削除します。
-**Compose と併用すると同名コンテナが競合し、Crane の起動が中断します。** 既存のコンテナは削除しません。
-従来の入力を明示するには `tracker:=external` を指定します。
+実機では[ネットワークを切り替え](#実機へ切り替える)、`sim` を `real`、`sim:=true` を `sim:=false` に置き換えます。
+Crane を止めても Duck は残ります。戻すときも **先に同じモードで down** し、コメントを戻してから再起動します。
 
 ### イメージの選び方
 
-[Duck のビルド手順](https://github.com/ibis-ssl/Duck/blob/97987fba857c848c87297a037ca51819e88b8c9d/Tracker/Tracker.RuntimeHost/README.md)に従い、
-初回公開までは手元にある `duck-tracker:<コミットID>` を使います。リンク先の `tracker:=duck` は単独起動用です。
-以下の指定は Duck を起動する側に渡します。
+環境変数は `docker-dev.sh` を実行する端末で設定します。
 
 | 使いたい版 | 環境変数 | 取得方法 |
 |---|---|---|
 | ローカル版 | `DUCK_TRACKER_REVISION=<コミットID>` | 手元だけで探す（`never`） |
-| 公開後の最新版 | 両変数を解除 | `ghcr.io/ibis-ssl/duck-tracker:main` を毎回確認（`always`） |
+| 最新版 | 両変数を解除 | `ghcr.io/ibis-ssl/duck-tracker:main` を毎回確認（`always`） |
 | 試験した版を固定 | `DUCK_TRACKER_IMAGE=ghcr.io/ibis-ssl/duck-tracker@sha256:…` | 手元になければ取得（`missing`） |
 
 `DUCK_TRACKER_IMAGE` は `DUCK_TRACKER_REVISION` より優先し、`local` を指定したときだけ版指定が必要です。
-公式の `:main` 以外の明示タグは `missing` です。Crane が直接起動する場合だけ、環境変数より `duck_image` 引数が優先されます。
+公式の `:main` 以外の明示タグは `missing` です。
 
-### 受信を確認する
+### Duck を選んだときの通信
 
-| 用途 | Duck の設定 | Vision 入力 | Crane が受け取る追跡結果 |
+| モード | Vision → Duck | Duck → Crane | ER-Force → Game Controller・録画 |
 |---|---|---|---|
-| シミュレーション | `sim` | `224.5.23.2:10020` | `224.5.23.2:11011` |
-| 実機 | `default` | `224.5.23.2:10006` | `127.0.0.1:11011` |
+| `sim` | `224.5.23.2:10020` | `224.5.23.2:11010` | `224.5.23.2:11011` |
+| `real` | `224.5.23.2:10006` | `127.0.0.1:11010` | `224.5.23.2:10010` |
 
-実機ではホストのネットワークを共有し、Duck の出力を同じホストの Crane にだけ渡します。
-リモートの Docker エンジンや独立したネットワーク内の Crane は対象外です。
+11010 へ送信するのは Duck だけにします。TIGERs など別のトラッカーを同時に流すと、Crane が両方の結果を受け取ります。
+実機では同じ Linux ホストのネットワークを共有し、11010 の受信も Crane だけにしてください。
+ほかのプロセスも同じポートを開くと、ローカル宛ての通信が Crane に届かない場合があります。
 
-起動ログの `Tracker=11011` と、`/world_model` の `delay_checkpoints` に
-`tracker_udp_received` と `tracker_parsed` が続けて出ることを確認します。座標だけでは Vision からの代替表示と区別できません。
+`./scripts/docker-dev.sh sim logs duck-tracker` で送信を確認し、`/world_model` の `delay_checkpoints` で
+`tracker_udp_received` と `tracker_parsed` の更新を見ます。座標だけでは Vision からの代替表示と区別できません。
 
 ## ロボット側の位置制御
 
