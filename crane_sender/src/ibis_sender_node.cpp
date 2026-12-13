@@ -46,6 +46,20 @@ constexpr int AI_CMD_V2_ROBOT_NUM = 11;
 constexpr int AI_CMD_V2_PACKET_SIZE = AI_CMD_V2_SIZE + 1;
 // 位置制御設定パケットのフォーマット版（Orion_CM4 cm4/bridge/config_packet.h の byte 4）
 constexpr uint8_t POSITION_CONTROL_CONFIG_VERSION = 2;
+// version 3 は version 2 に lateral_acceleration / path_deceleration / lookahead_distance を
+// 足した 40 バイト（specs common/motion_control_packets.md「位置制御設定：version 3」）。
+// 全機の CM4 と cm4_sim が version 3 に対応するまで送らない。
+// 非対応の CM4 は version 3 をデータグラムごと拒否し、kp などの更新も反映されなくなる
+constexpr uint8_t POSITION_CONTROL_CONFIG_VERSION_3 = 3;
+constexpr size_t POSITION_CONTROL_CONFIG_SIZE_V2 = 28;
+constexpr size_t POSITION_CONTROL_CONFIG_SIZE_V3 = 40;
+// version 3 の追加項目の範囲（範囲外・非有限は CM4 が設定全体を拒否する）
+constexpr double LATERAL_ACCELERATION_MIN = 0.1;
+constexpr double LATERAL_ACCELERATION_MAX = 10.0;
+constexpr double PATH_DECELERATION_MIN = 0.1;
+constexpr double PATH_DECELERATION_MAX = 20.0;
+constexpr double LOOKAHEAD_DISTANCE_MIN = 0.05;
+constexpr double LOOKAHEAD_DISTANCE_MAX = 1.0;
 }  // namespace CommConfig
 
 class IbisSenderNode : public rclcpp::Node
@@ -98,6 +112,14 @@ private:
   double position_control_tolerance_ = 0.01;
   double position_control_ki_ = 0.0;
   double position_control_kd_ = 0.0;
+  // 送る設定パケットの版。既定は 2。version 3 は全機の CM4 と cm4_sim（CM4_SIM_TAG）が
+  // 対応してから明示的に指定する
+  int position_control_config_version_ = CommConfig::POSITION_CONTROL_CONFIG_VERSION;
+  // version 3 の追加項目。既定は specs の既定値。path_deceleration は crane の計画減速度と
+  // 同じ値にする（launch で planning_deceleration を渡す）。deceleration とは別に管理する
+  double position_control_lateral_acceleration_ = 1.3;
+  double position_control_path_deceleration_ = 1.2;
+  double position_control_lookahead_distance_ = 0.3;
 
   // 送ったゲインを bag に残すための publisher（sendPositionControlConfig で使う）
   rclcpp::Publisher<crane_msgs::msg::PositionControlConfig>::SharedPtr position_control_config_pub_;
@@ -157,6 +179,14 @@ public:
       this, "position_control.tolerance", position_control_tolerance_);
     crane::get_or_declare_parameter(this, "position_control.ki", position_control_ki_);
     crane::get_or_declare_parameter(this, "position_control.kd", position_control_kd_);
+    crane::get_or_declare_parameter(
+      this, "position_control.config_version", position_control_config_version_);
+    crane::get_or_declare_parameter(
+      this, "position_control.lateral_acceleration", position_control_lateral_acceleration_);
+    crane::get_or_declare_parameter(
+      this, "position_control.path_deceleration", position_control_path_deceleration_);
+    crane::get_or_declare_parameter(
+      this, "position_control.lookahead_distance", position_control_lookahead_distance_);
 
     // CM4 側の既定は 12350（ai_cmd_v2.out / cm4_sim.out の --config-port）。
     const int position_control_config_port =
@@ -515,9 +545,21 @@ private:
 
     // 送る値と bag に残す値を二重に書かないよう、メッセージを先に組んでから
     // そこからパケットの並びを作る。片方だけ直して記録がずれるのを防ぐため。
+    const auto version = get_parameter("position_control.config_version").as_int();
+    if (
+      version != CommConfig::POSITION_CONTROL_CONFIG_VERSION &&
+      version != CommConfig::POSITION_CONTROL_CONFIG_VERSION_3) {
+      RCLCPP_ERROR_THROTTLE(
+        get_logger(), *get_clock(), 5000,
+        "position_control.config_version=%d は未対応です（2 か 3）。設定パケットを送りません",
+        static_cast<int>(version));
+      return;
+    }
+    const bool is_v3 = version == CommConfig::POSITION_CONTROL_CONFIG_VERSION_3;
+
     crane_msgs::msg::PositionControlConfig config_msg;
     config_msg.header.stamp = get_clock()->now();
-    config_msg.packet_version = CommConfig::POSITION_CONTROL_CONFIG_VERSION;
+    config_msg.packet_version = static_cast<uint8_t>(version);
     config_msg.target_robot_id = crane_msgs::msg::PositionControlConfig::TARGET_ALL_ROBOTS;
     config_msg.kp = static_cast<float>(get_parameter("position_control.kp").as_double());
     config_msg.deceleration =
@@ -531,7 +573,43 @@ private:
     const float values[5] = {
       config_msg.kp, config_msg.deceleration, config_msg.tolerance, config_msg.ki, config_msg.kd};
 
-    uint8_t buf[28] = {};
+    if (is_v3) {
+      config_msg.lateral_acceleration =
+        static_cast<float>(get_parameter("position_control.lateral_acceleration").as_double());
+      config_msg.path_deceleration =
+        static_cast<float>(get_parameter("position_control.path_deceleration").as_double());
+      config_msg.lookahead_distance =
+        static_cast<float>(get_parameter("position_control.lookahead_distance").as_double());
+      // 追加項目が範囲外・非有限だと CM4 は設定全体を拒否する。送っても現在の設定が残るだけなので、
+      // 送らずに原因を可聴にする
+      const auto in_range = [](float v, double lo, double hi) {
+        return std::isfinite(v) && v >= lo && v <= hi;
+      };
+      if (
+        !in_range(
+          config_msg.lateral_acceleration, CommConfig::LATERAL_ACCELERATION_MIN,
+          CommConfig::LATERAL_ACCELERATION_MAX) ||
+        !in_range(
+          config_msg.path_deceleration, CommConfig::PATH_DECELERATION_MIN,
+          CommConfig::PATH_DECELERATION_MAX) ||
+        !in_range(
+          config_msg.lookahead_distance, CommConfig::LOOKAHEAD_DISTANCE_MIN,
+          CommConfig::LOOKAHEAD_DISTANCE_MAX)) {
+        // 送らなくても、組み立てた設定は sent=false で残す（/rosout は bag に入らない）
+        config_msg.sent = false;
+        position_control_config_pub_->publish(config_msg);
+        RCLCPP_ERROR_THROTTLE(
+          get_logger(), *get_clock(), 5000,
+          "version 3 の追加項目が範囲外です (lateral_acceleration=%.3f [0.1,10], "
+          "path_deceleration=%.3f [0.1,20], lookahead_distance=%.3f [0.05,1.0])。"
+          "設定パケットを送りません",
+          config_msg.lateral_acceleration, config_msg.path_deceleration,
+          config_msg.lookahead_distance);
+        return;
+      }
+    }
+
+    uint8_t buf[CommConfig::POSITION_CONTROL_CONFIG_SIZE_V3] = {};
     buf[0] = 'O';
     buf[1] = 'C';
     buf[2] = '4';
@@ -539,6 +617,15 @@ private:
     buf[4] = config_msg.packet_version;
     buf[5] = config_msg.target_robot_id;
     memcpy(&buf[8], values, sizeof(values));
+    if (is_v3) {
+      // byte 28..39: lateral_acceleration, path_deceleration, lookahead_distance
+      const float extra[3] = {
+        config_msg.lateral_acceleration, config_msg.path_deceleration,
+        config_msg.lookahead_distance};
+      memcpy(&buf[28], extra, sizeof(extra));
+    }
+    const size_t buf_size = is_v3 ? CommConfig::POSITION_CONTROL_CONFIG_SIZE_V3
+                                  : CommConfig::POSITION_CONTROL_CONFIG_SIZE_V2;
 
     config_msg.sent = !last_sent_robot_ids_.empty();
     std::vector<boost::asio::ip::udp::endpoint> sent_endpoints;
@@ -549,7 +636,7 @@ private:
       }
       sent_endpoints.push_back(endpoint);
       try {
-        udp_socket_.send_to(boost::asio::buffer(buf), endpoint);
+        udp_socket_.send_to(boost::asio::buffer(buf, buf_size), endpoint);
       } catch (std::exception & e) {
         config_msg.sent = false;
         RCLCPP_WARN_THROTTLE(
