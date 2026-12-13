@@ -86,6 +86,14 @@ def _u16(data: bytes, offset: int) -> int:
     return struct.unpack_from("<H", data, offset)[0]
 
 
+def _decode_steering_angle(data: bytes, offset: int) -> float | None:
+    """ステア現在角度（上位バイト先行、±10π rad、0xFFFF は未校正・未取得で None）。"""
+    raw = struct.unpack_from(">H", data, offset)[0]
+    if raw == L.STEERING_ANGLE_INVALID:
+        return None
+    return (raw - 32767.0) * (10.0 * math.pi) / 32767.0
+
+
 @dataclass
 class Feedback:
     """crane_robot_receiver の RobotFeedback と同じ読み方をした 128B。"""
@@ -105,6 +113,8 @@ class Feedback:
     odom_speed: tuple[float, float]
     mouse_odom: tuple[float, float]
     mouse_vel: tuple[float, float]
+    steering_angle: tuple[float | None, ...]
+    steering_motor_temperature: tuple[int, ...]
     values: tuple[float, ...]
     sync_valid: bool
     boot_like: bool
@@ -113,7 +123,9 @@ class Feedback:
     def to_json(self) -> dict[str, object]:
         # 未取得の4WS帰還をJSONのnullにし、NaNをWebクライアントへ渡さない。
         def finite(value):
-            return None if isinstance(value, float) and not math.isfinite(value) else value
+            return (
+                None if isinstance(value, float) and not math.isfinite(value) else value
+            )
 
         fields = {
             "counter": self.counter,
@@ -131,13 +143,17 @@ class Feedback:
             "odom_speed": list(self.odom_speed),
             "mouse_odom": list(self.mouse_odom),
             "mouse_vel": list(self.mouse_vel),
+            "steering_angle": list(self.steering_angle),
+            "steering_motor_temperature": list(self.steering_motor_temperature),
             "values": list(self.values),
             "machine_type": self.machine_type,
             "sync_valid": self.sync_valid,
             "boot_like": self.boot_like,
         }
         return {
-            key: [finite(x) for x in value] if isinstance(value, list) else finite(value)
+            key: [finite(x) for x in value]
+            if isinstance(value, list)
+            else finite(value)
             for key, value in fields.items()
         }
 
@@ -148,8 +164,12 @@ def decode_feedback(data: bytes) -> Feedback:
 
     # sync_valid は同期バイトと CRC-8/ATM の両方が合っていること
     sync = (data[_OFF["SYNC_0"]], data[_OFF["SYNC_1"]])
-    machine = {L.FEEDBACK_SYNC: "orion", L.FEEDBACK_SYNC_4WS: "4ws"}.get(sync, "unknown")
-    sync_valid = machine != "unknown" and crc8(data[_OFF["COUNTER"] :]) == data[_OFF["CRC"]]
+    machine = {L.FEEDBACK_SYNC: "orion", L.FEEDBACK_SYNC_4WS: "4ws"}.get(
+        sync, "unknown"
+    )
+    sync_valid = (
+        machine != "unknown" and crc8(data[_OFF["COUNTER"] :]) == data[_OFF["CRC"]]
+    )
     # RobotFeedback.msg の TEMP_*（モーター 4、FET、コイル 2）の並び
     temperature = (
         *(data[_OFF["TEMP_MOTOR_0"] + i] for i in range(4)),
@@ -158,6 +178,12 @@ def decode_feedback(data: bytes) -> Feedback:
         data[_OFF["TEMP_COIL_1"]],
     )
     voltage = (_f32(data, _OFF["VOLTAGE_0"]), _f32(data, _OFF["VOLTAGE_1"]))
+    steering_angle = tuple(
+        _decode_steering_angle(data, _OFF["STEERING_ANGLE_0"] + 2 * i) for i in range(4)
+    )
+    steering_motor_temperature = tuple(
+        data[_OFF["TEMP_STEERING_MOTOR_0"] + i] for i in range(4)
+    )
     values = tuple(_f32(data, offset) for offset in _VALUES_OFFSETS)
 
     return Feedback(
@@ -178,6 +204,8 @@ def decode_feedback(data: bytes) -> Feedback:
         odom_speed=(_f32(data, _OFF["ODOM_SPEED_X"]), _f32(data, _OFF["ODOM_SPEED_Y"])),
         mouse_odom=(_f32(data, _OFF["MOUSE_ODOM_X"]), _f32(data, _OFF["MOUSE_ODOM_Y"])),
         mouse_vel=(_f32(data, _OFF["MOUSE_VEL_X"]), _f32(data, _OFF["MOUSE_VEL_Y"])),
+        steering_angle=steering_angle,
+        steering_motor_temperature=steering_motor_temperature,
         values=values,
         machine_type=machine,
         sync_valid=sync_valid,

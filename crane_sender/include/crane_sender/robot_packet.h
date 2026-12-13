@@ -179,6 +179,10 @@ enum FlagAddress {
   IS_VISION_AVAILABLE = 0,
   ENABLE_CHIP = 1,
   STOP_EMERGENCY = 3,
+  STEER_INIT = 4,
+  PAD_POLAR = 5,
+  PATH_VALID = 6,
+  SEQUENCE_VALID = 7,
 };
 
 inline void RobotCommandSerializedV2_serialize(

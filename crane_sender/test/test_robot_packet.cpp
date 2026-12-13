@@ -239,6 +239,18 @@ TEST(RobotPacket, LatencyTimeBytes)
   EXPECT_EQ(serialize_latency(NAN), std::make_pair(uint8_t{0x00}, uint8_t{0x00}));
 }
 
+// FLAGS のビット位置を specs/common/control_packet.md と一致させて固定する
+TEST(RobotPacket, FlagAddressBitPositions)
+{
+  EXPECT_EQ(0, static_cast<int>(IS_VISION_AVAILABLE));
+  EXPECT_EQ(1, static_cast<int>(ENABLE_CHIP));
+  EXPECT_EQ(3, static_cast<int>(STOP_EMERGENCY));
+  EXPECT_EQ(4, static_cast<int>(STEER_INIT));
+  EXPECT_EQ(5, static_cast<int>(PAD_POLAR));
+  EXPECT_EQ(6, static_cast<int>(PATH_VALID));
+  EXPECT_EQ(7, static_cast<int>(SEQUENCE_VALID));
+}
+
 int main(int argc, char ** argv)
 {
   testing::InitGoogleTest(&argc, argv);

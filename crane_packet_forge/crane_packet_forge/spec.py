@@ -175,17 +175,22 @@ class PacketSpec:
             out.append(
                 f"elapsed_time_ms_since_last_vision={elapsed} は 500ms 超。受信側は出力を止める。"
             )
-        undefined_bits = (
-            "flags.bit2",
-            "flags.bit4",
-            "flags.bit5",
-            "flags.bit6",
-            "flags.bit7",
-        )
+        defined_bits = set(L.FLAG_BITS.values())
+        undefined_bits = {f"flags.bit{b}" for b in range(8) if b not in defined_bits}
         for key, value in merged.items():
-            if key in undefined_bits and value:
+            if not value:
+                continue
+            if key in undefined_bits:
                 out.append(
                     f"{key} は robot_packet.h に定義が無いビット。受信側の挙動は未知。"
+                )
+            elif key in ("flags.steer_init", "flags.pad_polar"):
+                out.append(
+                    f"{key} は Atlas (4WS) Mode 3 専用ビット。Orion や通常 AI 走行では 0 にする。"
+                )
+            elif key in ("flags.path_valid", "flags.sequence_valid"):
+                out.append(
+                    f"{key} は拡張仕様（実装待ち）。未対応の SBC や現行 Atlas Main はフレームを拒否しうる。"
                 )
         unknown_bytes = sorted(i for i in self.raw_bytes if i >= 38)
         if unknown_bytes:

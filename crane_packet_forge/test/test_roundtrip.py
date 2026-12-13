@@ -258,3 +258,44 @@ def test_kick_power_quantization_is_lossy_but_stable() -> None:
         once = encode_power(decode_power(byte))
         twice = encode_power(decode_power(once))
         assert once == twice, f"byte {byte} で値が落ち続ける"
+
+
+def test_decode_feedback_orion_and_4ws_steering() -> None:
+    """Orion (0xEA) と 4WS (0xEB) の機種判別およびステア帰還（±10π / 0xFFFF 無効）を復号できる。"""
+    import math
+
+    from crane_packet_forge.feedback import crc8, decode_feedback
+
+    off = L.FEEDBACK_OFFSETS
+    buf = bytearray(L.FEEDBACK_SIZE)
+    buf[off["SYNC_0"]], buf[off["SYNC_1"]] = L.FEEDBACK_SYNC_4WS
+    buf[off["COUNTER"]] = 7
+    # 軸 0: 0x7FFF (0 rad), 軸 1: 0xFFFF (未校正 None), 軸 2: 0xFFFE (+10π), 軸 3: 0x0000 (-10π)
+    buf[off["STEERING_ANGLE_0"] : off["STEERING_ANGLE_0"] + 8] = bytes(
+        [0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0x00, 0x00]
+    )
+    buf[off["TEMP_STEERING_MOTOR_0"] : off["TEMP_STEERING_MOTOR_0"] + 4] = bytes(
+        [31, 32, 33, 34]
+    )
+    buf[off["CRC"]] = crc8(bytes(buf[off["COUNTER"] :]))
+
+    fb_4ws = decode_feedback(bytes(buf))
+    assert fb_4ws.sync_valid is True
+    assert fb_4ws.machine_type == "4ws"
+    assert fb_4ws.steering_angle[0] == pytest.approx(0.0, abs=1e-6)
+    assert fb_4ws.steering_angle[1] is None
+    assert fb_4ws.steering_angle[2] == pytest.approx(10.0 * math.pi, abs=1e-3)
+    assert fb_4ws.steering_angle[3] == pytest.approx(-10.0 * math.pi, abs=1e-3)
+    assert fb_4ws.steering_motor_temperature == (31, 32, 33, 34)
+
+    # 同期バイトは CRC 対象外なので、0xEA へ書き換えても CRC はそのまま有効で orion と判別される
+    buf[off["SYNC_0"]], buf[off["SYNC_1"]] = L.FEEDBACK_SYNC
+    fb_orion = decode_feedback(bytes(buf))
+    assert fb_orion.sync_valid is True
+    assert fb_orion.machine_type == "orion"
+
+    # 未知の同期バイト 0xEC は無効
+    buf[off["SYNC_1"]] = 0xEC
+    fb_unknown = decode_feedback(bytes(buf))
+    assert fb_unknown.sync_valid is False
+    assert fb_unknown.machine_type == "unknown"
