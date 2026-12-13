@@ -117,13 +117,13 @@ targets_duck() {
     # 他サービスだけと確定できる単純な指定だけを除外する。
     # -p のプロジェクト名や --attach の表示先は、起動対象ではない。
     set -- "${DOCKER_ARGS[@]}"
-    while (( $# )); do
+    while (($#)); do
         arg=$1
         shift
         case "$arg" in
         "$COMPOSE_COMMAND" | -d | --detach | --no-deps) continue ;;
         -p | --project-name | --attach | --no-attach)
-            (( $# )) || return 0
+            (($#)) || return 0
             shift
             continue
             ;;
