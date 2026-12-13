@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <span>
 
@@ -17,6 +18,51 @@
 
 namespace crane::robot_receiver
 {
+namespace detail
+{
+template <typename Getter>
+inline auto averageFinite(std::span<const RobotFeedback> packets, Getter && getter) -> float
+{
+  double sum = 0.0;
+  size_t count = 0;
+  for (const auto & p : packets) {
+    const float value = getter(p);
+    if (std::isfinite(value)) {
+      sum += static_cast<double>(value);
+      ++count;
+    }
+  }
+  if (count == 0) {
+    return std::numeric_limits<float>::quiet_NaN();
+  }
+  return static_cast<float>(sum / static_cast<double>(count));
+}
+
+template <typename Getter>
+inline auto averageCircularDegreesFinite(std::span<const RobotFeedback> packets, Getter && getter)
+  -> float
+{
+  double sum_sin = 0.0;
+  double sum_cos = 0.0;
+  size_t count = 0;
+  for (const auto & p : packets) {
+    const float deg = getter(p);
+    if (std::isfinite(deg)) {
+      const double rad = static_cast<double>(deg) * M_PI / 180.0;
+      sum_sin += std::sin(rad);
+      sum_cos += std::cos(rad);
+      ++count;
+    }
+  }
+  if (count == 0) {
+    return std::numeric_limits<float>::quiet_NaN();
+  }
+  // 全ベクトルが打ち消し合う縮退時は atan2(0, 0) = 0 になるが、
+  // 単一ロボットの短い窓ではばらつきが小さいため実運用では起きない。
+  return static_cast<float>(std::atan2(sum_sin, sum_cos) * 180.0 / M_PI);
+}
+}  // namespace detail
+
 inline auto aggregateFeedback(std::span<const RobotFeedback> packets)
   -> std::optional<RobotFeedback>
 {
@@ -29,6 +75,7 @@ inline auto aggregateFeedback(std::span<const RobotFeedback> packets)
 
   // 離散値: 最新パケットの値を採用
   result.received_stamp = latest.received_stamp;
+  result.machine_type = latest.machine_type;
   result.counter = latest.counter;
   result.kick_state = latest.kick_state;
   result.error_id = latest.error_id;
@@ -36,52 +83,42 @@ inline auto aggregateFeedback(std::span<const RobotFeedback> packets)
   result.error_value = latest.error_value;
   result.ball_sensor = latest.ball_sensor;
   result.values = latest.values;
+  result.steering_motor_temperature = latest.steering_motor_temperature;
   std::copy(
     std::begin(latest.ball_detection), std::end(latest.ball_detection),
     std::begin(result.ball_detection));
   std::copy(
     std::begin(latest.temperature), std::end(latest.temperature), std::begin(result.temperature));
 
-  // 連続値: 算術平均
-  const double n = static_cast<double>(packets.size());
+  // 連続値: 有限値のみを集計し、全パケットで非有限（未取得 NaN 等）の項目・軸は NaN を維持する。
   // 角度は算術平均してはならない。実機の yaw_deg は ICM20602_normAngle() で
   // [-180, 180) に折り返されて送られてくるため、179.9 と -179.9 の算術平均は
   // 0 になるが、正しい平均は 180 である（真値と 180 度ずれる）。
   // 単位ベクトルの平均から atan2 で戻す円周平均を使う。
   // diff_angle も実機側で yaw_deg - vision_theta の生の差として送られ、
   // 折り返しの影響を受けるため同様に扱う。
-  double sum_yaw_sin = 0.0, sum_yaw_cos = 0.0;
-  double sum_diff_sin = 0.0, sum_diff_cos = 0.0;
-  double sum_motor[4] = {};
-  std::array<double, 2> sum_odom = {}, sum_odom_speed = {}, sum_mouse_odom = {}, sum_mouse_vel = {},
-                        sum_voltage = {};
-  for (const auto & p : packets) {
-    const double yaw_rad = p.yaw_angle * M_PI / 180.0;
-    sum_yaw_sin += std::sin(yaw_rad);
-    sum_yaw_cos += std::cos(yaw_rad);
-    const double diff_rad = p.diff_angle * M_PI / 180.0;
-    sum_diff_sin += std::sin(diff_rad);
-    sum_diff_cos += std::cos(diff_rad);
-    for (int i = 0; i < 4; ++i) sum_motor[i] += p.motor_current[i];
-    for (int i = 0; i < 2; ++i) {
-      sum_odom[i] += p.odom[i];
-      sum_odom_speed[i] += p.odom_speed[i];
-      sum_mouse_odom[i] += p.mouse_odom[i];
-      sum_mouse_vel[i] += p.mouse_vel[i];
-      sum_voltage[i] += p.voltage[i];
-    }
+  result.yaw_angle = detail::averageCircularDegreesFinite(
+    packets, [](const RobotFeedback & p) { return p.yaw_angle; });
+  result.diff_angle = detail::averageCircularDegreesFinite(
+    packets, [](const RobotFeedback & p) { return p.diff_angle; });
+  for (int i = 0; i < 4; ++i) {
+    result.motor_current[i] =
+      detail::averageFinite(packets, [i](const RobotFeedback & p) { return p.motor_current[i]; });
+    // steering_angle は ±10π rad の多回転角（0xFFFF の未校正軸は NaN）のため算術平均を使う
+    result.steering_angle[i] =
+      detail::averageFinite(packets, [i](const RobotFeedback & p) { return p.steering_angle[i]; });
   }
-  // 全ベクトルが打ち消し合う縮退時は atan2(0, 0) = 0 になるが、
-  // 単一ロボットの短い窓ではばらつきが小さいため実運用では起きない。
-  result.yaw_angle = static_cast<float>(std::atan2(sum_yaw_sin, sum_yaw_cos) * 180.0 / M_PI);
-  result.diff_angle = static_cast<float>(std::atan2(sum_diff_sin, sum_diff_cos) * 180.0 / M_PI);
-  for (int i = 0; i < 4; ++i) result.motor_current[i] = sum_motor[i] / n;
   for (int i = 0; i < 2; ++i) {
-    result.odom[i] = sum_odom[i] / n;
-    result.odom_speed[i] = sum_odom_speed[i] / n;
-    result.mouse_odom[i] = sum_mouse_odom[i] / n;
-    result.mouse_vel[i] = sum_mouse_vel[i] / n;
-    result.voltage[i] = sum_voltage[i] / n;
+    result.odom[i] =
+      detail::averageFinite(packets, [i](const RobotFeedback & p) { return p.odom[i]; });
+    result.odom_speed[i] =
+      detail::averageFinite(packets, [i](const RobotFeedback & p) { return p.odom_speed[i]; });
+    result.mouse_odom[i] =
+      detail::averageFinite(packets, [i](const RobotFeedback & p) { return p.mouse_odom[i]; });
+    result.mouse_vel[i] =
+      detail::averageFinite(packets, [i](const RobotFeedback & p) { return p.mouse_vel[i]; });
+    result.voltage[i] =
+      detail::averageFinite(packets, [i](const RobotFeedback & p) { return p.voltage[i]; });
   }
 
   return result;

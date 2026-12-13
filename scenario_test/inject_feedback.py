@@ -54,13 +54,17 @@ MOUSE_VEL_X = 44
 MOUSE_VEL_Y = 48
 MOTOR_CURRENT_0 = 56
 TEMP_MOTOR_0 = 60
+STEERING_ANGLE_0 = 100
+TEMP_STEERING_MOTOR_0 = 108
 ODOM_X = 112
 ODOM_Y = 116
 ODOM_SPEED_X = 120
 ODOM_SPEED_Y = 124
 
 SYNC_0_VALUE = 0xAB
-SYNC_1_VALUE = 0xEA
+SYNC_1_ORION = 0xEA
+SYNC_1_4WS = 0xEB
+SYNC_1_VALUE = SYNC_1_ORION
 
 
 def crc8(data: bytes) -> int:
@@ -79,11 +83,17 @@ def put_float(buf: bytearray, offset: int, value: float) -> None:
 
 
 def build_packet(
-    counter: int, x: float, y: float, yaw: float, vx: float, vy: float
+    counter: int,
+    x: float,
+    y: float,
+    yaw: float,
+    vx: float,
+    vy: float,
+    machine_type: str = "orion",
 ) -> bytes:
     buf = bytearray(PACKET_SIZE)
     buf[SYNC_0] = SYNC_0_VALUE
-    buf[SYNC_1] = SYNC_1_VALUE
+    buf[SYNC_1] = SYNC_1_4WS if machine_type == "4ws" else SYNC_1_ORION
     buf[COUNTER] = counter & 0xFF
 
     put_float(buf, YAW_ANGLE, yaw)
@@ -110,6 +120,11 @@ def build_packet(
     for i in range(4):
         buf[TEMP_MOTOR_0 + i] = 30
     buf[TEMP_FET] = 30
+    for i in range(4):
+        # 0 rad の符号化値 0x7FFF（上位バイト先行）
+        buf[STEERING_ANGLE_0 + 2 * i] = 0x7F
+        buf[STEERING_ANGLE_0 + 2 * i + 1] = 0xFF
+        buf[TEMP_STEERING_MOTOR_0 + i] = 30 if machine_type == "4ws" else 0
 
     # CRC は全ペイロードの確定後に書く
     buf[CRC] = crc8(bytes(buf[COUNTER:]))
@@ -168,6 +183,12 @@ def main() -> int:
         action="store_true",
         help="位置を円運動させる（静止値ではなく変化を見たいとき）",
     )
+    parser.add_argument(
+        "--machine-type",
+        choices=("orion", "4ws"),
+        default="orion",
+        help="機種別同期バイトの指定 (orion=0xEA, 4ws=0xEB, default: orion)",
+    )
     args = parser.parse_args()
 
     robot_ids = args.robot_id if args.robot_id else [0]
@@ -221,7 +242,9 @@ def main() -> int:
             else:
                 x, y, vx, vy, yaw = -1.0, 0.5, 0.0, 0.0, 0.0
 
-            packet = build_packet(counter, x, y, yaw, vx, vy)
+            packet = build_packet(
+                counter, x, y, yaw, vx, vy, machine_type=args.machine_type
+            )
             for _rid, addr, port in targets:
                 sock.sendto(packet, (addr, port))
                 sent += 1

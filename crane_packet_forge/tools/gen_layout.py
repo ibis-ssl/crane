@@ -207,7 +207,7 @@ def parse_feedback(feedback_text: str) -> tuple[dict[str, object], dict[str, int
     ):
         out[name] = int(value)
     for name, value in re.findall(
-        r"constexpr\s+uint8_t\s+(\w+)\s*=\s*(0[xX][0-9a-fA-F]+|\d+)", clean
+        r"constexpr\s+(?:uint8_t|uint16_t)\s+(\w+)\s*=\s*(0[xX][0-9a-fA-F]+|\d+)", clean
     ):
         out[name] = int(value, 0)
     for name, value in re.findall(
@@ -330,6 +330,7 @@ def render(
     lines.append(
         f"FEEDBACK_SYNC_4WS = (0x{fb['SYNC_0_VALUE']:02X}, 0x{fb['SYNC_1_4WS']:02X})"
     )
+    lines.append(f"STEERING_ANGLE_INVALID = 0x{fb['STEERING_ANGLE_INVALID']:04X}")
     lines.append(f"MOTOR_CURRENT_SCALE = {fb['MOTOR_CURRENT_SCALE']}")
     lines.append(f"KICK_STATE_SCALE = {fb['KICK_STATE_SCALE']}")
     lines.append(f"FLOAT_SIZE = {fb['FLOAT_SIZE']}")

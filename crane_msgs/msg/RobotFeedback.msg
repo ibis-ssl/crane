@@ -1,5 +1,9 @@
 builtin_interfaces/Time received_stamp
 uint8 robot_id
+uint8 MACHINE_TYPE_UNKNOWN=0
+uint8 MACHINE_TYPE_ORION=1
+uint8 MACHINE_TYPE_4WS=2
+uint8 machine_type
 float32 packet_frequency_hz
 float32 receive_interval_mean_ms
 float32 receive_interval_min_ms
@@ -106,3 +110,15 @@ uint8 VALUES_LOCAL_ODOM_SPEED_MVF_3=12
 uint8 VALUES_MOUSE_QUALITY=13
 
 float32[] values
+
+# 4WS（Atlas）のステア現在角度 [rad]（輪番号 0..3）。未校正・未取得の軸（0xFFFF）は NaN。
+# Orion では各輪 0.0 rad（0x7FFF）。
+float32[] steering_angles
+# 4WS（Atlas）のステアモーター温度 [°C]（輪番号 0..3）。Orion では 0。
+uint8[] steering_motor_temperatures
+
+# Atlas 駆動状態通知（specs common/drive_status.md）。
+# 共通帰還と周期番号・指令エコーが照合済みかつ 100ms 未満のときのみ drive_status_valid = true。
+# 未受信・期限切れ・Orion 等の未対応機種では false / false。
+bool drive_status_valid
+bool ai_drive_allowed
