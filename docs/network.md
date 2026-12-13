@@ -51,25 +51,22 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 シミュレーターや実機用のネットワーク設定、Game Controller、AutoRef、録画側の設定は変えません。
 引数と環境変数が無指定なら従来どおり `224.5.23.2:11010` を購読し、Crane は Docker を呼びません。
 
-### 準備
+### イメージの選び方
 
-Crane に .NET は不要です。Crane と同じ Linux ホスト上の Docker に、使うイメージを事前に用意します。
-起動中にイメージの取得や更新は行いません。
+Crane と同じ Linux ホストで Docker を使います。ホストに .NET は不要です。
+[Duck の初回公開](https://github.com/ibis-ssl/Duck/blob/main/Tracker/Tracker.RuntimeHost/README.md)が済んだら、通常は `tracker:=duck` だけで起動できます。
+イメージや版の指定がなければ、毎回 `ghcr.io/ibis-ssl/duck-tracker:main` の更新を確認します。これは Duck がテスト後に発行した最新版です。
 
-[Duck の公開手順](https://github.com/ibis-ssl/Duck/blob/main/Tracker/Tracker.RuntimeHost/README.md)で初回公開が済んだら、次のように `main` のテストを通過した最新版を取得し、内容を固定します。
+| 使いたい版 | 起動引数 | Docker の取得方法 |
+|---|---|---|
+| 発行済みの最新版 | 指定なし、または `duck_image:=ghcr.io/ibis-ssl/duck-tracker:main` | 毎回確認（`always`） |
+| 試験した版を固定 | `duck_image:=ghcr.io/ibis-ssl/duck-tracker@sha256:…` | 手元になければ取得（`missing`） |
+| その他のタグ | `duck_image:=ghcr.io/ibis-ssl/duck-tracker:sha-<コミットID>` など | 手元になければ取得（`missing`） |
+| 公開前・オフラインのローカル版 | `duck_image:=local` と環境変数 `DUCK_TRACKER_REVISION` | `duck-tracker:<コミットID>` を手元だけで探す（`never`） |
 
-```bash
-image=ghcr.io/ibis-ssl/duck-tracker
-docker pull "$image:main"
-export DUCK_TRACKER_IMAGE=$(docker image inspect "$image:main" --format '{{index .RepoDigests 0}}')
-docker image inspect "$DUCK_TRACKER_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
-```
-
-試合時には事前確認した `ghcr.io/ibis-ssl/duck-tracker@sha256:…` をそのまま使います。
-環境変数の代わりに、起動コマンドへ `duck_image:="$DUCK_TRACKER_IMAGE"` を付けても指定できます。
-
-公開前や手元で試す場合は、Duck の手順で `duck-tracker:<コミットID>` をビルドし、
-`DUCK_TRACKER_IMAGE` を未設定にして `DUCK_TRACKER_REVISION` にビルドしたコミットを設定します。
+起動引数 `duck_image` は環境変数 `DUCK_TRACKER_IMAGE` より優先されます。
+どちらも指定せず `DUCK_TRACKER_REVISION` だけを設定した場合は、従来どおりローカル版を使います。
+最新版に戻すには、版指定を外して両環境変数を解除します。
 
 ### Duck を選んで起動する
 
@@ -99,8 +96,8 @@ ros2 launch crane_bringup crane.launch.xml sim:=false planner:=visibility_graph 
 `tracker_udp_received` と `tracker_parsed` が続けて出ることを確認します。座標だけでは Vision からの代替表示と区別できません。
 
 Crane を終了すると、一緒に起動した Duck コンテナも終了して削除されます。
-Docker がない、イメージがない、同名のコンテナがあるなどで Duck が起動できない場合は、エラーを表示して起動を中断します。
-他のトラッカーへ自動では切り替えません。
+Docker がない、イメージの取得に失敗した、同名のコンテナがあるなどで Duck が起動できない場合は、エラーを表示して起動を中断します。
+古いキャッシュや他のトラッカーへ自動では切り替えません。
 
 ## ロボット側の位置制御
 

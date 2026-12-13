@@ -46,7 +46,11 @@ limitations under the License.
     <choice value="external"/>
     <choice value="duck"/>
   </arg>
-  <arg name="duck_image" default="$(env DUCK_TRACKER_IMAGE local)" description="Duck のイメージ参照。local では DUCK_TRACKER_REVISION を使用"/>
+  <let name="duck_main" value="ghcr.io/ibis-ssl/duck-tracker:main"/>
+  <let name="duck_default" value="$(var duck_main)"/>
+  <let name="duck_default" value="local" unless="$(equals $(env DUCK_TRACKER_REVISION unset) unset)"/>
+  <arg name="duck_image" default="$(env DUCK_TRACKER_IMAGE $(var duck_default))"
+       description="Duck のイメージ参照。無指定は GHCR の main、local は DUCK_TRACKER_REVISION を使用"/>
   <let name="tracker_address" value="224.5.23.2"/>
   <let name="tracker_port" value="11010"/>
   <group if="$(equals $(var tracker) duck)" scoped="false">
@@ -56,10 +60,13 @@ limitations under the License.
     <let name="duck_profile" value="sim" if="$(var sim)"/>
     <let name="duck_profile" value="default" unless="$(var sim)"/>
     <let name="selected_duck_image" value="$(var duck_image)"/>
+    <let name="duck_pull" value="missing"/>
+    <let name="duck_pull" value="always" if="$(equals $(var duck_image) $(var duck_main))"/>
+    <let name="duck_pull" value="never" if="$(equals $(var duck_image) local)"/>
     <let name="selected_duck_image" value="duck-tracker:$(env DUCK_TRACKER_REVISION)"
          if="$(equals $(var duck_image) local)"/>
     <executable name="duck_tracker" output="screen" on_exit="shutdown"
-      cmd="/usr/bin/env docker run --rm --pull=never --network=host --name crane-duck-tracker
+      cmd="/usr/bin/env docker run --rm --pull=$(var duck_pull) --network=host --name crane-duck-tracker
            -e VisionReceiver__Port=$(var vision_port)
            -e Tracker__SourceName=duck-crane
            -e Tracker__ActiveProfileName=$(var duck_profile)
