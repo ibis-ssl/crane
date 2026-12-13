@@ -24,7 +24,7 @@ services:
   # 実機の CM4 に相当するプロセス。設定の意味は docker-compose.yaml の cm4-sim を参照。
   # イメージは同じ commit SHA に固定する（両ファイルで食い違わせないこと）。
   cm4-sim:
-    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-c6b3934dd51aecaa22ef661dd3f727ee4a4d8736}
+    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-cb33cccad854efe522dc6496f834dfa8ce8e8b4d}
     container_name: cm4-sim
     network_mode: host
     entrypoint: ["tini", "--"]

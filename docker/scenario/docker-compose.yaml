@@ -41,7 +41,7 @@ services:
   # crane の CI が壊れ、crane のリグレッションに見えてしまう。
   # 更新するときは CM4_SIM_TAG で試したうえでこの既定値を上げる。
   cm4-sim:
-    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-c6b3934dd51aecaa22ef661dd3f727ee4a4d8736}
+    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-cb33cccad854efe522dc6496f834dfa8ce8e8b4d}
     container_name: cm4-sim
     network_mode: host
     entrypoint: ["tini", "--"]
