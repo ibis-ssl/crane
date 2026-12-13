@@ -4,6 +4,7 @@
 
 - [宛先とポート](https://github.com/ibis-ssl/specs/blob/main/common/system_overview.md#機体番号とネットワーク) / [制御パケット](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md) / [位置制御設定パケット](https://github.com/ibis-ssl/specs/blob/main/common/config_packet.md) / [フィードバックパケット](https://github.com/ibis-ssl/specs/blob/main/common/feedback_packet.md)
 - [停止判定](https://github.com/ibis-ssl/specs/blob/main/common/safety_stop.md) / [シミュレーション（cm4-sim）](https://github.com/ibis-ssl/specs/blob/main/pc/simulation.md) / [crane との連携](https://github.com/ibis-ssl/specs/blob/main/pc/crane_integration.md)
+- [走行制御の分担](https://github.com/ibis-ssl/specs/blob/main/common/motion_control.md) / [走行制御の拡張パケット](https://github.com/ibis-ssl/specs/blob/main/common/motion_control_packets.md) / [拡張制御モード](https://github.com/ibis-ssl/specs/blob/main/common/control_modes.md) / [共通状態パケット](https://github.com/ibis-ssl/specs/blob/main/common/cm4_status_packet.md) / [Atlas の責務・互換設計](https://github.com/ibis-ssl/specs/blob/main/common/atlas_can.md)
 
 ## シミュレーションの隔離
 

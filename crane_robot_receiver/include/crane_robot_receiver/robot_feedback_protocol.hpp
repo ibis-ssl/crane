@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <rclcpp/time.hpp>
 #include <vector>
 
@@ -68,6 +69,8 @@ constexpr int MOTOR_FEEDBACK_0 = 72;
 constexpr int LOCAL_ODOM_SPEED_MVF_X = 88;
 constexpr int LOCAL_ODOM_SPEED_MVF_Y = 92;
 constexpr int LOCAL_ODOM_SPEED_MVF_W = 96;
+constexpr int STEERING_ANGLE_0 = 100;  // 各 2 バイト、上位バイト先行、±10π rad（0xFFFF は無効）
+constexpr int TEMP_STEERING_MOTOR_0 = 108;  // 各 1 バイト、ステアモーター温度 [°C]
 
 // 制御
 constexpr int ODOM_X = 112;  // vision_based_position_x
@@ -83,8 +86,37 @@ constexpr int FLOAT_SIZE = 4;
 constexpr uint8_t SYNC_0_VALUE = 0xAB;
 constexpr uint8_t SYNC_1_VALUE = 0xEA;
 constexpr uint8_t SYNC_1_4WS = 0xEB;
+constexpr float STEERING_ANGLE_RANGE = 10.0f * static_cast<float>(M_PI);
+constexpr uint16_t STEERING_ANGLE_INVALID = 0xFFFF;
 
-enum class MachineType { Unknown, Orion, Atlas };
+// 機種識別（specs/common/feedback_packet.md の byte 1 同期値、
+// 番号は common/cm4_status_packet.md と統一）
+enum class MachineType : uint8_t {
+  Unknown = 0,
+  Orion = 1,
+  Atlas = 2,
+};
+
+inline auto detectMachineType(uint8_t sync_1) -> MachineType
+{
+  if (sync_1 == SYNC_1_VALUE) {
+    return MachineType::Orion;
+  }
+  if (sync_1 == SYNC_1_4WS) {
+    return MachineType::Atlas;
+  }
+  return MachineType::Unknown;
+}
+
+// ステア現在角度の 2 バイト復号（上位バイト先行、±10π rad、0x7FFF が 0 rad、0xFFFF は無効 → NaN）
+inline auto decodeSteeringAngle(uint8_t byte_high, uint8_t byte_low) -> float
+{
+  const uint16_t raw = static_cast<uint16_t>((static_cast<uint16_t>(byte_high) << 8) | byte_low);
+  if (raw == STEERING_ANGLE_INVALID) {
+    return std::numeric_limits<float>::quiet_NaN();
+  }
+  return (static_cast<float>(raw) - 32767.0f) * STEERING_ANGLE_RANGE / 32767.0f;
+}
 
 // CRC-8/ATM（多項式 0x07、初期値 0、入出力反転なし、最終 XOR 0）。"123456789" → 0xF4
 template <typename BufferT>
@@ -137,9 +169,7 @@ inline auto validatePacket(const BufferT & buffer, size_t received_size) -> Pack
   }
 
   if (readRawByte(buffer, offset::SYNC_0) == SYNC_0_VALUE) {
-    const auto sync = readRawByte(buffer, offset::SYNC_1);
-    if (sync == SYNC_1_VALUE) result.machine = MachineType::Orion;
-    if (sync == SYNC_1_4WS) result.machine = MachineType::Atlas;
+    result.machine = detectMachineType(readRawByte(buffer, offset::SYNC_1));
   }
   result.sync_valid = result.machine != MachineType::Unknown;
   result.crc_valid = crc8(buffer, offset::COUNTER, PACKET_SIZE) == readRawByte(buffer, offset::CRC);
@@ -163,6 +193,8 @@ inline auto readByte(const std::vector<char> & buffer, int offset) -> uint8_t
 struct RobotFeedback
 {
   rclcpp::Time received_stamp;
+
+  protocol::MachineType machine_type = protocol::MachineType::Unknown;
 
   uint8_t counter = 0;
 
@@ -211,6 +243,10 @@ struct RobotFeedback
 
   uint32_t counter_jump_count = 0;
 
+  std::array<float, 4> steering_angle = {0.0f, 0.0f, 0.0f, 0.0f};
+
+  std::array<uint8_t, 4> steering_motor_temperature = {};
+
   std::vector<float> values;
 };
 
@@ -222,6 +258,7 @@ inline auto decodeCommonPacket(const std::vector<char> & buf, rclcpp::Time stamp
   feedback.received_stamp = stamp;
 
   // 基本情報
+  feedback.machine_type = detectMachineType(readByte(buf, offset::SYNC_1));
   feedback.counter = readByte(buf, offset::COUNTER);
   feedback.yaw_angle = readFloat(buf, offset::YAW_ANGLE);
   feedback.voltage[0] = readFloat(buf, offset::VOLTAGE_0);
@@ -266,6 +303,14 @@ inline auto decodeCommonPacket(const std::vector<char> & buf, rclcpp::Time stamp
   feedback.mouse_odom[1] = readFloat(buf, offset::MOUSE_ODOM_Y);
   feedback.mouse_vel[0] = readFloat(buf, offset::MOUSE_VEL_X);
   feedback.mouse_vel[1] = readFloat(buf, offset::MOUSE_VEL_Y);
+
+  // ステア現在角度（上位バイト先行、±10π rad、0xFFFF は NaN）とステアモーター温度
+  for (int i = 0; i < 4; ++i) {
+    feedback.steering_angle[i] = decodeSteeringAngle(
+      readByte(buf, offset::STEERING_ANGLE_0 + 2 * i),
+      readByte(buf, offset::STEERING_ANGLE_0 + 2 * i + 1));
+    feedback.steering_motor_temperature[i] = readByte(buf, offset::TEMP_STEERING_MOTOR_0 + i);
+  }
 
   // RobotFeedback.msg の VALUES_* の並び
   const std::array<int, 14> values_offsets = {

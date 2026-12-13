@@ -120,7 +120,8 @@ auto RVO2Planner::getCurrentEstimatedPosition(uint8_t robot_id, const Point & fa
   if (
     auto feedback = ranges::find_if(
       latest_feedback.feedback, [&](const auto & f) { return f.robot_id == robot_id; });
-    feedback != latest_feedback.feedback.end()) {
+    feedback != latest_feedback.feedback.end() && feedback->odom.size() >= 2 &&
+    std::isfinite(feedback->odom[0]) && std::isfinite(feedback->odom[1])) {
     return Point(feedback->odom[0], feedback->odom[1]);
   }
   return fallback;

@@ -275,6 +275,7 @@ public:
         crane_msgs::msg::RobotFeedback robot_feedback_msg;
         robot_feedback_msg.received_stamp = robot_feedback->received_stamp;
         robot_feedback_msg.robot_id = receiver->robot_id;
+        robot_feedback_msg.machine_type = static_cast<uint8_t>(robot_feedback->machine_type);
         {
           auto s = receiver->getStats();
           robot_feedback_msg.packet_frequency_hz = s.packet_frequency_hz;
@@ -317,6 +318,11 @@ public:
         robot_feedback_msg.voltage.assign(
           robot_feedback->voltage.begin(), robot_feedback->voltage.end());
         robot_feedback_msg.values = robot_feedback->values;
+        robot_feedback_msg.steering_angles.assign(
+          robot_feedback->steering_angle.begin(), robot_feedback->steering_angle.end());
+        robot_feedback_msg.steering_motor_temperatures.assign(
+          robot_feedback->steering_motor_temperature.begin(),
+          robot_feedback->steering_motor_temperature.end());
         msg.feedback.push_back(robot_feedback_msg);
       }
       publisher->publish(msg);
