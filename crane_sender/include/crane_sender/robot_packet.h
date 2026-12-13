@@ -134,6 +134,11 @@ typedef struct
 
   float target_global_pos[2];
   float terminal_velocity;
+
+  // 機体ごとの送信連番（specs common/motion_control_packets.md「送信連番」）。
+  // sequence_valid が false のとき byte 61..62 は 0 のまま、FLAGS の SEQUENCE_VALID も 0。
+  bool sequence_valid;
+  uint16_t tx_sequence;
 } RobotCommandV2;
 
 typedef struct
@@ -141,6 +146,8 @@ typedef struct
   uint8_t data[64];
 } RobotCommandSerializedV2;
 
+// byte 38..60 は mode 4 では経路領域（未使用時は 0）、byte 61..62 は送信連番（経路と独立）。
+// gen_layout.py は enum の中のコメントを取り除かないので、コメントは enum の外に置く。
 enum Address {
   HEADER,
   CHECK_COUNTER,
@@ -173,6 +180,9 @@ enum Address {
   TARGET_GLOBAL_POS_Y_LOW,
   TERMINAL_VELOCITY_HIGH,
   TERMINAL_VELOCITY_LOW,
+  TX_SEQUENCE_HIGH = 61,
+  TX_SEQUENCE_LOW = 62,
+  RESERVED_63 = 63,
 };
 
 enum FlagAddress {
@@ -223,6 +233,7 @@ inline void RobotCommandSerializedV2_serialize(
   flags |= (command->is_vision_available << IS_VISION_AVAILABLE);
   flags |= (command->enable_chip << ENABLE_CHIP);
   flags |= (command->stop_emergency << STOP_EMERGENCY);
+  flags |= (command->sequence_valid << SEQUENCE_VALID);
   serialized->data[FLAGS] = flags;
   serialized->data[CONTROL_MODE] = (uint8_t)command->control_mode;
   switch (command->control_mode) {
@@ -244,6 +255,11 @@ inline void RobotCommandSerializedV2_serialize(
   forward(
     &serialized->data[TERMINAL_VELOCITY_HIGH], &serialized->data[TERMINAL_VELOCITY_LOW],
     command->terminal_velocity, 32.767);
+  // 連番は uint16 の生値（上位バイトが先）。無効時は 0。byte 63 は予約で 0。
+  const uint16_t tx_sequence = command->sequence_valid ? command->tx_sequence : 0;
+  serialized->data[TX_SEQUENCE_HIGH] = (tx_sequence >> 8) & 0xFF;
+  serialized->data[TX_SEQUENCE_LOW] = tx_sequence & 0xFF;
+  serialized->data[RESERVED_63] = 0;
 }
 
 inline RobotCommandV2 RobotCommandSerializedV2_deserialize(
@@ -279,6 +295,7 @@ inline RobotCommandV2 RobotCommandSerializedV2_deserialize(
   command.is_vision_available = (flags >> IS_VISION_AVAILABLE) & 0x01;
   command.enable_chip = (flags >> ENABLE_CHIP) & 0x01;
   command.stop_emergency = (flags >> STOP_EMERGENCY) & 0x01;
+  command.sequence_valid = (flags >> SEQUENCE_VALID) & 0x01;
   command.control_mode = (ControlMode)serialized->data[CONTROL_MODE];
   switch (command.control_mode) {
     case POLAR_VELOCITY_TARGET_MODE:
@@ -296,6 +313,10 @@ inline RobotCommandV2 RobotCommandSerializedV2_deserialize(
     serialized->data[TARGET_GLOBAL_POS_Y_HIGH], serialized->data[TARGET_GLOBAL_POS_Y_LOW], 32.767);
   command.terminal_velocity = convertTwoByteToFloat(
     serialized->data[TERMINAL_VELOCITY_HIGH], serialized->data[TERMINAL_VELOCITY_LOW], 32.767);
+  command.tx_sequence = command.sequence_valid
+                          ? convertTwoByteToUInt16(
+                              serialized->data[TX_SEQUENCE_HIGH], serialized->data[TX_SEQUENCE_LOW])
+                          : 0;
   return command;
 }
 
