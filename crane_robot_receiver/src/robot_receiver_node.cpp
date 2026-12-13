@@ -30,14 +30,20 @@ public:
   // 以前は port - 50100 と直書きしており、port_base パラメータを変更すると
   // robot_id が丸ごとずれていた（port_base=50800 なら robot_id が 700 台になる）。
   RobotFeedbackReceiver(
-    asio::io_context & io_ctx, const std::string & host, const int port, const int robot_id)
+    asio::io_context & io_ctx, const std::string & host, const int port,
+    const int drive_status_port, const int robot_id)
   : robot_id(robot_id),
     async_receiver_(
       std::make_unique<crane::AsyncUdpReceiver>(io_ctx, host, port, protocol::BUFFER_SIZE)),
+    drive_status_receiver_(
+      std::make_unique<crane::AsyncUdpReceiver>(
+        io_ctx, host, drive_status_port, protocol::BUFFER_SIZE)),
     clock(RCL_ROS_TIME)
   {
     async_receiver_->startReceive(
       [this](const std::vector<char> & buf, size_t size) { onReceive(buf, size); });
+    drive_status_receiver_->startReceive(
+      [this](const std::vector<char> & buf, size_t size) { onDriveStatusReceive(buf, size); });
   }
 
   // asioスレッドから呼ばれる
@@ -70,11 +76,15 @@ public:
       last_output_.reset();
       receive_timestamps_.clear();
       has_last_counter_ = false;
+      drive_status_matcher_.reset();
       RCLCPP_INFO(
         rclcpp::get_logger("robot_receiver_node"), "Robot %d feedback: %s", robot_id,
         machine_ == protocol::MachineType::Atlas ? "4WS" : "Orion");
     }
     RobotFeedback new_packet = protocol::decodePacket(buf, stamp);
+    // 駆動状態通知の照合は姿勢・位置の欠測(NaN)に影響されない（specs/common/drive_status.md）
+    drive_status_matcher_.onFeedback(
+      validation.machine, new_packet.tx_cycle_count, new_packet.counter, stamp);
     updateCounterStatsLocked(new_packet.counter);
     ++valid_packet_count_;
     receive_timestamps_.push_back(stamp);
@@ -89,6 +99,24 @@ public:
       return;
     }
     packet_queue_.push_back(new_packet);
+  }
+
+  // Atlas 駆動状態通知（8B、224.5.20.(100+N):(50400+N)）の受信ハンドラ
+  void onDriveStatusReceive(const std::vector<char> & buf, size_t size)
+  {
+    auto stamp = clock.now();
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto validation = protocol::drive_status::validatePacket(buf, size);
+    if (!validation.valid()) {
+      return;
+    }
+    drive_status_matcher_.onDriveStatus(protocol::drive_status::decodePacket(buf, stamp));
+  }
+
+  auto getDriveStatus(rclcpp::Time now) -> protocol::drive_status::DriveStatusEvaluation
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return drive_status_matcher_.evaluate(now);
   }
 
   // ROS2タイマーから呼ばれる
@@ -211,7 +239,9 @@ private:
   }
 
   std::unique_ptr<crane::AsyncUdpReceiver> async_receiver_;
+  std::unique_ptr<crane::AsyncUdpReceiver> drive_status_receiver_;
   protocol::MachineType machine_ = protocol::MachineType::Unknown;
+  protocol::drive_status::DriveStatusMatcher drive_status_matcher_;
   std::mutex mutex_;
   std::vector<RobotFeedback> packet_queue_;
   std::optional<RobotFeedback> last_output_;
@@ -239,6 +269,8 @@ public:
     int max_robot_id = crane::get_or_declare_parameter(this, "max_robot_id", 15);
     std::string ip_base = crane::get_or_declare_parameter(this, "multicast_ip_base", "224.5.20");
     int port_base = crane::get_or_declare_parameter(this, "port_base", 50100);
+    int drive_status_port_base = crane::get_or_declare_parameter(
+      this, "drive_status_port_base", protocol::drive_status::DRIVE_STATUS_PORT_BASE);
     int ip_offset = crane::get_or_declare_parameter(this, "ip_octet_offset", 100);
 
     publisher = create_publisher<crane_msgs::msg::RobotFeedbackArray>("/robot_feedback", 10);
@@ -247,13 +279,15 @@ public:
     for (int i = 0; i <= max_robot_id; i++) {
       std::string ip = std::format("{}.{}", ip_base, i + ip_offset);
       int port = port_base + i;
+      int drive_status_port = drive_status_port_base + i;
       try {
         receivers.push_back(
-          std::make_shared<RobotFeedbackReceiver>(asio_ctx_.io_context, ip, port, i));
+          std::make_shared<RobotFeedbackReceiver>(
+            asio_ctx_.io_context, ip, port, drive_status_port, i));
       } catch (const std::exception & e) {
         RCLCPP_WARN(
-          get_logger(), "Failed to listen on %s:%d for robot %d: %s", ip.c_str(), port, i,
-          e.what());
+          get_logger(), "Failed to listen on %s:%d (drive_status:%d) for robot %d: %s", ip.c_str(),
+          port, drive_status_port, i, e.what());
       }
     }
 
@@ -323,6 +357,9 @@ public:
         robot_feedback_msg.steering_motor_temperatures.assign(
           robot_feedback->steering_motor_temperature.begin(),
           robot_feedback->steering_motor_temperature.end());
+        const auto drive_status = receiver->getDriveStatus(now);
+        robot_feedback_msg.drive_status_valid = drive_status.valid;
+        robot_feedback_msg.ai_drive_allowed = drive_status.ai_drive_allowed;
         msg.feedback.push_back(robot_feedback_msg);
       }
       publisher->publish(msg);

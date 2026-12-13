@@ -116,3 +116,9 @@ float32[] values
 float32[] steering_angles
 # 4WS（Atlas）のステアモーター温度 [°C]（輪番号 0..3）。Orion では 0。
 uint8[] steering_motor_temperatures
+
+# Atlas 駆動状態通知（specs common/drive_status.md）。
+# 共通帰還と周期番号・指令エコーが照合済みかつ 100ms 未満のときのみ drive_status_valid = true。
+# 未受信・期限切れ・Orion 等の未対応機種では false / false。
+bool drive_status_valid
+bool ai_drive_allowed

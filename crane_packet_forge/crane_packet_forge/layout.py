@@ -122,6 +122,7 @@ FEEDBACK_OFFSETS = {
     "SYNC_1": 1,
     "CRC": 2,
     "COUNTER": 3,
+    "TX_CYCLE_COUNT": 4,
     "ERROR_ID": 5,
     "ERROR_INFO": 7,
     "ERROR_VALUE": 9,

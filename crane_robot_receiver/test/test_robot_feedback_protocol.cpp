@@ -229,3 +229,90 @@ TEST(RobotFeedbackAggregationTest, NonFiniteValuesAreFilteredAndPreservedWhenAll
   EXPECT_FLOAT_EQ(result->steering_angle[3], 2.0f);
   EXPECT_EQ(result->steering_motor_temperature, (std::array<uint8_t, 4>{31, 32, 33, 34}));
 }
+
+namespace
+{
+namespace ds = protocol::drive_status;
+
+auto makeDriveStatusPacket(uint8_t tx_cycle_count, uint8_t state, uint8_t check_counter)
+  -> std::array<uint8_t, ds::DRIVE_STATUS_PACKET_SIZE>
+{
+  std::array<uint8_t, ds::DRIVE_STATUS_PACKET_SIZE> pkt{};
+  pkt[ds::field_offset::DS_SYNC_0] = ds::DRIVE_STATUS_SYNC_0;
+  pkt[ds::field_offset::DS_SYNC_1] = ds::DRIVE_STATUS_SYNC_1;
+  pkt[ds::field_offset::DS_VERSION] = ds::DRIVE_STATUS_VERSION;
+  pkt[ds::field_offset::DS_MACHINE] = ds::DRIVE_STATUS_MACHINE_ATLAS;
+  pkt[ds::field_offset::DS_TX_CYCLE_COUNT] = tx_cycle_count;
+  pkt[ds::field_offset::DS_STATE] = state;
+  pkt[ds::field_offset::DS_CHECK_COUNTER] = check_counter;
+  pkt[ds::field_offset::DS_CRC] =
+    protocol::crc8(pkt, ds::field_offset::DS_VERSION, ds::DRIVE_STATUS_PACKET_SIZE);
+  return pkt;
+}
+
+auto msTime(int64_t ms) -> rclcpp::Time { return rclcpp::Time(ms * 1000LL * 1000LL, RCL_ROS_TIME); }
+}  // namespace
+
+TEST(AtlasDriveStatusTest, ValidatesPacketAndStateSet)
+{
+  for (const uint8_t valid_state :
+       std::array<uint8_t, 9>{0, 1, 2, 3, 4, 5, 6, 7, ds::DRIVE_STATUS_STATE_AI_ALLOWED}) {
+    const auto pkt = makeDriveStatusPacket(10, valid_state, 42);
+    const auto res = ds::validatePacket(pkt, pkt.size());
+    EXPECT_TRUE(res.valid()) << "state=" << static_cast<int>(valid_state);
+  }
+
+  // 無効な状態値（8, 0x81 など）は拒否される
+  for (const uint8_t invalid_state : std::array<uint8_t, 3>{8, 0x7F, 0x81}) {
+    const auto pkt = makeDriveStatusPacket(10, invalid_state, 42);
+    const auto res = ds::validatePacket(pkt, pkt.size());
+    EXPECT_FALSE(res.state_valid);
+    EXPECT_FALSE(res.valid());
+  }
+
+  // サイズ・CRC・版番号・機種の異常は拒否される
+  auto bad_crc = makeDriveStatusPacket(10, 0, 42);
+  bad_crc[ds::field_offset::DS_STATE] = 1;
+  EXPECT_FALSE(ds::validatePacket(bad_crc, bad_crc.size()).crc_valid);
+  EXPECT_FALSE(ds::validatePacket(bad_crc, bad_crc.size() - 1).size_valid);
+}
+
+TEST(AtlasDriveStatusTest, MatchesRegardlessOfArrivalOrderAndEnforcesFreshnessAndOrdering)
+{
+  ds::DriveStatusMatcher matcher;
+
+  // 1. 共通帰還 → 駆動状態通知の順で到着（状態 1 = 手動準備完了 → 許可は false）
+  matcher.onFeedback(protocol::MachineType::Atlas, 10, 42, msTime(1000));
+  auto pkt1 = makeDriveStatusPacket(10, 1, 42);
+  matcher.onDriveStatus(ds::decodePacket(pkt1, msTime(1002)));
+  auto eval = matcher.evaluate(msTime(1050));
+  EXPECT_TRUE(eval.valid);
+  EXPECT_FALSE(eval.ai_drive_allowed);
+
+  // 2. 重複周期番号(10)や逆順(9)では期限が延長されない
+  matcher.onFeedback(protocol::MachineType::Atlas, 10, 42, msTime(1080));
+  matcher.onDriveStatus(ds::decodePacket(pkt1, msTime(1080)));
+  EXPECT_FALSE(matcher.evaluate(msTime(1102)).valid);  // 1002 + 100ms で期限切れ
+
+  // 3. 期限切れ後は新しい通知 → 共通帰還の逆順到着でも再照合できる（0x80 = AI 駆動許可）
+  auto pkt2 = makeDriveStatusPacket(255, ds::DRIVE_STATUS_STATE_AI_ALLOWED, 50);
+  matcher.onDriveStatus(ds::decodePacket(pkt2, msTime(1200)));
+  matcher.onFeedback(protocol::MachineType::Atlas, 255, 50, msTime(1205));
+  eval = matcher.evaluate(msTime(1250));
+  EXPECT_TRUE(eval.valid);
+  EXPECT_TRUE(eval.ai_drive_allowed);
+
+  // 4. 255 -> 0 の wrap-around（diff = 1）は進みとして受理される
+  matcher.onFeedback(protocol::MachineType::Atlas, 0, 51, msTime(1260));
+  auto pkt3 = makeDriveStatusPacket(0, 0, 51);
+  matcher.onDriveStatus(ds::decodePacket(pkt3, msTime(1261)));
+  eval = matcher.evaluate(msTime(1320));
+  EXPECT_TRUE(eval.valid);
+  EXPECT_FALSE(eval.ai_drive_allowed);
+
+  // 5. Orion 帰還を受信すると未対応機種として不明に戻る
+  matcher.onFeedback(protocol::MachineType::Orion, 1, 52, msTime(1330));
+  eval = matcher.evaluate(msTime(1335));
+  EXPECT_FALSE(eval.valid);
+  EXPECT_FALSE(eval.ai_drive_allowed);
+}

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <rclcpp/time.hpp>
 #include <vector>
 
@@ -36,6 +37,7 @@ constexpr int CRC = 2;  // CRC-8/ATM。対象は byte 3..127
 constexpr int COUNTER = 3;
 
 // コア機能
+constexpr int TX_CYCLE_COUNT = 4;
 constexpr int ERROR_ID = 5;
 constexpr int ERROR_INFO = 7;
 constexpr int ERROR_VALUE = 9;
@@ -198,6 +200,8 @@ struct RobotFeedback
 
   uint8_t counter = 0;
 
+  uint8_t tx_cycle_count = 0;
+
   uint8_t kick_state = 0;
 
   uint8_t temperature[7] = {};
@@ -260,6 +264,7 @@ inline auto decodeCommonPacket(const std::vector<char> & buf, rclcpp::Time stamp
   // 基本情報
   feedback.machine_type = detectMachineType(readByte(buf, offset::SYNC_1));
   feedback.counter = readByte(buf, offset::COUNTER);
+  feedback.tx_cycle_count = readByte(buf, offset::TX_CYCLE_COUNT);
   feedback.yaw_angle = readFloat(buf, offset::YAW_ANGLE);
   feedback.voltage[0] = readFloat(buf, offset::VOLTAGE_0);
 
@@ -342,6 +347,184 @@ inline auto decodePacket(const std::vector<char> & buf, rclcpp::Time stamp) -> R
 {
   return decodeCommonPacket(buf, stamp);
 }
+
+// Atlas 駆動状態通知（8 バイト、specs/common/drive_status.md）
+namespace drive_status
+{
+constexpr size_t DRIVE_STATUS_PACKET_SIZE = 8;
+constexpr uint8_t DRIVE_STATUS_SYNC_0 = 0xAB;
+constexpr uint8_t DRIVE_STATUS_SYNC_1 = 0xEC;
+constexpr uint8_t DRIVE_STATUS_VERSION = 1;
+constexpr uint8_t DRIVE_STATUS_MACHINE_ATLAS = 0xEB;
+constexpr uint8_t DRIVE_STATUS_STATE_AI_ALLOWED = 0x80;
+constexpr int DRIVE_STATUS_PORT_BASE = 50400;
+constexpr int64_t DRIVE_STATUS_TIMEOUT_NS = 100LL * 1000LL * 1000LL;  // 100 ms
+
+namespace field_offset
+{
+constexpr size_t DS_SYNC_0 = 0;
+constexpr size_t DS_SYNC_1 = 1;
+constexpr size_t DS_CRC = 2;
+constexpr size_t DS_VERSION = 3;
+constexpr size_t DS_MACHINE = 4;
+constexpr size_t DS_TX_CYCLE_COUNT = 5;
+constexpr size_t DS_STATE = 6;
+constexpr size_t DS_CHECK_COUNTER = 7;
+}  // namespace field_offset
+
+inline auto isValidState(uint8_t state) -> bool
+{
+  return state <= 7 || state == DRIVE_STATUS_STATE_AI_ALLOWED;
+}
+
+struct DriveStatusValidationResult
+{
+  bool size_valid = false;
+  bool sync_valid = false;
+  bool crc_valid = false;
+  bool version_valid = false;
+  bool machine_valid = false;
+  bool state_valid = false;
+
+  [[nodiscard]] auto valid() const -> bool
+  {
+    return size_valid && sync_valid && crc_valid && version_valid && machine_valid && state_valid;
+  }
+};
+
+template <typename BufferT>
+inline auto validatePacket(const BufferT & buffer, size_t received_size)
+  -> DriveStatusValidationResult
+{
+  DriveStatusValidationResult result;
+  result.size_valid =
+    received_size == DRIVE_STATUS_PACKET_SIZE && buffer.size() >= DRIVE_STATUS_PACKET_SIZE;
+  if (!result.size_valid) {
+    return result;
+  }
+  result.sync_valid = readRawByte(buffer, field_offset::DS_SYNC_0) == DRIVE_STATUS_SYNC_0 &&
+                      readRawByte(buffer, field_offset::DS_SYNC_1) == DRIVE_STATUS_SYNC_1;
+  result.crc_valid = crc8(buffer, field_offset::DS_VERSION, DRIVE_STATUS_PACKET_SIZE) ==
+                     readRawByte(buffer, field_offset::DS_CRC);
+  result.version_valid = readRawByte(buffer, field_offset::DS_VERSION) == DRIVE_STATUS_VERSION;
+  result.machine_valid =
+    readRawByte(buffer, field_offset::DS_MACHINE) == DRIVE_STATUS_MACHINE_ATLAS;
+  result.state_valid = isValidState(readRawByte(buffer, field_offset::DS_STATE));
+  return result;
+}
+
+struct DriveStatusPacket
+{
+  rclcpp::Time received_stamp;
+  uint8_t tx_cycle_count = 0;
+  uint8_t state = 0;
+  uint8_t check_counter = 0;
+};
+
+template <typename BufferT>
+inline auto decodePacket(const BufferT & buffer, rclcpp::Time stamp) -> DriveStatusPacket
+{
+  DriveStatusPacket packet;
+  packet.received_stamp = stamp;
+  packet.tx_cycle_count = readRawByte(buffer, field_offset::DS_TX_CYCLE_COUNT);
+  packet.state = readRawByte(buffer, field_offset::DS_STATE);
+  packet.check_counter = readRawByte(buffer, field_offset::DS_CHECK_COUNTER);
+  return packet;
+}
+
+struct DriveStatusEvaluation
+{
+  bool valid = false;
+  bool ai_drive_allowed = false;
+};
+
+// 共通帰還（128B）と Atlas 駆動状態通知（8B）を周期番号・指令エコーで照合する。
+// 到着順は問わず、双方の受信から 100ms 未満かつ周期番号の進みが 1..127 (mod 256) の組のみ採用。
+class DriveStatusMatcher
+{
+public:
+  void onFeedback(
+    MachineType machine, uint8_t tx_cycle_count, uint8_t check_counter, rclcpp::Time stamp)
+  {
+    if (machine != MachineType::Atlas) {
+      reset();
+      return;
+    }
+    latest_feedback_ = FeedbackKey{stamp, tx_cycle_count, check_counter};
+    tryMatch(stamp);
+  }
+
+  void onDriveStatus(const DriveStatusPacket & status)
+  {
+    latest_status_ = status;
+    tryMatch(status.received_stamp);
+  }
+
+  [[nodiscard]] auto evaluate(rclcpp::Time now) const -> DriveStatusEvaluation
+  {
+    if (!matched_ || !isFresh(matched_->status_stamp, now)) {
+      return {};
+    }
+    return {true, matched_->state == DRIVE_STATUS_STATE_AI_ALLOWED};
+  }
+
+  void reset()
+  {
+    latest_feedback_.reset();
+    latest_status_.reset();
+    matched_.reset();
+  }
+
+private:
+  struct FeedbackKey
+  {
+    rclcpp::Time stamp;
+    uint8_t tx_cycle_count = 0;
+    uint8_t check_counter = 0;
+  };
+
+  struct MatchedState
+  {
+    rclcpp::Time status_stamp;
+    uint8_t tx_cycle_count = 0;
+    uint8_t state = 0;
+  };
+
+  static auto isFresh(rclcpp::Time stamp, rclcpp::Time now) -> bool
+  {
+    const auto age_ns = (now - stamp).nanoseconds();
+    return age_ns >= 0 && age_ns < DRIVE_STATUS_TIMEOUT_NS;
+  }
+
+  void tryMatch(rclcpp::Time now)
+  {
+    if (!latest_feedback_ || !latest_status_) {
+      return;
+    }
+    if (
+      latest_feedback_->tx_cycle_count != latest_status_->tx_cycle_count ||
+      latest_feedback_->check_counter != latest_status_->check_counter) {
+      return;
+    }
+    if (!isFresh(latest_feedback_->stamp, now) || !isFresh(latest_status_->received_stamp, now)) {
+      return;
+    }
+    if (matched_ && isFresh(matched_->status_stamp, now)) {
+      const uint8_t diff =
+        static_cast<uint8_t>(latest_status_->tx_cycle_count - matched_->tx_cycle_count);
+      if (diff == 0 || diff >= 128) {
+        return;
+      }
+    }
+    matched_ = MatchedState{
+      latest_status_->received_stamp, latest_status_->tx_cycle_count, latest_status_->state};
+  }
+
+  std::optional<FeedbackKey> latest_feedback_;
+  std::optional<DriveStatusPacket> latest_status_;
+  std::optional<MatchedState> matched_;
+};
+}  // namespace drive_status
 }  // namespace protocol
 
 }  // namespace crane::robot_receiver
