@@ -102,6 +102,10 @@ ros2 topic echo /position_control_config &
 ros2 bag play --rate 10 <bag>
 ```
 
+### 位置制御設定の版
+
+設定パケットは既定で version 2（28 バイト）を送ります。`position_control.config_version` を 3 にすると、`lateral_acceleration`・`path_deceleration`・`lookahead_distance` を足した 40 バイトを送ります。**全機の CM4 と `cm4-sim` が version 3 に対応してから切り替えてください。** 非対応の CM4 は version 3 を丸ごと拒否し、現在の設定を保持します。追加項目が範囲外のときは送信せず、ログにエラーを出します。`path_deceleration` は crane の計画減速度（launch の `planning_deceleration`）と同じ値を送り、`deceleration` とは別に管理します（[加減速の値の管理](https://github.com/ibis-ssl/specs/blob/main/common/motion_control.md#加減速の値の管理実装待ち)、[version 3](https://github.com/ibis-ssl/specs/blob/main/common/motion_control_packets.md#位置制御設定version-3)。実装待ちの仕様）。
+
 ## 動かないとき
 
 [診断](diagnostics.md)を確認し、Craneの指令生成、UDP送信、CM4の受信・UART中継、G474の解釈、フィードバックの順に切り分けます。届いているのに動作が違う場合は、モード・座標・単位・パケット互換性を確認します。

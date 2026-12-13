@@ -32,19 +32,17 @@ protected:
   static void SetUpTestSuite() { rclcpp::init(0, nullptr); }
   static void TearDownTestSuite() { rclcpp::shutdown(); }
 
-  void startSender(bool no_movement)
+  void startSender(bool no_movement, std::vector<rclcpp::Parameter> extra = {})
   {
     rclcpp::NodeOptions options;
-    options.parameter_overrides({
-      {"unicast_to_robot_ip", false},
-      {"target_address", "127.0.0.1"},
-      {"sim_port_base", 50990},
-      {"position_control.config_port", 50998},
-      {"no_movement", no_movement},
-      {"kick_power_limit_straight", 0.5},
-      {"kick_power_limit_chip", 0.8},
-      {"latency_ms", 12.5},
-    });
+    std::vector<rclcpp::Parameter> overrides = {
+      {"unicast_to_robot_ip", false}, {"target_address", "127.0.0.1"},
+      {"sim_port_base", 50990},       {"position_control.config_port", 50998},
+      {"no_movement", no_movement},   {"kick_power_limit_straight", 0.5},
+      {"kick_power_limit_chip", 0.8}, {"latency_ms", 12.5},
+    };
+    overrides.insert(overrides.end(), extra.begin(), extra.end());
+    options.parameter_overrides(overrides);
     sender_ = std::make_shared<crane::IbisSenderNode>(options);
     probe_ = std::make_shared<rclcpp::Node>("sender_callback_probe");
     world_model_pub_ = probe_->create_publisher<WorldModel>("/world_model", 10);
@@ -294,4 +292,107 @@ TEST_F(SenderCallbackTest, SendsOne65ByteDatagramPerRobotToItsOwnPort)
     ASSERT_EQ(datagram.size(), 65u);
     EXPECT_EQ(datagram[0], datagram[1 + CHECK_COUNTER]);
   }
+}
+
+namespace
+{
+// 位置制御設定パケット（既定の config_port 50998）を 1 つ受け取る。届かなければ空
+std::vector<uint8_t> receiveConfig(boost::asio::ip::udp::socket & rx)
+{
+  std::vector<uint8_t> datagram;
+  std::array<uint8_t, 1024> buf{};
+  boost::system::error_code ec;
+  const auto n = rx.receive(boost::asio::buffer(buf), 0, ec);
+  if (!ec) datagram.assign(buf.begin(), buf.begin() + n);
+  return datagram;
+}
+
+float floatAt(const std::vector<uint8_t> & d, size_t offset)
+{
+  float v;
+  std::memcpy(&v, &d[offset], sizeof(v));
+  return v;
+}
+}  // namespace
+
+TEST_F(SenderCallbackTest, PositionControlConfigDefaultsToVersion2With28Bytes)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50998));
+  rx.non_blocking(true);
+  startSender(false);
+  publishWorldModel(0ms);
+  RobotCommands msg;
+  msg.robot_commands = {command(1)};
+  ASSERT_TRUE(send(msg).has_value());
+  spinUntil([] { return false; }, 200ms);
+
+  const auto d = receiveConfig(rx);
+  ASSERT_EQ(d.size(), 28u);
+  EXPECT_EQ(d[4], 2);
+  EXPECT_EQ(d[5], 0xFF);
+  EXPECT_FLOAT_EQ(floatAt(d, 8), 2.0f);   // kp の既定
+  EXPECT_FLOAT_EQ(floatAt(d, 12), 3.0f);  // deceleration の既定
+}
+
+TEST_F(SenderCallbackTest, PositionControlConfigVersion3Has40BytesWithExtraFields)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50998));
+  rx.non_blocking(true);
+  startSender(
+    false, {rclcpp::Parameter("position_control.config_version", 3),
+            rclcpp::Parameter("position_control.lateral_acceleration", 2.5),
+            rclcpp::Parameter("position_control.path_deceleration", 1.5),
+            rclcpp::Parameter("position_control.lookahead_distance", 0.4)});
+  publishWorldModel(0ms);
+  RobotCommands msg;
+  msg.robot_commands = {command(1)};
+  ASSERT_TRUE(send(msg).has_value());
+  spinUntil([] { return false; }, 200ms);
+
+  const auto d = receiveConfig(rx);
+  ASSERT_EQ(d.size(), 40u);
+  EXPECT_EQ(d[4], 3);
+  EXPECT_FLOAT_EQ(floatAt(d, 28), 2.5f);
+  EXPECT_FLOAT_EQ(floatAt(d, 32), 1.5f);
+  EXPECT_FLOAT_EQ(floatAt(d, 36), 0.4f);
+  // deceleration（byte 12..15）は path_deceleration とは別の値のまま
+  EXPECT_FLOAT_EQ(floatAt(d, 12), 3.0f);
+}
+
+TEST_F(SenderCallbackTest, PositionControlConfigVersion3RejectsOutOfRangeWithoutSending)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50998));
+  rx.non_blocking(true);
+  startSender(
+    false, {rclcpp::Parameter("position_control.config_version", 3),
+            rclcpp::Parameter("position_control.path_deceleration", 25.0)});
+  publishWorldModel(0ms);
+  RobotCommands msg;
+  msg.robot_commands = {command(1)};
+  ASSERT_TRUE(send(msg).has_value());
+  spinUntil([] { return false; }, 200ms);
+
+  EXPECT_TRUE(receiveConfig(rx).empty());
+}
+
+TEST_F(SenderCallbackTest, PositionControlConfigUnsupportedVersionIsNotSent)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50998));
+  rx.non_blocking(true);
+  startSender(false, {rclcpp::Parameter("position_control.config_version", 4)});
+  publishWorldModel(0ms);
+  RobotCommands msg;
+  msg.robot_commands = {command(1)};
+  ASSERT_TRUE(send(msg).has_value());
+  spinUntil([] { return false; }, 200ms);
+
+  EXPECT_TRUE(receiveConfig(rx).empty());
 }
