@@ -101,6 +101,42 @@ detect_compose_command() {
 
 COMPOSE_COMMAND="$(detect_compose_command)"
 
+compose=(docker compose -f "$COMPOSE_FILE")
+if [[ $MODE == "sim" ]]; then
+    compose+=(--profile sim-erforce)
+fi
+
+# local の版が必要なのは、Duck のコンテナを作るときだけ。
+# down や設定の照会、他のサービスだけを指定した起動は妨げない。
+needs_duck_image() {
+    case "$COMPOSE_COMMAND" in
+    up | create | run | pull) ;;
+    *) return 1 ;;
+    esac
+
+    local services arg targeted=false
+    services=$("${compose[@]}" config --services) || exit 1
+    grep -qx duck-tracker <<<"$services" || return 1
+    if [[ $MINIMAL == true && $COMPOSE_COMMAND == up ]]; then
+        return 0
+    fi
+    for arg in "${DOCKER_ARGS[@]}"; do
+        if [[ $arg == duck-tracker ]]; then
+            return 0
+        fi
+        if grep -Fxq -- "$arg" <<<"$services"; then
+            targeted=true
+        fi
+    done
+    # 起動対象の指定を省略すると、有効なサービスがすべて選ばれる。
+    [[ $targeted == false ]]
+}
+
+if [[ ${DUCK_TRACKER_IMAGE:-} == local && -z ${DUCK_TRACKER_REVISION:-} ]] && needs_duck_image; then
+    echo "Duck をローカル版で起動するには DUCK_TRACKER_REVISION が必要です。" >&2
+    exit 1
+fi
+
 # マルチキャスト設定のチェック＆ブロック実行 (simモードのup時のみ)
 # 注: simモード専用のネットワーク隔離設定であり、realモードで適用すると実機の
 #     Vision/Refereeを受信できなくなる。realモード起動時は逆に必ず解除する（下記参照）。
@@ -164,9 +200,7 @@ else
     export ROBOT_MANAGER_ENABLED=0
 fi
 
-compose=(docker compose -f "$COMPOSE_FILE")
 if [[ $MODE == "sim" ]]; then
-    compose+=(--profile sim-erforce)
     export DUCK_TRACKER_PROFILE=sim
 else
     export VISION_PORT=10006 REFEREE_PORT=10003 TRACKER_PORT=10010 DUCK_TRACKER_PROFILE=default
@@ -177,8 +211,7 @@ if [[ ${DUCK_TRACKER_IMAGE:-local} == local && -n ${DUCK_TRACKER_REVISION:-} ]];
     export DUCK_TRACKER_IMAGE="duck-tracker:$DUCK_TRACKER_REVISION"
     export DUCK_TRACKER_PULL_POLICY=never
 elif [[ ${DUCK_TRACKER_IMAGE:-} == local ]]; then
-    echo "DUCK_TRACKER_IMAGE=local には DUCK_TRACKER_REVISION が必要です。" >&2
-    exit 1
+    export DUCK_TRACKER_PULL_POLICY=never
 elif [[ -n ${DUCK_TRACKER_IMAGE:-} && $DUCK_TRACKER_IMAGE != ghcr.io/ibis-ssl/duck-tracker:main ]]; then
     export DUCK_TRACKER_PULL_POLICY=missing
 else

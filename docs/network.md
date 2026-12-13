@@ -48,57 +48,68 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 
 ## Crane だけ Duck の追跡結果に切り替える
 
-通常の起動手順のうち、`ros2 launch` にだけ `tracker:=duck` を追加します。
-シミュレーターや実機用のネットワーク設定、Game Controller、AutoRef、録画側の設定は変えません。
-引数と環境変数が無指定なら従来どおり `224.5.23.2:11010` を購読し、Crane は Docker を呼びません。
+開発環境では [Compose の設定](../docker/dev/docker-compose.yaml)で切り替えます。
+Duck はトラッカーです。審判を担当する AutoRef は構成に残し、Game Controller と録画の設定も変えません。
+同じ Linux ホストの Docker を使うため、ホストに .NET は不要です。
+
+### 開発環境で切り替える
+
+1. Crane を終了し、現在のモードで `./scripts/docker-dev.sh sim down`（実機は `real down`）を実行します。
+2. `docker/dev/docker-compose.yaml` の AutoRef の下で **`# duck-tracker: *duck-tracker` の行だけ**コメントを外します。
+3. ネットワークを準備し、同じ作業コピーでビルドした Crane を通常どおり起動します。**`tracker:=duck` は付けず、`CRANE_TRACKER` も設定しません。**
+
+公開前は[ローカル版](#イメージの選び方)を用意し、下の `docker-dev.sh` を実行する端末で `DUCK_TRACKER_REVISION` を設定してください。
+
+```bash
+# シミュレーション。実機では sim を real に、sim:=true を sim:=false に変更
+./scripts/docker-dev.sh sim up -d
+ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph
+```
+
+Crane は起動時にその作業コピーの Compose 設定を読み、Duck が有効なら受信先だけを切り替えます。
+起動ログの `source=duck_compose` が目印です。これは設定の確認で、Duck の稼働確認ではありません。
+
+Crane を終了しても Duck は動き続けます。元に戻すときは必ず **先に同じモードで down** し、
+コメントを戻してから両方を起動してください。既定のまま、または Compose ファイルがない環境では、
+Crane は Docker を呼ばず従来の `224.5.23.2:11010` を購読します。
+
+### Compose で Duck を起動しない場合だけ
+
+Compose で Duck が動いているときは、先に同じモードで `down` してから Duck の行をコメントに戻します。
+[通常の起動手順](#起動)の `ros2 launch` にだけ `tracker:=duck` を追加します。
+[実機の自動再起動スクリプト](../scripts/auto_restart.bash)では `CRANE_TRACKER=duck` でも指定できます。
+
+この場合は Crane が Duck を起動し、Crane の終了時にそのコンテナを削除します。
+**Compose と併用すると同名コンテナが競合し、Crane の起動が中断します。** 既存のコンテナは削除しません。
+従来の入力を明示するには `tracker:=external` を指定します。
 
 ### イメージの選び方
 
-Crane と同じ Linux ホストで Docker を使います。ホストに .NET は不要です。
-[Duck の初回公開](https://github.com/ibis-ssl/Duck/blob/main/Tracker/Tracker.RuntimeHost/README.md)が済んだら、通常は `tracker:=duck` だけで起動できます。
-イメージや版の指定がなければ、毎回 `ghcr.io/ibis-ssl/duck-tracker:main` の更新を確認します。これは Duck がテスト後に発行した最新版です。
+[Duck のビルド手順](https://github.com/ibis-ssl/Duck/blob/97987fba857c848c87297a037ca51819e88b8c9d/Tracker/Tracker.RuntimeHost/README.md)に従い、
+初回公開までは手元にある `duck-tracker:<コミットID>` を使います。リンク先の `tracker:=duck` は単独起動用です。
+以下の指定は Duck を起動する側に渡します。
 
-| 使いたい版 | 起動引数 | Docker の取得方法 |
+| 使いたい版 | 環境変数 | 取得方法 |
 |---|---|---|
-| 発行済みの最新版 | 指定なし、または `duck_image:=ghcr.io/ibis-ssl/duck-tracker:main` | 毎回確認（`always`） |
-| 試験した版を固定 | `duck_image:=ghcr.io/ibis-ssl/duck-tracker@sha256:…` | 手元になければ取得（`missing`） |
-| その他のタグ | `duck_image:=ghcr.io/ibis-ssl/duck-tracker:sha-<コミットID>` など | 手元になければ取得（`missing`） |
-| 公開前・オフラインのローカル版 | `duck_image:=local` と環境変数 `DUCK_TRACKER_REVISION` | `duck-tracker:<コミットID>` を手元だけで探す（`never`） |
+| ローカル版 | `DUCK_TRACKER_REVISION=<コミットID>` | 手元だけで探す（`never`） |
+| 公開後の最新版 | 両変数を解除 | `ghcr.io/ibis-ssl/duck-tracker:main` を毎回確認（`always`） |
+| 試験した版を固定 | `DUCK_TRACKER_IMAGE=ghcr.io/ibis-ssl/duck-tracker@sha256:…` | 手元になければ取得（`missing`） |
 
-起動引数 `duck_image` は環境変数 `DUCK_TRACKER_IMAGE` より優先されます。
-どちらも指定せず `DUCK_TRACKER_REVISION` だけを設定した場合は、従来どおりローカル版を使います。
-最新版に戻すには、版指定を外して両環境変数を解除します。
+`DUCK_TRACKER_IMAGE` は `DUCK_TRACKER_REVISION` より優先し、`local` を指定したときだけ版指定が必要です。
+公式の `:main` 以外の明示タグは `missing` です。Crane が直接起動する場合だけ、環境変数より `duck_image` 引数が優先されます。
 
-### Duck を選んで起動する
-
-先に利用環境に応じた[ネットワーク設定と起動手順](#起動)を済ませ、次のうち一方を使います。
-
-```bash
-# シミュレーション
-ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph tracker:=duck
-
-# 実機
-ros2 launch crane_bringup crane.launch.xml sim:=false planner:=visibility_graph tracker:=duck
-```
+### 受信を確認する
 
 | 用途 | Duck の設定 | Vision 入力 | Crane が受け取る追跡結果 |
 |---|---|---|---|
 | シミュレーション | `sim` | `224.5.23.2:10020` | `224.5.23.2:11011` |
 | 実機 | `default` | `224.5.23.2:10006` | `127.0.0.1:11011` |
 
-`--network=host` でネットワークを共有するため、実機では Duck の出力を同じホストの Crane にだけ渡せます。
-リモートの Docker エンジンや独立したコンテナ内の Crane は対象外です。
-[実機の自動再起動スクリプト](https://github.com/ibis-ssl/crane/blob/develop/scripts/auto_restart.bash)を使う場合は、
-起動時に `CRANE_TRACKER=duck` を渡します。手動の `tracker:=external` 指定があればそちらが優先されます。
-
-### 確認と停止
+実機ではホストのネットワークを共有し、Duck の出力を同じホストの Crane にだけ渡します。
+リモートの Docker エンジンや独立したネットワーク内の Crane は対象外です。
 
 起動ログの `Tracker=11011` と、`/world_model` の `delay_checkpoints` に
 `tracker_udp_received` と `tracker_parsed` が続けて出ることを確認します。座標だけでは Vision からの代替表示と区別できません。
-
-Crane を終了すると、一緒に起動した Duck コンテナも終了して削除されます。
-Docker がない、イメージの取得に失敗した、同名のコンテナがあるなどで Duck が起動できない場合は、エラーを表示して起動を中断します。
-古いキャッシュや他のトラッカーへ自動では切り替えません。
 
 ## ロボット側の位置制御
 

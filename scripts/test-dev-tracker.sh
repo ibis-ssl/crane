@@ -23,10 +23,43 @@ mkdir bin
 printf '#!/bin/sh\nexit 97\n' >bin/docker
 chmod +x bin/docker
 [[ $(PATH="$work/bin:$PATH" bash select.sh 10020) == external ]]
+# local の版未指定で未選択の起動や停止まで拒否しない。実際に起動はしない。
+# サービス名だけ本物の Compose で解決し、ネットワーク設定と操作コマンドは記録だけにする。
+mkdir stub
+export COMPOSE_CLI
+COMPOSE_CLI=$(command -v docker)
+printf '#!/bin/sh\nexit 0\n' >stub/sudo
+cat >stub/docker <<'EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *" config --services "* ]]; then
+    exec "$COMPOSE_CLI" "$@"
+fi
+echo "stub: $*"
+EOF
+chmod +x stub/docker stub/sudo
+local_command() {
+    PATH="$work/stub:$PATH" DUCK_TRACKER_IMAGE=local bash scripts/docker-dev.sh "$@" >out 2>&1
+}
+local_command sim up
+grep -q '^stub: .* up$' out
+local_command real config --services
 sed -i 's/^  # duck-tracker:/  duck-tracker:/' "$compose"
 [[ $(bash select.sh 10020) == duck_compose ]]
 [[ $(bash select.sh 10006) == duck_compose ]]
 [[ $(bash other/select.sh 10020) == external ]]
+local_command sim down
+grep -q '^stub: .* down$' out
+local_command real stop
+grep -q '^stub: .* stop$' out
+local_command sim up autoref-erforce
+grep -q '^stub: .* up autoref-erforce$' out
+for mode in sim real; do
+    if local_command "$mode" up; then
+        echo "Duck のローカル版を版未指定で起動できてしまいました。" >&2
+        exit 1
+    fi
+    grep -q 'DUCK_TRACKER_REVISION' out
+done
 for mode in sim real; do
     bash scripts/docker-dev.sh "$mode" config --services >services
     grep -qx autoref-erforce services
