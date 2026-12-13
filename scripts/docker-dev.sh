@@ -106,14 +106,8 @@ if [[ $MODE == "sim" ]]; then
     compose+=(--profile sim-erforce)
 fi
 
-# local の版が必要なのは、Duck のコンテナを作るときだけ。
-# down や設定の照会、他のサービスだけを指定した起動は妨げない。
-needs_duck_image() {
-    case "$COMPOSE_COMMAND" in
-    up | create | run | pull) ;;
-    *) return 1 ;;
-    esac
-
+# 変更を伴わない照会や、他のサービスだけの起動を Duck のガードで止めない。
+targets_duck() {
     local services arg targeted=false
     services=$("${compose[@]}" config --services) || exit 1
     grep -qx duck-tracker <<<"$services" || return 1
@@ -132,10 +126,21 @@ needs_duck_image() {
     [[ $targeted == false ]]
 }
 
-if [[ ${DUCK_TRACKER_IMAGE:-} == local && -z ${DUCK_TRACKER_REVISION:-} ]] && needs_duck_image; then
-    echo "Duck をローカル版で起動するには DUCK_TRACKER_REVISION が必要です。" >&2
-    exit 1
-fi
+case "$COMPOSE_COMMAND" in
+up | run | start | restart | create | pull)
+    if targets_duck; then
+        if [[ $COMPOSE_COMMAND != start && $COMPOSE_COMMAND != restart && ${DUCK_TRACKER_IMAGE:-} == local && -z ${DUCK_TRACKER_REVISION:-} ]]; then
+            echo "Duck をローカル版で起動するには DUCK_TRACKER_REVISION が必要です。" >&2
+            exit 1
+        fi
+        # 実機時は 11010 を複数の受信者で共有するため LAN にも送信する。これは利用者の確認であり通信の隔離ではない。
+        if [[ $MODE == real && $COMPOSE_COMMAND != create && $COMPOSE_COMMAND != pull && ${DUCK_REAL_EXCLUSIVE:-} != 1 ]]; then
+            echo "実機の Duck は専用 LAN で 224.5.23.2:11010 の他の送信元を止め、DUCK_REAL_EXCLUSIVE=1 を指定してください。" >&2
+            exit 1
+        fi
+    fi
+    ;;
+esac
 
 # マルチキャスト設定のチェック＆ブロック実行 (simモードのup時のみ)
 # 注: simモード専用のネットワーク隔離設定であり、realモードで適用すると実機の
@@ -180,7 +185,7 @@ echo ""
 HAS_SUBCOMMAND=false
 for arg in "${DOCKER_ARGS[@]}"; do
     case "$arg" in
-    up | down | build | ps | stop | restart | logs | config | exec | run | pull | create | kill | rm | top)
+    up | down | build | ps | start | stop | restart | logs | config | exec | run | pull | create | kill | rm | top)
         HAS_SUBCOMMAND=true
         break
         ;;
@@ -223,11 +228,14 @@ fi
 # cm4-sim(12400+id) であり、これを外すと simulator-cli は 12346 で待つので指令が誰にも届かない。
 if [[ $MINIMAL == "true" ]] && [[ $COMPOSE_COMMAND == "up" ]]; then
     if [[ $MODE == "sim" ]]; then
-        DOCKER_ARGS+=("erforce-sim" "cm4-sim" "ssl-game-controller" "ssl-vision-client" "web-debugger" "autoref-erforce")
+        DOCKER_ARGS+=("erforce-sim" "cm4-sim" "ssl-game-controller" "ssl-vision-client" "web-debugger")
     else
         DOCKER_ARGS+=("ssl-game-controller" "ssl-vision-client" "web-debugger")
     fi
     services=$("${compose[@]}" config --services)
+    if grep -qx autoref-erforce <<<"$services" && { [[ $MODE == sim ]] || grep -qx duck-tracker <<<"$services"; }; then
+        DOCKER_ARGS+=("autoref-erforce")
+    fi
     if grep -qx duck-tracker <<<"$services"; then
         DOCKER_ARGS+=("duck-tracker")
     fi

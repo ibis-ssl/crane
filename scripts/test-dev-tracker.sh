@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 目的: dev Compose のコメントだけで Crane に追跡結果を送るサービスが切り替わることを調べる。
-# 期待: Duck は既定で無効。選択時の 11010 は Duck 専用で、審判と録画には ER-Force が送る。
+# 期待: Duck は既定で無効。Duck 単独なら自動審判なし、併用なら審判と SSL ログは ER-Force 側に分ける。
 # docker compose config のみを使い、コンテナも実機通信も起動しない。
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -12,7 +12,7 @@ compose=docker/dev/docker-compose.yaml
 cp "$root/$compose" "$compose"
 cp "$root/scripts/docker-dev.sh" scripts/
 unset DOCKER_CONTEXT DUCK_TRACKER_IMAGE DUCK_TRACKER_REVISION COMPOSE_PROFILES
-unset TRACKER_PORT VISION_PORT REFEREE_PORT
+unset TRACKER_PORT VISION_PORT REFEREE_PORT DUCK_REAL_EXCLUSIVE
 export DOCKER_HOST="unix://$work/no-daemon.sock"
 
 # x- で始まる未選択の定義を除き、実際に起動するサービスの設定だけを検査する。
@@ -21,10 +21,14 @@ resolved() {
 }
 check_tracking() {
     local mode=$1 tracker=$2 gc=$3
-    resolved "$mode" autoref-erforce >ref
+    if [[ $tracker != none ]]; then
+        resolved "$mode" autoref-erforce >ref
+        grep -A1 -- '--tracker-port' ref | grep -Fq "\"$tracker\""
+    else
+        tracker=11010
+    fi
     resolved "$mode" ssl-game-controller >controller
     resolved "$mode" ssl-log-recorder >recorder
-    grep -A1 -- '--tracker-port' ref | grep -Fq "\"$tracker\""
     grep -A1 -- '-trackerAddress' controller | grep -Fq "224.5.23.2:$gc"
     grep -A1 -- '-vision-tracker-address' recorder | grep -Fq "224.5.23.2:$tracker"
 }
@@ -55,7 +59,14 @@ local_command() {
 local_command sim up
 grep -q '^stub: .* up$' out
 local_command real config --services
-sed -i -e 's/^  <<: \*erforce-tracking$/  # <<: *erforce-tracking/' -e 's/^  # <<: \*duck-tracking$/  <<: *duck-tracking/' "$compose"
+# 目的: 従来の実機起動にも誤って専用 LAN の確認を要求しない。
+local_command real --minimal up
+grep -q '^stub: .* up ssl-game-controller ssl-vision-client web-debugger$' out
+select_duck() {
+    sed -e 's/^  <<: \*erforce-tracking$/  # <<: *erforce-tracking/' \
+        -e "s/^  # <<: \\*$1$/  <<: *$1/" "$root/$compose" >"$compose"
+}
+select_duck duck-tracking
 check_tracking sim 11011 11011
 check_tracking real 10010 10010
 local_command sim down
@@ -84,7 +95,7 @@ grep -q 'Tracker__ActiveProfileName: sim' sim
 grep -q 'VisionReceiver__Port: "10020"' sim
 grep -q 'Tracker__ActiveProfileName: default' real
 grep -q 'VisionReceiver__Port: "10006"' real
-grep -q 'Tracker__Profiles__default__Publish__MulticastAddress: 127.0.0.1' real
+grep -q 'Tracker__Profiles__default__Publish__MulticastAddress: 224.5.23.2' real
 DUCK_TRACKER_REVISION=test resolved sim duck-tracker >local
 grep -q 'image: duck-tracker:test' local
 grep -q 'pull_policy: never' local
@@ -93,4 +104,33 @@ DUCK_TRACKER_IMAGE="$digest" resolved sim duck-tracker >fixed
 grep -Fq "image: $digest" fixed
 grep -q 'pull_policy: missing' fixed
 
+# 目的: Duck 単独では自動審判を起動せず、GC・SSL ログも Duck を購読する。
+# 期待: 併用時だけ ER-Force を追加し、実機はどちらも専用 LAN 確認前に止まる。
+for selected in duck-tracking duck-only; do
+    select_duck "$selected"
+    for mode in sim real; do
+        bash scripts/docker-dev.sh "$mode" config --services >services
+        [[ $(grep -cx duck-tracker services) == 1 ]]
+        if [[ $selected == duck-only ]]; then
+            ! grep -qx autoref-erforce services || exit 1
+            check_tracking "$mode" none 11010
+        fi
+        if [[ $mode == real ]]; then
+            for operation in up start restart; do
+                if PATH="$work/stub:$PATH" bash scripts/docker-dev.sh real "$operation" >out 2>&1; then
+                    echo '実機の Duck 起動が専用 LAN の確認なしに通りました。' >&2
+                    exit 1
+                fi
+                grep -q 'DUCK_REAL_EXCLUSIVE' out
+            done
+        fi
+        PATH="$work/stub:$PATH" DUCK_REAL_EXCLUSIVE=1 bash scripts/docker-dev.sh "$mode" --minimal up >out 2>&1
+        grep -q '^stub: .* duck-tracker' out
+        if [[ $selected == duck-only ]]; then
+            ! grep -q '^stub: .* autoref-erforce' out || exit 1
+        else
+            grep -q '^stub: .* autoref-erforce' out
+        fi
+    done
+done
 echo 'dev Compose のトラッカー選択: OK'
