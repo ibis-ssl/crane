@@ -99,9 +99,13 @@ Crane を終了しても Duck と AutoRef は残り、Compose の停止・削除
 
 ### Duck のビルドと未検証事項
 
-[Duck #251 の 97987fba](https://github.com/ibis-ssl/Duck/commit/97987fba857c848c87297a037ca51819e88b8c9d) の Docker イメージを再構築できました。ライセンス類を除くアプリ 51 ファイルの SHA-256 が試走版と一致し、Fizzy 本体の MIT 原文、MCAP の許諾文、第三者表示の同梱を確認しました。
+[Duck #251 の 97987fba](https://github.com/ibis-ssl/Duck/commit/97987fba857c848c87297a037ca51819e88b8c9d) で、目的の異なる 2 回のビルドを行いました。
 
-オフラインの旧ビルダー向けに依存キャッシュと対象ファイル一覧を追加しました。最終段は正規の Dockerfile と同じですが、変更なしの BuildKit で再構築した結果ではありません。
+**試走版との比較**　オフラインの旧ビルダー向けに依存キャッシュと対象ファイル一覧を追加し、最終段は変更せずにビルドしました。ライセンス類を除くアプリ 51 ファイルの SHA-256 が試走版と一致しました。Fizzy 本体の MIT 原文、MCAP の許諾文、第三者表示も確認しました。
+
+**正規のビルド**　BuildKit v0.34.0 で `Dockerfile.source` を変更せずにビルドできました。イメージ内にライセンス 8 件と .NET の表示 2 件を確認しました。この成果物と試走版のバイナリは直接比較していません。
+
+OCI マニフェストのダイジェスト：`sha256:33dae2f9bf9e318fe7af022530252d540fc69cf4da08ac468685afa41144b4cd`
 
 [GHCR への発行](https://github.com/ibis-ssl/Duck/blob/97987fba857c848c87297a037ca51819e88b8c9d/Tracker/Tracker.RuntimeHost/README.md#ghcr-から取得する)は無効です。公開前に配布条件と対応ソースの提供方法を確認し、公開後に匿名でタグとダイジェストを取得して照合する必要があります。
 
