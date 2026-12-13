@@ -122,7 +122,8 @@ for selected in duck-tracking duck-only; do
             # 期待: 全体起動は専用 LAN の確認が必要。参照・停止と他サービスの明示起動は妨げない。
             for operation in up start restart 'up --attach ssl-game-controller' \
                 'up --no-attach ssl-game-controller' '-p ssl-game-controller up' \
-                '--project-name ssl-game-controller up'; do
+                '--project-name ssl-game-controller up' 'up --no-deps' \
+                'up --attach=ssl-game-controller' 'up --unknown-option ssl-game-controller'; do
                 read -r -a args <<<"$operation"
                 if PATH="$work/stub:$PATH" bash scripts/docker-dev.sh real "${args[@]}" >out 2>&1; then
                     echo "実機の Duck 起動が専用 LAN の確認なしに通りました: $operation" >&2
@@ -131,6 +132,10 @@ for selected in duck-tracking duck-only; do
                 grep -q 'DUCK_REAL_EXCLUSIVE' out
             done
             local_command real up -d ssl-game-controller
+            local_command real up --no-deps ssl-game-controller
+            local_command real -p ssl-game-controller up ssl-vision-client
+            local_command real --project-name example up -d ssl-game-controller
+            local_command real up --attach ssl-game-controller ssl-game-controller
             local_command real -p ssl-game-controller down
             local_command real logs duck-tracker
             PATH="$work/stub:$PATH" bash scripts/docker-dev.sh sim up --attach ssl-game-controller >out 2>&1

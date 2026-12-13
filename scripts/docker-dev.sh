@@ -116,10 +116,18 @@ targets_duck() {
     fi
     # 他サービスだけと確定できる単純な指定だけを除外する。
     # -p のプロジェクト名や --attach の表示先は、起動対象ではない。
-    [[ ${DOCKER_ARGS[0]:-} == "$COMPOSE_COMMAND" ]] || return 0
-    for arg in "${DOCKER_ARGS[@]:1}"; do
+    set -- "${DOCKER_ARGS[@]}"
+    while (( $# )); do
+        arg=$1
+        shift
         case "$arg" in
-        -d | --detach) continue ;;
+        "$COMPOSE_COMMAND" | -d | --detach | --no-deps) continue ;;
+        -p | --project-name | --attach | --no-attach)
+            (( $# )) || return 0
+            shift
+            continue
+            ;;
+        --project-name=* | --attach=* | --no-attach=*) continue ;;
         duck-tracker | -*) return 0 ;;
         esac
         grep -Fxq -- "$arg" <<<"$services" || return 0
