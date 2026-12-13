@@ -46,6 +46,67 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 
 受信ノードは共通仕様の同期値でOrionと4WSを識別し、初回と機種変更時に機体番号と機種をログに出します。4WSで姿勢または位置が未取得の場合は受信統計だけを更新し、制御用の集計・配信から除外します。
 
+## トラッカーの選択と録画
+
+トラッカーは共通の `./scripts/docker-dev.sh` で起動・停止します。
+切り替えは **down → 設定変更 → up** の順です。ROS の停止だけでは Compose のサービスは停止しません。
+
+1. `./scripts/docker-dev.sh sim down` で現在の構成を停止します。
+2. [開発用 Compose](../docker/dev/docker-compose.yaml) の `services:` 直下で、次の 3 行のうち 1 行だけを有効にします。
+
+   ```yaml
+   <<: *erforce-tracking
+   # <<: *duck-only
+   # <<: *duck-tracking
+   ```
+
+3. `./scripts/docker-dev.sh sim up -d` で起動します。トラッカー選択用の ROS 引数もホストの .NET も不要です。
+
+| 選択 | Crane の追跡元（sim） | GC・SSL ログの追跡元（sim） | ER-Force 自動審判 |
+|---|---|---|---|
+| `erforce-tracking`（既定） | ER-Force 11010 | ER-Force 11010 | あり |
+| `duck-only` | Duck 11010 | Duck 11010 | なし |
+| `duck-tracking`（併用） | Duck 11010 | ER-Force 11011 | あり |
+
+シミュレーションの Vision は `224.5.23.2:10020` です。受信は `/world_model` の `delay_checkpoints` で
+`tracker_udp_received` と `tracker_parsed` の更新を確認します。座標だけでは Vision による代替表示と区別できません。
+
+### MCAP 録画
+
+どの構成でも、Crane の起動時に `record:=true`（既定）または `record:=false` で切り替えます。
+
+```bash
+ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph record:=false
+```
+
+録画すると、起動したディレクトリの `rosbag2_…/` に `/world_model` などを含む `*.mcap.zstd` ができます。
+Compose の `ssl-log-recorder` は別の SSL ログです。`--minimal` では SSL ログを起動せず、MCAP の設定は変わりません。
+
+### 実機のネットワーク
+
+[実機へ切り替える](#実機へ切り替える)手順で `sim` を `real`、`sim:=true` を `sim:=false` に変更します。
+Vision は 10006、Crane の受信先はシミュレーションと同じ `224.5.23.2:11010` です。
+
+- 既定では Crane と GC は従来どおり 11010 の外部配信を受けます。ローカルの ER-Force と SSL ログは 10010 です。
+- Duck 単独・併用では Duck が 11010 へマルチキャストします。単独なら GC と SSL ログも 11010、併用なら ER-Force・GC・SSL ログは 10010 です。
+
+**11010 の送信元は必ず 1 つ**にします。専用 LAN で既存の配信を停止したことを確認してから、
+`DUCK_REAL_EXCLUSIVE=1 ./scripts/docker-dev.sh real up -d` で Duck を含む構成を起動します。
+この指定は利用者の確認を示すだけで、既存の送信元を検出・停止したり、通信を隔離したりはしません。
+
+### Duck イメージの選び方
+
+環境変数は `docker-dev.sh` を実行する端末で設定します。
+
+| 使いたい版 | 環境変数 | 取得方法 |
+|---|---|---|
+| ローカル版 | `DUCK_TRACKER_REVISION=<コミットID>` | 手元だけで探す（`never`） |
+| 最新版 | 両変数を解除 | `ghcr.io/ibis-ssl/duck-tracker:main` を毎回確認（`always`） |
+| 試験した版を固定 | `DUCK_TRACKER_IMAGE=ghcr.io/ibis-ssl/duck-tracker@sha256:…` | 手元になければ取得（`missing`） |
+
+`DUCK_TRACKER_IMAGE` は `DUCK_TRACKER_REVISION` より優先し、`local` を指定したときだけ版指定が必要です。
+公式の `:main` 以外の明示タグは `missing` です。
+
 ## ロボット側の位置制御
 
 位置制御ループはシステム全体で 1 つだけで、ロボットの CM4（シミュレーションでは `cm4-sim`）が閉じます。Crane 側に位置制御ループを作らないでください。Crane は位置指令を送るだけなので、無線区間は制御ループの外側に出ます。制御則と既定値は [CM4 の位置制御](https://github.com/ibis-ssl/Orion_CM4/blob/main/doc/position_control.md) を参照してください。

@@ -1,4 +1,121 @@
+# Crane は常に 11010 を受信する。切り替えは下の services の先頭で行う。
+x-erforce-tracking: &erforce-tracking
+  autoref-erforce: &autoref
+    image: roboticserlangen/autoref:2025.1.0
+    command:
+      - --vision-port
+      - "${VISION_PORT:-10020}"
+      - --tracker-port
+      - "${TRACKER_PORT:-11010}"
+      - --gc-port
+      - "${REFEREE_PORT:-11003}"
+    network_mode: host
+
+  ssl-game-controller: &gc
+    image: robocupssl/ssl-game-controller:latest
+    command:
+      - -visionAddress
+      - 224.5.23.2:${VISION_PORT:-10020}
+      - -trackerAddress
+      - 224.5.23.2:11010 # not yet overridable by autoRefs
+      - -publishAddress
+      - 224.5.23.1:11003
+      - -address
+      - :8081
+    volumes:
+      - ./config:/config:rw
+    network_mode: host
+
+  ssl-log-recorder: &recorder
+    image: robocupssl/ssl-log-recorder:latest
+    container_name: crane-ssl-log-recorder
+    network_mode: host
+    restart: "no"
+    stop_signal: SIGINT
+    stop_grace_period: 30s
+    volumes:
+      - ../../:/logs
+    working_dir: /logs
+    command:
+      - -referee-address
+      - "224.5.23.1:${REFEREE_PORT:-11003}"
+      - -vision-address
+      - "224.5.23.2:${VISION_PORT:-10020}"
+      - -vision-tracker-address
+      - "224.5.23.2:${TRACKER_PORT:-11010}"
+      - -vision-legacy-enabled=false
+
+# 併用時、審判と SSL ログには ER-Force の追跡結果を渡す。
+x-duck-tracking: &duck-tracking
+  duck-tracker: &duck
+    image: ${DUCK_TRACKER_IMAGE:-ghcr.io/ibis-ssl/duck-tracker:main}
+    pull_policy: ${DUCK_TRACKER_PULL_POLICY:-always}
+    container_name: crane-duck-tracker
+    network_mode: host
+    environment:
+      VisionReceiver__Port: "${VISION_PORT:-10020}"
+      Tracker__SourceName: duck-crane
+      Tracker__ActiveProfileName: ${DUCK_TRACKER_PROFILE:-sim}
+      Tracker__Profiles__sim__Publish__MulticastAddress: 224.5.23.2
+      Tracker__Profiles__sim__Publish__Port: "11010"
+      Tracker__Profiles__default__Publish__MulticastAddress: 224.5.23.2
+      Tracker__Profiles__default__Publish__Port: "11010"
+
+  autoref-erforce:
+    <<: *autoref
+    command:
+      - --vision-port
+      - "${VISION_PORT:-10020}"
+      - --tracker-port
+      - "${DUCK_AUTOREF_PORT:-11011}"
+      - --gc-port
+      - "${REFEREE_PORT:-11003}"
+
+  ssl-game-controller:
+    <<: *gc
+    command:
+      - -visionAddress
+      - 224.5.23.2:${VISION_PORT:-10020}
+      - -trackerAddress
+      - 224.5.23.2:${DUCK_AUTOREF_PORT:-11011}
+      - -publishAddress
+      - 224.5.23.1:11003
+      - -address
+      - :8081
+
+  ssl-log-recorder:
+    <<: *recorder
+    command:
+      - -referee-address
+      - "224.5.23.1:${REFEREE_PORT:-11003}"
+      - -vision-address
+      - "224.5.23.2:${VISION_PORT:-10020}"
+      - -vision-tracker-address
+      - "224.5.23.2:${DUCK_AUTOREF_PORT:-11011}"
+      - -vision-legacy-enabled=false
+
+# Duck 単独では ER-Force の自動審判は起動しない。
+x-duck-only: &duck-only
+  duck-tracker: *duck
+  ssl-game-controller: *gc
+  ssl-log-recorder:
+    <<: *recorder
+    command:
+      - -referee-address
+      - "224.5.23.1:${REFEREE_PORT:-11003}"
+      - -vision-address
+      - "224.5.23.2:${VISION_PORT:-10020}"
+      - -vision-tracker-address
+      - "224.5.23.2:11010"
+      - -vision-legacy-enabled=false
+
 services:
+  # 3 行のうち 1 行を選択。上から ER-Force のみ、Duck のみ、Duck + ER-Force 自動審判。
+  # 実機の Duck は専用 LAN で 11010 の送信元が他にない場合だけ使う。
+  <<: *erforce-tracking
+  # <<: *duck-only
+  # <<: *duck-tracking
+
   web-debugger:
     build:
       context: ../..
@@ -83,21 +200,6 @@ services:
     profiles:
       - sim-erforce
 
-  ssl-game-controller:
-    image: robocupssl/ssl-game-controller:latest
-    command:
-      - -visionAddress
-      - 224.5.23.2:${VISION_PORT:-10020}
-      - -trackerAddress
-      - 224.5.23.2:11010 # not yet overridable by autoRefs
-      - -publishAddress
-      - 224.5.23.1:11003
-      - -address
-      - :8081
-    volumes:
-      - ./config:/config:rw
-    network_mode: host
-
   ssl-vision-client:
     image: ghcr.io/ibis-ssl/ssl-vision-client:develop
     command:
@@ -118,17 +220,6 @@ services:
     profiles:
       - sim-erforce
 
-  autoref-erforce:
-    image: roboticserlangen/autoref:2025.1.0
-    command:
-      - --vision-port
-      - "${VISION_PORT:-10020}"
-      - --tracker-port
-      - "${TRACKER_PORT:-11010}"
-      - --gc-port
-      - "${REFEREE_PORT:-11003}"
-    network_mode: host
-
   # autoref-tigers:
   #   image: tigersmannheim/auto-referee:1.2.0
   #   command:
@@ -141,25 +232,6 @@ services:
   #     - --trackerAddress
   #     - 224.5.23.2:11010
   #   network_mode: host
-
-  ssl-log-recorder:
-    image: robocupssl/ssl-log-recorder:latest
-    container_name: crane-ssl-log-recorder
-    network_mode: host
-    restart: "no"
-    stop_signal: SIGINT
-    stop_grace_period: 30s
-    volumes:
-      - ../../:/logs
-    working_dir: /logs
-    command:
-      - -referee-address
-      - "224.5.23.1:${REFEREE_PORT:-11003}"
-      - -vision-address
-      - "224.5.23.2:${VISION_PORT:-10020}"
-      - -vision-tracker-address
-      - "224.5.23.2:${TRACKER_PORT:-11010}"
-      - -vision-legacy-enabled=false
 
   voicevox:
     image: voicevox/voicevox_engine:cpu-latest

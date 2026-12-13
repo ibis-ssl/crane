@@ -101,6 +101,58 @@ detect_compose_command() {
 
 COMPOSE_COMMAND="$(detect_compose_command)"
 
+compose=(docker compose -f "$COMPOSE_FILE")
+if [[ $MODE == "sim" ]]; then
+    compose+=(--profile sim-erforce)
+fi
+
+# 変更を伴わない照会や、他のサービスだけの起動を Duck のガードで止めない。
+targets_duck() {
+    local services arg targeted=false
+    services=$("${compose[@]}" config --services) || exit 1
+    grep -qx duck-tracker <<<"$services" || return 1
+    if [[ $MINIMAL == true && $COMPOSE_COMMAND == up ]]; then
+        return 0
+    fi
+    # 他サービスだけと確定できる単純な指定だけを除外する。
+    # -p のプロジェクト名や --attach の表示先は、起動対象ではない。
+    set -- "${DOCKER_ARGS[@]}"
+    while (($#)); do
+        arg=$1
+        shift
+        case "$arg" in
+        "$COMPOSE_COMMAND" | -d | --detach | --no-deps) continue ;;
+        -p | --project-name | --attach | --no-attach)
+            (($#)) || return 0
+            shift
+            continue
+            ;;
+        --project-name=* | --attach=* | --no-attach=*) continue ;;
+        duck-tracker | -*) return 0 ;;
+        esac
+        grep -Fxq -- "$arg" <<<"$services" || return 0
+        targeted=true
+    done
+    # 起動対象の指定を省略すると、有効なサービスがすべて選ばれる。
+    [[ $targeted == false ]]
+}
+
+case "$COMPOSE_COMMAND" in
+up | run | start | restart | create | pull)
+    if targets_duck; then
+        if [[ $COMPOSE_COMMAND != start && $COMPOSE_COMMAND != restart && ${DUCK_TRACKER_IMAGE:-} == local && -z ${DUCK_TRACKER_REVISION:-} ]]; then
+            echo "Duck をローカル版で起動するには DUCK_TRACKER_REVISION が必要です。" >&2
+            exit 1
+        fi
+        # 実機時は 11010 を複数の受信者で共有するため LAN にも送信する。これは利用者の確認であり通信の隔離ではない。
+        if [[ $MODE == real && $COMPOSE_COMMAND != create && $COMPOSE_COMMAND != pull && ${DUCK_REAL_EXCLUSIVE:-} != 1 ]]; then
+            echo "実機の Duck は専用 LAN で 224.5.23.2:11010 の他の送信元を止め、DUCK_REAL_EXCLUSIVE=1 を指定してください。" >&2
+            exit 1
+        fi
+    fi
+    ;;
+esac
+
 # マルチキャスト設定のチェック＆ブロック実行 (simモードのup時のみ)
 # 注: simモード専用のネットワーク隔離設定であり、realモードで適用すると実機の
 #     Vision/Refereeを受信できなくなる。realモード起動時は逆に必ず解除する（下記参照）。
@@ -144,7 +196,7 @@ echo ""
 HAS_SUBCOMMAND=false
 for arg in "${DOCKER_ARGS[@]}"; do
     case "$arg" in
-    up | down | build | ps | stop | restart | logs | config | exec | run | pull | create | kill | rm | top)
+    up | down | build | ps | start | stop | restart | logs | config | exec | run | pull | create | kill | rm | top)
         HAS_SUBCOMMAND=true
         break
         ;;
@@ -164,21 +216,40 @@ else
     export ROBOT_MANAGER_ENABLED=0
 fi
 
+if [[ $MODE == "sim" ]]; then
+    export DUCK_TRACKER_PROFILE=sim DUCK_AUTOREF_PORT=11011
+else
+    export VISION_PORT=10006 REFEREE_PORT=10003 TRACKER_PORT=10010 DUCK_TRACKER_PROFILE=default DUCK_AUTOREF_PORT=10010
+fi
+
+# 公開済みの main だけ毎回確認し、ローカル版は取得しない。
+if [[ ${DUCK_TRACKER_IMAGE:-local} == local && -n ${DUCK_TRACKER_REVISION:-} ]]; then
+    export DUCK_TRACKER_IMAGE="duck-tracker:$DUCK_TRACKER_REVISION"
+    export DUCK_TRACKER_PULL_POLICY=never
+elif [[ ${DUCK_TRACKER_IMAGE:-} == local ]]; then
+    export DUCK_TRACKER_PULL_POLICY=never
+elif [[ -n ${DUCK_TRACKER_IMAGE:-} && $DUCK_TRACKER_IMAGE != ghcr.io/ibis-ssl/duck-tracker:main ]]; then
+    export DUCK_TRACKER_PULL_POLICY=missing
+else
+    export DUCK_TRACKER_PULL_POLICY=always
+fi
+
 # 最小構成モード: シミュレータ本体、GC (8081)、Vision Client (8082)、Web Debugger (8090)、AutoRef のみを起動。
 # ER-Force では cm4-sim も「シミュレータ本体」に含める。標準構成では Crane の送信先は
 # cm4-sim(12400+id) であり、これを外すと simulator-cli は 12346 で待つので指令が誰にも届かない。
 if [[ $MINIMAL == "true" ]] && [[ $COMPOSE_COMMAND == "up" ]]; then
     if [[ $MODE == "sim" ]]; then
-        DOCKER_ARGS+=("erforce-sim" "cm4-sim" "ssl-game-controller" "ssl-vision-client" "web-debugger" "autoref-erforce")
+        DOCKER_ARGS+=("erforce-sim" "cm4-sim" "ssl-game-controller" "ssl-vision-client" "web-debugger")
     else
         DOCKER_ARGS+=("ssl-game-controller" "ssl-vision-client" "web-debugger")
     fi
+    services=$("${compose[@]}" config --services)
+    if grep -qx autoref-erforce <<<"$services" && { [[ $MODE == sim ]] || grep -qx duck-tracker <<<"$services"; }; then
+        DOCKER_ARGS+=("autoref-erforce")
+    fi
+    if grep -qx duck-tracker <<<"$services"; then
+        DOCKER_ARGS+=("duck-tracker")
+    fi
 fi
 
-if [[ $MODE == "sim" ]]; then
-    # シミュレーション環境(status-board有効)
-    docker compose -f "$COMPOSE_FILE" --profile sim-erforce "${DOCKER_ARGS[@]}"
-else
-    # 実機環境(Visionポート変更、status-board無効)
-    VISION_PORT=10006 REFEREE_PORT=10003 TRACKER_PORT=10010 docker compose -f "$COMPOSE_FILE" "${DOCKER_ARGS[@]}"
-fi
+"${compose[@]}" "${DOCKER_ARGS[@]}"
