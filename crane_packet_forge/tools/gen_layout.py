@@ -327,6 +327,9 @@ def render(
     lines.append(
         f"FEEDBACK_SYNC = (0x{fb['SYNC_0_VALUE']:02X}, 0x{fb['SYNC_1_VALUE']:02X})"
     )
+    lines.append(
+        f"FEEDBACK_SYNC_4WS = (0x{fb['SYNC_0_VALUE']:02X}, 0x{fb['SYNC_1_4WS']:02X})"
+    )
     lines.append(f"MOTOR_CURRENT_SCALE = {fb['MOTOR_CURRENT_SCALE']}")
     lines.append(f"KICK_STATE_SCALE = {fb['KICK_STATE_SCALE']}")
     lines.append(f"FLOAT_SIZE = {fb['FLOAT_SIZE']}")

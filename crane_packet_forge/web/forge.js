@@ -711,14 +711,15 @@ function renderFeedback(feedback) {
     // 送った check_counter が返ってきているかを並べる。切り分けの起点になる。
     const sent = state.snapshot?.sender?.check_counter;
     const echo = sent === undefined ? String(last.counter) : `${last.counter} / 送信 ${sent}`;
+    cells.push(statCell('機種', last.machine_type === '4ws' ? '4WS' : 'Orion', 'ok'));
     cells.push(statCell('counter', echo, 'ok'));
-    cells.push(statCell('電圧', last.voltage.map((v) => v.toFixed(1)).join(' / '),
+    cells.push(statCell('電圧', last.voltage.map((v) => v?.toFixed(1) ?? '—').join(' / '),
       voltageSeverity(last.voltage[0])));
     const maxTemp = Math.max(...last.temperature);
     cells.push(statCell('温度max', `${maxTemp}°C`, temperatureSeverity(maxTemp)));
     cells.push(statCell('ball', last.ball_detection.join(','), 'ok'));
     cells.push(statCell('kick', String(last.kick_state), 'ok'));
-    cells.push(statCell('odom', last.odom.map((v) => v.toFixed(2)).join(', '), 'ok'));
+    cells.push(statCell('odom', last.odom.map((v) => v?.toFixed(2) ?? '—').join(', '), 'ok'));
     if (last.error_id) cells.push(statCell('error', `${last.error_id}/${last.error_info}`, 'crit'));
     if (last.boot_like) cells.push(statCell('状態', 'BOOT_LIKE (リセット直後)', 'warn'));
   } else if (feedback.received === 0) {

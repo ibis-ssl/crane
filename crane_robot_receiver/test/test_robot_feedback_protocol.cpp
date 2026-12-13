@@ -43,6 +43,7 @@ TEST(RobotFeedbackProtocolTest, ValidPacketPassesValidation)
 
   EXPECT_TRUE(result.size_valid);
   EXPECT_TRUE(result.sync_valid);
+  EXPECT_EQ(result.machine, protocol::MachineType::Orion);
   EXPECT_TRUE(result.valid());
 }
 
@@ -82,6 +83,7 @@ TEST(RobotFeedbackProtocolTest, ReceiveBufferLargerThanPacketIsAccepted)
 
   EXPECT_TRUE(result.size_valid);
   EXPECT_TRUE(result.sync_valid);
+  EXPECT_EQ(result.machine, protocol::MachineType::Orion);
   EXPECT_TRUE(result.valid());
 }
 
@@ -109,6 +111,11 @@ TEST(RobotFeedbackProtocolTest, SyncBytesAreOutsideCrcCoverage)
 {
   auto packet = makeValidPacket();
   packet[protocol::offset::SYNC_1] = 0xEB;
+  const auto atlas = protocol::validatePacket(packet, packet.size());
+  EXPECT_TRUE(atlas.valid());
+  EXPECT_EQ(atlas.machine, protocol::MachineType::Atlas);
+
+  packet[protocol::offset::SYNC_1] = 0xEC;
 
   const auto result = protocol::validatePacket(packet, packet.size());
 

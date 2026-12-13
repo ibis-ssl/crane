@@ -82,6 +82,9 @@ constexpr int KICK_STATE_SCALE = 10;
 constexpr int FLOAT_SIZE = 4;
 constexpr uint8_t SYNC_0_VALUE = 0xAB;
 constexpr uint8_t SYNC_1_VALUE = 0xEA;
+constexpr uint8_t SYNC_1_4WS = 0xEB;
+
+enum class MachineType { Unknown, Orion, Atlas };
 
 // CRC-8/ATM（多項式 0x07、初期値 0、入出力反転なし、最終 XOR 0）。"123456789" → 0xF4
 template <typename BufferT>
@@ -99,6 +102,7 @@ inline auto crc8(const BufferT & buffer, size_t begin, size_t end) -> uint8_t
 
 struct PacketValidationResult
 {
+  MachineType machine = MachineType::Unknown;
   bool size_valid = false;
   bool sync_valid = false;
   bool crc_valid = false;
@@ -132,8 +136,12 @@ inline auto validatePacket(const BufferT & buffer, size_t received_size) -> Pack
     return result;
   }
 
-  result.sync_valid = readRawByte(buffer, offset::SYNC_0) == SYNC_0_VALUE &&
-                      readRawByte(buffer, offset::SYNC_1) == SYNC_1_VALUE;
+  if (readRawByte(buffer, offset::SYNC_0) == SYNC_0_VALUE) {
+    const auto sync = readRawByte(buffer, offset::SYNC_1);
+    if (sync == SYNC_1_VALUE) result.machine = MachineType::Orion;
+    if (sync == SYNC_1_4WS) result.machine = MachineType::Atlas;
+  }
+  result.sync_valid = result.machine != MachineType::Unknown;
   result.crc_valid = crc8(buffer, offset::COUNTER, PACKET_SIZE) == readRawByte(buffer, offset::CRC);
   return result;
 }

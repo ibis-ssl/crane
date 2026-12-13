@@ -64,11 +64,31 @@ public:
       return;
     }
 
+    if (machine_ != validation.machine) {
+      machine_ = validation.machine;
+      packet_queue_.clear();
+      last_output_.reset();
+      receive_timestamps_.clear();
+      has_last_counter_ = false;
+      RCLCPP_INFO(
+        rclcpp::get_logger("robot_receiver_node"), "Robot %d feedback: %s", robot_id,
+        machine_ == protocol::MachineType::Atlas ? "4WS" : "Orion");
+    }
     RobotFeedback new_packet = protocol::decodePacket(buf, stamp);
     updateCounterStatsLocked(new_packet.counter);
     ++valid_packet_count_;
-    packet_queue_.push_back(new_packet);
     receive_timestamps_.push_back(stamp);
+    pruneTimestampsLocked();
+    // J13で未取得の姿勢・位置はNaN。通信統計には含め、制御用の平均には渡さない。
+    if (
+      machine_ == protocol::MachineType::Atlas &&
+      (!std::isfinite(new_packet.yaw_angle) || !std::isfinite(new_packet.odom[0]) ||
+       !std::isfinite(new_packet.odom[1]))) {
+      packet_queue_.clear();
+      last_output_.reset();
+      return;
+    }
+    packet_queue_.push_back(new_packet);
   }
 
   // ROS2タイマーから呼ばれる
@@ -191,6 +211,7 @@ private:
   }
 
   std::unique_ptr<crane::AsyncUdpReceiver> async_receiver_;
+  protocol::MachineType machine_ = protocol::MachineType::Unknown;
   std::mutex mutex_;
   std::vector<RobotFeedback> packet_queue_;
   std::optional<RobotFeedback> last_output_;

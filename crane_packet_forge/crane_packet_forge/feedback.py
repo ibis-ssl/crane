@@ -14,6 +14,7 @@ unicast の 127.0.0.1:50100+id を bind してはいけない。SO_REUSEPORT の
 
 from __future__ import annotations
 
+import math
 import socket
 import struct
 import threading
@@ -107,9 +108,14 @@ class Feedback:
     values: tuple[float, ...]
     sync_valid: bool
     boot_like: bool
+    machine_type: str = "unknown"
 
     def to_json(self) -> dict[str, object]:
-        return {
+        # 未取得の4WS帰還をJSONのnullにし、NaNをWebクライアントへ渡さない。
+        def finite(value):
+            return None if isinstance(value, float) and not math.isfinite(value) else value
+
+        fields = {
             "counter": self.counter,
             "yaw_angle": self.yaw_angle,
             "diff_angle": self.diff_angle,
@@ -126,8 +132,13 @@ class Feedback:
             "mouse_odom": list(self.mouse_odom),
             "mouse_vel": list(self.mouse_vel),
             "values": list(self.values),
+            "machine_type": self.machine_type,
             "sync_valid": self.sync_valid,
             "boot_like": self.boot_like,
+        }
+        return {
+            key: [finite(x) for x in value] if isinstance(value, list) else finite(value)
+            for key, value in fields.items()
         }
 
 
@@ -136,10 +147,9 @@ def decode_feedback(data: bytes) -> Feedback:
         raise ValueError(f"フィードバックは {L.FEEDBACK_SIZE} バイト: {len(data)}")
 
     # sync_valid は同期バイトと CRC-8/ATM の両方が合っていること
-    sync_valid = (
-        data[_OFF["SYNC_0"]],
-        data[_OFF["SYNC_1"]],
-    ) == L.FEEDBACK_SYNC and crc8(data[_OFF["COUNTER"] :]) == data[_OFF["CRC"]]
+    sync = (data[_OFF["SYNC_0"]], data[_OFF["SYNC_1"]])
+    machine = {L.FEEDBACK_SYNC: "orion", L.FEEDBACK_SYNC_4WS: "4ws"}.get(sync, "unknown")
+    sync_valid = machine != "unknown" and crc8(data[_OFF["COUNTER"] :]) == data[_OFF["CRC"]]
     # RobotFeedback.msg の TEMP_*（モーター 4、FET、コイル 2）の並び
     temperature = (
         *(data[_OFF["TEMP_MOTOR_0"] + i] for i in range(4)),
@@ -157,7 +167,7 @@ def decode_feedback(data: bytes) -> Feedback:
         voltage=voltage,
         temperature=temperature,
         motor_current=tuple(
-            data[_OFF[f"MOTOR_CURRENT_{i}"]] / L.MOTOR_CURRENT_SCALE for i in range(4)
+            data[_OFF["MOTOR_CURRENT_0"] + i] / L.MOTOR_CURRENT_SCALE for i in range(4)
         ),
         ball_detection=(*(data[_OFF[f"BALL_DETECTION_{i}"]] for i in range(3)), 0),
         kick_state=data[_OFF["KICK_STATE"]] * L.KICK_STATE_SCALE,
@@ -169,6 +179,7 @@ def decode_feedback(data: bytes) -> Feedback:
         mouse_odom=(_f32(data, _OFF["MOUSE_ODOM_X"]), _f32(data, _OFF["MOUSE_ODOM_Y"])),
         mouse_vel=(_f32(data, _OFF["MOUSE_VEL_X"]), _f32(data, _OFF["MOUSE_VEL_Y"])),
         values=values,
+        machine_type=machine,
         sync_valid=sync_valid,
         # 温度と電圧が全て 0 のパケットは G474 のリセット直後の値
         boot_like=all(t == 0 for t in temperature)
