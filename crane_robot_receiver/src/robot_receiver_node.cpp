@@ -7,13 +7,16 @@
 #include <boost/asio.hpp>
 #include <cmath>
 #include <crane_comm/unicast.hpp>
+#include <crane_msgs/msg/cm4_diagnostics.hpp>
 #include <crane_msgs/msg/robot_feedback.hpp>
 #include <crane_msgs/msg/robot_feedback_array.hpp>
+#include <crane_robot_receiver/cm4_diagnostics_protocol.hpp>
 #include <crane_robot_receiver/robot_feedback_aggregation.hpp>
 #include <crane_utils/parameter.hpp>
 #include <deque>
 #include <format>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <rclcpp/rclcpp.hpp>
@@ -257,6 +260,72 @@ private:
   rclcpp::Clock clock;
 };
 
+// CM4 診断パケット（224.5.20.(100+N):(50300+N)、100B）の受信。制御には使わない。
+// 受信したパケットは復号して溜め、ROS タイマーから取り出して /cm4_diagnostics に出す。
+class Cm4DiagnosticsReceiver
+{
+public:
+  Cm4DiagnosticsReceiver(
+    asio::io_context & io_ctx, const std::string & host, const int port, const int robot_id)
+  : robot_id(robot_id),
+    receiver_(std::make_unique<crane::AsyncUdpReceiver>(io_ctx, host, port, protocol::BUFFER_SIZE)),
+    clock_(RCL_ROS_TIME)
+  {
+    receiver_->startReceive(
+      [this](const std::vector<char> & buf, size_t size) { onReceive(buf, size); });
+  }
+
+  // asio スレッドから呼ばれる
+  void onReceive(const std::vector<char> & buf, size_t size)
+  {
+    namespace diag = crane::robot_receiver::cm4_diagnostics;
+    const auto stamp = clock_.now();
+    std::lock_guard<std::mutex> lock(mutex_);
+    switch (diag::validate(buf, size)) {
+      case diag::Validation::WrongSize:
+        ++size_mismatch_count_;
+        return;
+      case diag::Validation::UnsupportedVersion:
+        ++unsupported_version_count_;
+        return;
+      case diag::Validation::Ok:
+        break;
+    }
+    // 溜め込みすぎないよう、古いものから捨てる（タイマーは 10ms 周期で空にする）
+    if (queue_.size() >= MAX_QUEUE) {
+      queue_.pop_front();
+    }
+    queue_.emplace_back(stamp, diag::decode(buf));
+  }
+
+  auto takeAll()
+    -> std::vector<std::pair<rclcpp::Time, crane::robot_receiver::cm4_diagnostics::Packet>>
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<std::pair<rclcpp::Time, crane::robot_receiver::cm4_diagnostics::Packet>> result(
+      queue_.begin(), queue_.end());
+    queue_.clear();
+    return result;
+  }
+
+  auto discardedCount() -> uint32_t
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return size_mismatch_count_ + unsupported_version_count_;
+  }
+
+  const int robot_id;
+
+private:
+  static constexpr size_t MAX_QUEUE = 64;
+  std::unique_ptr<crane::AsyncUdpReceiver> receiver_;
+  std::mutex mutex_;
+  std::deque<std::pair<rclcpp::Time, crane::robot_receiver::cm4_diagnostics::Packet>> queue_;
+  uint32_t size_mismatch_count_ = 0;
+  uint32_t unsupported_version_count_ = 0;
+  rclcpp::Clock clock_;
+};
+
 class RobotReceiverNode : public rclcpp::Node
 {
   // receivers のソケットより後に破棄されるよう、receivers より先に宣言する
@@ -272,8 +341,12 @@ public:
     int drive_status_port_base = crane::get_or_declare_parameter(
       this, "drive_status_port_base", protocol::drive_status::DRIVE_STATUS_PORT_BASE);
     int ip_offset = crane::get_or_declare_parameter(this, "ip_octet_offset", 100);
+    int cm4_diagnostics_port_base = crane::get_or_declare_parameter(
+      this, "cm4_diagnostics_port_base", crane::robot_receiver::cm4_diagnostics::PORT_BASE);
 
     publisher = create_publisher<crane_msgs::msg::RobotFeedbackArray>("/robot_feedback", 10);
+    cm4_diagnostics_publisher =
+      create_publisher<crane_msgs::msg::Cm4Diagnostics>("/cm4_diagnostics", 100);
     RCLCPP_INFO(get_logger(), "Listening for robot feedbacks (max_robot_id: %d)", max_robot_id);
 
     for (int i = 0; i <= max_robot_id; i++) {
@@ -288,6 +361,19 @@ public:
         RCLCPP_WARN(
           get_logger(), "Failed to listen on %s:%d (drive_status:%d) for robot %d: %s", ip.c_str(),
           port, drive_status_port, i, e.what());
+      }
+    }
+
+    for (int i = 0; i <= max_robot_id; i++) {
+      std::string ip = std::format("{}.{}", ip_base, i + ip_offset);
+      int port = cm4_diagnostics_port_base + i;
+      try {
+        cm4_diagnostics_receivers.push_back(
+          std::make_shared<Cm4DiagnosticsReceiver>(asio_ctx_.io_context, ip, port, i));
+      } catch (const std::exception & e) {
+        RCLCPP_WARN(
+          get_logger(), "Failed to listen on %s:%d (cm4 diagnostics) for robot %d: %s", ip.c_str(),
+          port, i, e.what());
       }
     }
 
@@ -363,6 +449,7 @@ public:
         msg.feedback.push_back(robot_feedback_msg);
       }
       publisher->publish(msg);
+      publishCm4Diagnostics();
     });
   }
 
@@ -376,10 +463,92 @@ public:
   }
 
   std::vector<std::shared_ptr<RobotFeedbackReceiver>> receivers;
+  std::vector<std::shared_ptr<Cm4DiagnosticsReceiver>> cm4_diagnostics_receivers;
+  rclcpp::Publisher<crane_msgs::msg::Cm4Diagnostics>::SharedPtr cm4_diagnostics_publisher;
 
   rclcpp::Publisher<crane_msgs::msg::RobotFeedbackArray>::SharedPtr publisher;
 
 private:
+  // 破棄は累計で数えているので、前回の警告以降に増えた分だけを機体ごとに通知する。
+  // 累計をそのまま警告すると復旧後も出続け、他の機体の新しい異常を隠す
+  void warnNewDiscards(Cm4DiagnosticsReceiver & receiver)
+  {
+    using std::chrono_literals::operator""s;
+    const auto discarded = receiver.discardedCount();
+    auto & state = cm4_diagnostics_discard_state_[receiver.robot_id];
+    if (discarded == state.reported) {
+      return;
+    }
+    const auto now = clock.now();
+    // 同じ機体の警告は 10 秒に 1 回まで。間引いた分は次の警告にまとめて入る
+    if (state.reported != 0 && (now - state.last_warn) < 10s) {
+      return;
+    }
+    RCLCPP_WARN(
+      get_logger(),
+      "robot %d: CM4 診断パケットを %u 件破棄しました（長さが 100B でない、または version が 1 "
+      "でない。累計 %u）",
+      receiver.robot_id, discarded - state.reported, discarded);
+    state.reported = discarded;
+    state.last_warn = now;
+  }
+
+  struct DiscardWarnState
+  {
+    uint32_t reported = 0;
+    rclcpp::Time last_warn{0, 0, RCL_ROS_TIME};
+  };
+  std::map<int, DiscardWarnState> cm4_diagnostics_discard_state_;
+
+  void publishCm4Diagnostics()
+  {
+    for (auto & receiver : cm4_diagnostics_receivers) {
+      for (const auto & [stamp, p] : receiver->takeAll()) {
+        crane_msgs::msg::Cm4Diagnostics m;
+        m.header.stamp = stamp;
+        m.robot_id = receiver->robot_id;
+        m.version = p.version;
+        m.reason = p.reason;
+        m.flags = p.flags;
+        m.control_mode = p.control_mode;
+        m.uptime_ms = p.uptime_ms;
+        m.build_id = p.build_id;
+        m.command_check_counter = p.command_check_counter;
+        m.tx_check_counter = p.tx_check_counter;
+        m.feedback_check_counter = p.feedback_check_counter;
+        m.path_header = p.path_header;
+        m.command_sequence = p.command_sequence;
+        m.command_age_ms = p.command_age_ms;
+        m.command_interval_max_ms = p.command_interval_max_ms;
+        m.feedback_age_ms = p.feedback_age_ms;
+        m.command_count = p.command_count;
+        m.command_lost_count = p.command_lost_count;
+        m.command_discard_count = p.command_discard_count;
+        m.feedback_discard_count = p.feedback_discard_count;
+        m.config_accept_count = p.config_accept_count;
+        m.config_reject_count = p.config_reject_count;
+        m.output_velocity_r = p.output_velocity_r;
+        m.output_velocity_theta = p.output_velocity_theta;
+        m.position_x = p.position_x;
+        m.position_y = p.position_y;
+        m.target_x = p.target_x;
+        m.target_y = p.target_y;
+        m.target_speed = p.target_speed;
+        m.path_remaining = p.path_remaining;
+        m.position_gain = p.position_gain;
+        m.integral_gain = p.integral_gain;
+        m.derivative_gain = p.derivative_gain;
+        m.deceleration = p.deceleration;
+        m.position_tolerance = p.position_tolerance;
+        m.lateral_acceleration = p.lateral_acceleration;
+        m.path_deceleration = p.path_deceleration;
+        m.lookahead_distance = p.lookahead_distance;
+        cm4_diagnostics_publisher->publish(m);
+      }
+      warnNewDiscards(*receiver);
+    }
+  }
+
   rclcpp::TimerBase::SharedPtr timer;
 
   rclcpp::Clock clock;

@@ -102,6 +102,11 @@ ros2 topic echo /position_control_config &
 ros2 bag play --rate 10 <bag>
 ```
 
+### 指令に載せる値
+
+- `VISION_GLOBAL_*` には Tracker の推定値を外挿せずに入れます。`LATENCY_TIME_MS` は送った観測の遅延を表し、Main の遅延補償と二重にならないようにします（[制御パケット](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md#各フィールドの使われ方)）。
+- 指令の byte 61..62 に機体ごとの送信連番を載せ、FLAGS の `SEQUENCE_VALID` を立てる機能は、既定で無効です。送信先の SBC が拡張に対応するまでは bit 6・7 を 0 にする必要があり、現行の Atlas Main はいずれかが 1 のフレームを拒否します。拡張に対応した構成でだけ `tx_sequence.enabled` を `true` にしてください。連番はデータグラムを送れた機体だけ進みます（[FLAGS](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md#flags)、[送信連番](https://github.com/ibis-ssl/specs/blob/main/common/motion_control_packets.md#送信連番)。実装待ちの仕様）。
+
 ### 位置制御設定の版
 
 設定パケットは既定で version 2（28 バイト）を送ります。`position_control.config_version` を 3 にすると、`lateral_acceleration`・`path_deceleration`・`lookahead_distance` を足した 40 バイトを送ります。**全機の CM4 と `cm4-sim` が version 3 に対応してから切り替えてください。** 非対応の CM4 は version 3 を丸ごと拒否し、kp などの更新も反映されなくなります。`cm4-sim` は `CM4_SIM_TAG`（`docker/dev`・`docker/scenario`・`docker/match-vs-tigers` の compose）を version 3 対応のイメージへ更新してから切り替えます。追加項目が範囲外のときは送信せず、ログにエラーを出し、組み立てた設定を `sent=false` で記録します。`path_deceleration` は crane の計画減速度（launch の `planning_deceleration`）と同じ値を送り、`deceleration` とは別に管理します（[加減速の値の管理](https://github.com/ibis-ssl/specs/blob/main/common/motion_control.md#加減速の値の管理実装待ち)、[version 3](https://github.com/ibis-ssl/specs/blob/main/common/motion_control_packets.md#位置制御設定version-3)。実装待ちの仕様）。

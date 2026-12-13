@@ -19,7 +19,7 @@ services:
   # simulator-cli は 715 バイトしか受けないので、crane の機体別 65 バイト指令は cm4-sim を通す
   # （12400+id → cm4-sim → 12346）。イメージは docker/scenario/docker-compose.yaml と同じ SHA に固定する。
   cm4-sim:
-    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-c6b3934dd51aecaa22ef661dd3f727ee4a4d8736}
+    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-cb33cccad854efe522dc6496f834dfa8ce8e8b4d}
     container_name: match_cm4_sim
     network_mode: host
     entrypoint: ["tini", "--"]

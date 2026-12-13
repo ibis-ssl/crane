@@ -25,7 +25,7 @@ TEST(RobotPacket, EncodeDecode)
   const float MAX_ERROR_PI = M_PI * 2.0 / 32767.0;
   const float MAX_ERROR_0_1 = 1.0 / 20.0;
 
-  RobotCommandV2 packet;
+  RobotCommandV2 packet{};
   packet.header = 4;
   packet.check_counter = 179;
   packet.vision_global_pos[0] = dist_32(gen);
@@ -255,4 +255,59 @@ int main(int argc, char ** argv)
 {
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+TEST(RobotPacket, TxSequenceLayoutAndFlag)
+{
+  EXPECT_EQ(61, static_cast<int>(TX_SEQUENCE_HIGH));
+  EXPECT_EQ(62, static_cast<int>(TX_SEQUENCE_LOW));
+  EXPECT_EQ(6, static_cast<int>(PATH_VALID));
+  EXPECT_EQ(7, static_cast<int>(SEQUENCE_VALID));
+
+  RobotCommandV2 packet{};
+  packet.control_mode = POLAR_VELOCITY_TARGET_MODE;
+  packet.sequence_valid = true;
+  packet.tx_sequence = 0xABCD;
+
+  RobotCommandSerializedV2 serialized;
+  RobotCommandSerializedV2_serialize(&serialized, &packet);
+
+  // 上位バイトが先、FLAGS bit 7 が立つ。PATH_VALID（bit 6）は経路なしなので 0
+  EXPECT_EQ(0xAB, serialized.data[TX_SEQUENCE_HIGH]);
+  EXPECT_EQ(0xCD, serialized.data[TX_SEQUENCE_LOW]);
+  EXPECT_EQ(0, serialized.data[RESERVED_63]);
+  EXPECT_EQ(0x80, serialized.data[FLAGS] & 0xC0);
+
+  const RobotCommandV2 decoded = RobotCommandSerializedV2_deserialize(&serialized);
+  EXPECT_TRUE(decoded.sequence_valid);
+  EXPECT_EQ(0xABCD, decoded.tx_sequence);
+}
+
+TEST(RobotPacket, TxSequenceInvalidLeavesBytesZero)
+{
+  RobotCommandV2 packet{};
+  packet.control_mode = POLAR_VELOCITY_TARGET_MODE;
+  packet.sequence_valid = false;
+  packet.tx_sequence = 1234;  // 無効なら載せない
+
+  RobotCommandSerializedV2 serialized{};
+  RobotCommandSerializedV2_serialize(&serialized, &packet);
+  EXPECT_EQ(0, serialized.data[TX_SEQUENCE_HIGH]);
+  EXPECT_EQ(0, serialized.data[TX_SEQUENCE_LOW]);
+  EXPECT_EQ(0, serialized.data[FLAGS] & 0xC0);
+  EXPECT_FALSE(RobotCommandSerializedV2_deserialize(&serialized).sequence_valid);
+}
+
+TEST(RobotPacket, TxSequenceBoundaryValues)
+{
+  for (const uint16_t value :
+       {uint16_t{0}, uint16_t{1}, uint16_t{255}, uint16_t{256}, uint16_t{65535}}) {
+    RobotCommandV2 packet{};
+    packet.control_mode = POLAR_VELOCITY_TARGET_MODE;
+    packet.sequence_valid = true;
+    packet.tx_sequence = value;
+    RobotCommandSerializedV2 serialized{};
+    RobotCommandSerializedV2_serialize(&serialized, &packet);
+    EXPECT_EQ(value, RobotCommandSerializedV2_deserialize(&serialized).tx_sequence);
+  }
 }
