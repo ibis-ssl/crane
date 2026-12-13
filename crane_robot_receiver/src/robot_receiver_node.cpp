@@ -16,6 +16,7 @@
 #include <deque>
 #include <format>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <rclcpp/rclcpp.hpp>
@@ -468,6 +469,37 @@ public:
   rclcpp::Publisher<crane_msgs::msg::RobotFeedbackArray>::SharedPtr publisher;
 
 private:
+  // 破棄は累計で数えているので、前回の警告以降に増えた分だけを機体ごとに通知する。
+  // 累計をそのまま警告すると復旧後も出続け、他の機体の新しい異常を隠す
+  void warnNewDiscards(Cm4DiagnosticsReceiver & receiver)
+  {
+    using std::chrono_literals::operator""s;
+    const auto discarded = receiver.discardedCount();
+    auto & state = cm4_diagnostics_discard_state_[receiver.robot_id];
+    if (discarded == state.reported) {
+      return;
+    }
+    const auto now = clock.now();
+    // 同じ機体の警告は 10 秒に 1 回まで。間引いた分は次の警告にまとめて入る
+    if (state.reported != 0 && (now - state.last_warn) < 10s) {
+      return;
+    }
+    RCLCPP_WARN(
+      get_logger(),
+      "robot %d: CM4 診断パケットを %u 件破棄しました（長さが 100B でない、または version が 1 "
+      "でない。累計 %u）",
+      receiver.robot_id, discarded - state.reported, discarded);
+    state.reported = discarded;
+    state.last_warn = now;
+  }
+
+  struct DiscardWarnState
+  {
+    uint32_t reported = 0;
+    rclcpp::Time last_warn{0, 0, RCL_ROS_TIME};
+  };
+  std::map<int, DiscardWarnState> cm4_diagnostics_discard_state_;
+
   void publishCm4Diagnostics()
   {
     for (auto & receiver : cm4_diagnostics_receivers) {
@@ -513,14 +545,7 @@ private:
         m.lookahead_distance = p.lookahead_distance;
         cm4_diagnostics_publisher->publish(m);
       }
-      const auto discarded = receiver->discardedCount();
-      if (discarded != 0) {
-        RCLCPP_WARN_THROTTLE(
-          get_logger(), *get_clock(), 10000,
-          "robot %d: CM4 診断パケットを破棄しました（長さが 100B でない、または version が 1 "
-          "でない。累計 %u）",
-          receiver->robot_id, discarded);
-      }
+      warnNewDiscards(*receiver);
     }
   }
 
