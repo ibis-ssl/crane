@@ -46,31 +46,55 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 
 受信ノードは共通仕様の同期値でOrionと4WSを識別し、初回と機種変更時に機体番号と機種をログに出します。4WSで姿勢または位置が未取得の場合は受信統計だけを更新し、制御用の集計・配信から除外します。
 
-## Crane のトラッカーを Duck に切り替える
+## トラッカーの選択と録画
 
-[開発用 Compose](https://github.com/ibis-ssl/crane/blob/develop/docker/dev/docker-compose.yaml) の `services:` 直下で、**どちらか一方だけ**を有効にします。
-既定は ER-Force です。Crane の受信ポートは常に 11010 で、起動引数の追加やホストへの .NET の導入は不要です。
+トラッカーは共通の `./scripts/docker-dev.sh` で起動・停止します。
+切り替えは **down → 設定変更 → up** の順です。ROS の停止だけでは Compose のサービスは停止しません。
 
-1. Crane を終了し、変更前の構成で `./scripts/docker-dev.sh sim down` を実行します（実機は `real down`）。
-2. コメントを次のように入れ替えます。Duck は追跡のみを担当し、自動審判は ER-Force のままです。
+1. `./scripts/docker-dev.sh sim down` で現在の構成を停止します。
+2. [開発用 Compose](../docker/dev/docker-compose.yaml) の `services:` 直下で、次の 3 行のうち 1 行だけを有効にします。
 
    ```yaml
-   services:
-     # <<: *erforce-tracking
-     <<: *duck-tracking
+   <<: *erforce-tracking
+   # <<: *duck-only
+   # <<: *duck-tracking
    ```
 
-3. 開発環境と Crane を順に起動します。版を指定しなければ Duck の `main` が使われます。
+3. `./scripts/docker-dev.sh sim up -d` で起動します。トラッカー選択用の ROS 引数もホストの .NET も不要です。
 
-   ```bash
-   ./scripts/docker-dev.sh sim up -d
-   ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph
-   ```
+| 選択 | Crane の追跡元（sim） | GC・SSL ログの追跡元（sim） | ER-Force 自動審判 |
+|---|---|---|---|
+| `erforce-tracking`（既定） | ER-Force 11010 | ER-Force 11010 | あり |
+| `duck-only` | Duck 11010 | Duck 11010 | なし |
+| `duck-tracking`（併用） | Duck 11010 | ER-Force 11011 | あり |
 
-実機では[ネットワークを切り替え](#実機へ切り替える)、`sim` を `real`、`sim:=true` を `sim:=false` に置き換えます。
-Crane を止めても Duck は残ります。戻すときも **先に同じモードで down** し、コメントを戻してから再起動します。
+シミュレーションの Vision は `224.5.23.2:10020` です。受信は `/world_model` の `delay_checkpoints` で
+`tracker_udp_received` と `tracker_parsed` の更新を確認します。座標だけでは Vision による代替表示と区別できません。
 
-### イメージの選び方
+### MCAP 録画
+
+どの構成でも、Crane の起動時に `record:=true`（既定）または `record:=false` で切り替えます。
+
+```bash
+ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph record:=false
+```
+
+録画すると、起動したディレクトリの `rosbag2_…/` に `/world_model` などを含む `*.mcap.zstd` ができます。
+Compose の `ssl-log-recorder` は別の SSL ログです。`--minimal` では SSL ログを起動せず、MCAP の設定は変わりません。
+
+### 実機のネットワーク
+
+[実機へ切り替える](#実機へ切り替える)手順で `sim` を `real`、`sim:=true` を `sim:=false` に変更します。
+Vision は 10006、Crane の受信先はシミュレーションと同じ `224.5.23.2:11010` です。
+
+- 既定では Crane と GC は従来どおり 11010 の外部配信を受けます。ローカルの ER-Force と SSL ログは 10010 です。
+- Duck 単独・併用では Duck が 11010 へマルチキャストします。単独なら GC と SSL ログも 11010、併用なら ER-Force・GC・SSL ログは 10010 です。
+
+**11010 の送信元は必ず 1 つ**にします。専用 LAN で既存の配信を停止したことを確認してから、
+`DUCK_REAL_EXCLUSIVE=1 ./scripts/docker-dev.sh real up -d` で Duck を含む構成を起動します。
+この指定は利用者の確認を示すだけで、既存の送信元を検出・停止したり、通信を隔離したりはしません。
+
+### Duck イメージの選び方
 
 環境変数は `docker-dev.sh` を実行する端末で設定します。
 
@@ -82,20 +106,6 @@ Crane を止めても Duck は残ります。戻すときも **先に同じモ�
 
 `DUCK_TRACKER_IMAGE` は `DUCK_TRACKER_REVISION` より優先し、`local` を指定したときだけ版指定が必要です。
 公式の `:main` 以外の明示タグは `missing` です。
-
-### Duck を選んだときの通信
-
-| モード | Vision → Duck | Duck → Crane | ER-Force → Game Controller・録画 |
-|---|---|---|---|
-| `sim` | `224.5.23.2:10020` | `224.5.23.2:11010` | `224.5.23.2:11011` |
-| `real` | `224.5.23.2:10006` | `127.0.0.1:11010` | `224.5.23.2:10010` |
-
-11010 へ送信するのは Duck だけにします。TIGERs など別のトラッカーを同時に流すと、Crane が両方の結果を受け取ります。
-実機では同じ Linux ホストのネットワークを共有し、11010 の受信も Crane だけにしてください。
-ほかのプロセスも同じポートを開くと、ローカル宛ての通信が Crane に届かない場合があります。
-
-`./scripts/docker-dev.sh sim logs duck-tracker` で送信を確認し、`/world_model` の `delay_checkpoints` で
-`tracker_udp_received` と `tracker_parsed` の更新を見ます。座標だけでは Vision からの代替表示と区別できません。
 
 ## ロボット側の位置制御
 
