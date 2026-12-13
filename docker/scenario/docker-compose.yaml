@@ -14,7 +14,7 @@
 #   IBIS_PORT         : simulator-cli の ibis 入力 = cm4-sim の出力（既定 12346）
 services:
   erforce-sim:
-    image: ghcr.io/ibis-ssl/framework-simulatorcli:${SIMULATOR_CLI_TAG:-a52b6bd}
+    image: ghcr.io/ibis-ssl/framework-simulatorcli:${SIMULATOR_CLI_TAG:-c7a7f7d}
     container_name: erforce-sim
     network_mode: host
     entrypoint: ["tini", "--"]
@@ -41,7 +41,7 @@ services:
   # crane の CI が壊れ、crane のリグレッションに見えてしまう。
   # 更新するときは CM4_SIM_TAG で試したうえでこの既定値を上げる。
   cm4-sim:
-    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-bc1a9afd63ff73b5fee8450ee4b6e21e4eb578ba}
+    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-c6b3934dd51aecaa22ef661dd3f727ee4a4d8736}
     container_name: cm4-sim
     network_mode: host
     entrypoint: ["tini", "--"]

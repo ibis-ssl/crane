@@ -11,10 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <limits>
 #include <rclcpp/time.hpp>
-#include <stdexcept>
-#include <string_view>
 #include <vector>
 
 namespace crane::robot_receiver
@@ -79,54 +76,12 @@ constexpr int ODOM_SPEED_X = 120;  // global_odom_speed_x
 constexpr int ODOM_SPEED_Y = 124;
 }  // namespace offset
 
-// 旧 Simulator の ibisBuildFeedbackPacket と旧 CM4 sim の中継形式。
-// Crane #1597 の親コミットと同じ配置。byte 14 は送信周期カウンター。
-namespace legacy_offset
-{
-constexpr int YAW_ANGLE = 4;
-constexpr int VOLTAGE_0 = 8;
-constexpr int BALL_DETECTION_0 = 12;
-constexpr int BALL_DETECTION_1 = 13;
-constexpr int KICK_STATE = 15;
-constexpr int ERROR_ID = 16;
-constexpr int ERROR_INFO = 18;
-constexpr int ERROR_VALUE = 20;
-constexpr int MOTOR_CURRENT_0 = 24;
-constexpr int BALL_DETECTION_EXTRA = 28;
-constexpr int TEMPERATURE_0 = 29;
-constexpr int DIFF_ANGLE = 36;
-constexpr int VOLTAGE_1 = 40;
-constexpr int ODOM_X = 44;
-constexpr int ODOM_Y = 48;
-constexpr int ODOM_SPEED_X = 52;
-constexpr int ODOM_SPEED_Y = 56;
-constexpr int VALUES_START = 64;
-constexpr int VALUES_COUNT = 14;
-}  // namespace legacy_offset
-
-enum class FeedbackFormat { Common, Legacy };
-
-// Reserve a relay port range distinct from the common receiver's default.
-constexpr int LEGACY_PORT_BASE = 50800;
-
-inline auto feedbackFormatForMode(std::string_view format, bool sim_mode) -> FeedbackFormat
-{
-  if (format == "common") {
-    return FeedbackFormat::Common;
-  }
-  if (format == "legacy" && sim_mode) {
-    return FeedbackFormat::Legacy;
-  }
-  throw std::invalid_argument("feedback_format must be common, or legacy with sim_mode=true");
-}
-
 // 定数値
 constexpr float MOTOR_CURRENT_SCALE = 10.0f;
 constexpr int KICK_STATE_SCALE = 10;
 constexpr int FLOAT_SIZE = 4;
 constexpr uint8_t SYNC_0_VALUE = 0xAB;
 constexpr uint8_t SYNC_1_VALUE = 0xEA;
-constexpr uint8_t LEGACY_CHECKSUM_PLACEHOLDER = 10;
 
 // CRC-8/ATM（多項式 0x07、初期値 0、入出力反転なし、最終 XOR 0）。"123456789" → 0xF4
 template <typename BufferT>
@@ -147,12 +102,8 @@ struct PacketValidationResult
   bool size_valid = false;
   bool sync_valid = false;
   bool crc_valid = false;
-  bool legacy_valid = false;
 
-  [[nodiscard]] auto valid() const -> bool
-  {
-    return size_valid && sync_valid && (crc_valid || legacy_valid);
-  }
+  [[nodiscard]] auto valid() const -> bool { return size_valid && sync_valid && crc_valid; }
 };
 
 template <typename BufferT>
@@ -169,45 +120,11 @@ inline auto readFloat(const BufferT & buffer, int offset) -> float
   return value;
 }
 
-template <typename BufferT>
-inline auto validateLegacyPayload(const BufferT & buffer) -> bool
-{
-  if (readRawByte(buffer, offset::CRC) != LEGACY_CHECKSUM_PLACEHOLDER) {
-    return false;
-  }
-
-  // シミュレーションの座標や速度の範囲は制限せず、非有限値だけを拒否する。
-  namespace legacy = legacy_offset;
-  if (
-    readRawByte(buffer, legacy::KICK_STATE) >
-    std::numeric_limits<uint8_t>::max() / KICK_STATE_SCALE) {
-    return false;
-  }
-  constexpr std::array scalar_offsets{
-    legacy::YAW_ANGLE,  legacy::VOLTAGE_0,    legacy::ERROR_VALUE,
-    legacy::DIFF_ANGLE, legacy::VOLTAGE_1,    legacy::ODOM_X,
-    legacy::ODOM_Y,     legacy::ODOM_SPEED_X, legacy::ODOM_SPEED_Y,
-  };
-  for (const int field : scalar_offsets) {
-    if (!std::isfinite(readFloat(buffer, field))) {
-      return false;
-    }
-  }
-  for (int i = 0; i < legacy::VALUES_COUNT; ++i) {
-    if (!std::isfinite(readFloat(buffer, legacy::VALUES_START + i * FLOAT_SIZE))) {
-      return false;
-    }
-  }
-  return true;
-}
-
 // received_size は今回の受信で実際に届いたバイト数。
 // buffer は使い回しの受信バッファで BUFFER_SIZE (2048) 長のまま渡されるため、
 // buffer.size() をパケット長と見なしてはならない。
 template <typename BufferT>
-inline auto validatePacket(
-  const BufferT & buffer, size_t received_size, FeedbackFormat format = FeedbackFormat::Common)
-  -> PacketValidationResult
+inline auto validatePacket(const BufferT & buffer, size_t received_size) -> PacketValidationResult
 {
   PacketValidationResult result;
   result.size_valid = received_size == PACKET_SIZE && buffer.size() >= PACKET_SIZE;
@@ -217,10 +134,6 @@ inline auto validatePacket(
 
   result.sync_valid = readRawByte(buffer, offset::SYNC_0) == SYNC_0_VALUE &&
                       readRawByte(buffer, offset::SYNC_1) == SYNC_1_VALUE;
-  if (format == FeedbackFormat::Legacy) {
-    result.legacy_valid = result.sync_valid && validateLegacyPayload(buffer);
-    return result;
-  }
   result.crc_valid = crc8(buffer, offset::COUNTER, PACKET_SIZE) == readRawByte(buffer, offset::CRC);
   return result;
 }
@@ -371,50 +284,9 @@ inline auto decodeCommonPacket(const std::vector<char> & buf, rclcpp::Time stamp
   return feedback;
 }
 
-inline auto decodeLegacyPacket(const std::vector<char> & buf, rclcpp::Time stamp) -> RobotFeedback
-{
-  namespace legacy = legacy_offset;
-  RobotFeedback feedback;
-  feedback.received_stamp = stamp;
-  feedback.counter = readByte(buf, offset::COUNTER);
-  feedback.yaw_angle = readFloat(buf, legacy::YAW_ANGLE);
-  feedback.voltage = {readFloat(buf, legacy::VOLTAGE_0), readFloat(buf, legacy::VOLTAGE_1)};
-  feedback.ball_detection[0] = readByte(buf, legacy::BALL_DETECTION_0);
-  feedback.ball_detection[1] = readByte(buf, legacy::BALL_DETECTION_1);
-  feedback.ball_detection[2] = readByte(buf, legacy::BALL_DETECTION_EXTRA);
-  feedback.kick_state = readByte(buf, legacy::KICK_STATE) * KICK_STATE_SCALE;
-  feedback.error_id = readUint16(buf, legacy::ERROR_ID);
-  feedback.error_info = readUint16(buf, legacy::ERROR_INFO);
-  feedback.error_value = readFloat(buf, legacy::ERROR_VALUE);
-  for (int i = 0; i < 4; ++i) {
-    feedback.motor_current[i] = readByte(buf, legacy::MOTOR_CURRENT_0 + i) / MOTOR_CURRENT_SCALE;
-  }
-  for (int i = 0; i < 7; ++i) {
-    feedback.temperature[i] = readByte(buf, legacy::TEMPERATURE_0 + i);
-  }
-  feedback.diff_angle = readFloat(buf, legacy::DIFF_ANGLE);
-  feedback.odom = {readFloat(buf, legacy::ODOM_X), readFloat(buf, legacy::ODOM_Y)};
-  feedback.odom_speed = {
-    readFloat(buf, legacy::ODOM_SPEED_X), readFloat(buf, legacy::ODOM_SPEED_Y)};
-
-  // 旧 tx_value_array と現行 RobotFeedback.msg の VALUES_* は同じ順序。
-  feedback.values.reserve(legacy::VALUES_COUNT);
-  for (int i = 0; i < legacy::VALUES_COUNT; ++i) {
-    feedback.values.push_back(readFloat(buf, legacy::VALUES_START + i * FLOAT_SIZE));
-  }
-  feedback.mouse_odom = {feedback.values[0], feedback.values[1]};
-  feedback.mouse_vel = {feedback.values[2], feedback.values[3]};
-  return feedback;
-}
-
 // validatePacket が受理したパケットに対して使用する。
-inline auto decodePacket(
-  const std::vector<char> & buf, rclcpp::Time stamp, FeedbackFormat format = FeedbackFormat::Common)
-  -> RobotFeedback
+inline auto decodePacket(const std::vector<char> & buf, rclcpp::Time stamp) -> RobotFeedback
 {
-  if (format == FeedbackFormat::Legacy) {
-    return decodeLegacyPacket(buf, stamp);
-  }
   return decodeCommonPacket(buf, stamp);
 }
 }  // namespace protocol
