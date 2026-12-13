@@ -315,13 +315,13 @@ float floatAt(const std::vector<uint8_t> & d, size_t offset)
 }
 }  // namespace
 
-TEST_F(SenderCallbackTest, PositionControlConfigVersion2With28BytesWhenRequested)
+TEST_F(SenderCallbackTest, PositionControlConfigDefaultsToVersion2With28Bytes)
 {
   boost::asio::io_service io;
   boost::asio::ip::udp::socket rx(
     io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50998));
   rx.non_blocking(true);
-  startSender(false, {rclcpp::Parameter("position_control.config_version", 2)});
+  startSender(false);
   publishWorldModel(0ms);
   RobotCommands msg;
   msg.robot_commands = {command(1)};
@@ -336,13 +336,13 @@ TEST_F(SenderCallbackTest, PositionControlConfigVersion2With28BytesWhenRequested
   EXPECT_FLOAT_EQ(floatAt(d, 12), 3.0f);  // deceleration の既定
 }
 
-TEST_F(SenderCallbackTest, PositionControlConfigDefaultsToVersion3With40Bytes)
+TEST_F(SenderCallbackTest, PositionControlConfigVersion3UsesSpecDefaultsForExtraFields)
 {
   boost::asio::io_service io;
   boost::asio::ip::udp::socket rx(
     io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50998));
   rx.non_blocking(true);
-  startSender(false);
+  startSender(false, {rclcpp::Parameter("position_control.config_version", 3)});
   publishWorldModel(0ms);
   RobotCommands msg;
   msg.robot_commands = {command(1)};
@@ -394,13 +394,21 @@ TEST_F(SenderCallbackTest, PositionControlConfigVersion3RejectsOutOfRangeWithout
   startSender(
     false, {rclcpp::Parameter("position_control.config_version", 3),
             rclcpp::Parameter("position_control.path_deceleration", 25.0)});
+  std::vector<crane_msgs::msg::PositionControlConfig> recorded;
+  auto config_sub = probe_->create_subscription<crane_msgs::msg::PositionControlConfig>(
+    "/position_control_config", rclcpp::QoS(1).transient_local(),
+    [&recorded](const crane_msgs::msg::PositionControlConfig & m) { recorded.push_back(m); });
   publishWorldModel(0ms);
   RobotCommands msg;
   msg.robot_commands = {command(1)};
   ASSERT_TRUE(send(msg).has_value());
-  spinUntil([] { return false; }, 200ms);
+  spinUntil([&] { return !recorded.empty(); });
 
   EXPECT_TRUE(receiveConfig(rx).empty());
+  // 送らなくても、設定値と送れなかったことは bag に残る
+  ASSERT_FALSE(recorded.empty());
+  EXPECT_FALSE(recorded.back().sent);
+  EXPECT_FLOAT_EQ(recorded.back().path_deceleration, 25.0f);
 }
 
 TEST_F(SenderCallbackTest, PositionControlConfigUnsupportedVersionIsNotSent)

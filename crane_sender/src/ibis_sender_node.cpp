@@ -48,8 +48,8 @@ constexpr int AI_CMD_V2_PACKET_SIZE = AI_CMD_V2_SIZE + 1;
 constexpr uint8_t POSITION_CONTROL_CONFIG_VERSION = 2;
 // version 3 は version 2 に lateral_acceleration / path_deceleration / lookahead_distance を
 // 足した 40 バイト（specs common/motion_control_packets.md「位置制御設定：version 3」）。
-// 非対応の CM4 は version 3 をデータグラムごと拒否し、現在の設定を保持する。
-// 非対応の CM4 が混ざる間は position_control.config_version=2 を指定する
+// 全機の CM4 と cm4_sim が version 3 に対応するまで送らない。
+// 非対応の CM4 は version 3 をデータグラムごと拒否し、kp などの更新も反映されなくなる
 constexpr uint8_t POSITION_CONTROL_CONFIG_VERSION_3 = 3;
 constexpr size_t POSITION_CONTROL_CONFIG_SIZE_V2 = 28;
 constexpr size_t POSITION_CONTROL_CONFIG_SIZE_V3 = 40;
@@ -112,8 +112,9 @@ private:
   double position_control_tolerance_ = 0.01;
   double position_control_ki_ = 0.0;
   double position_control_kd_ = 0.0;
-  // 送る設定パケットの版。既定は 3。version 3 に対応していない CM4 には 2 を指定する
-  int position_control_config_version_ = CommConfig::POSITION_CONTROL_CONFIG_VERSION_3;
+  // 送る設定パケットの版。既定は 2。version 3 は全機の CM4 と cm4_sim（CM4_SIM_TAG）が
+  // 対応してから明示的に指定する
+  int position_control_config_version_ = CommConfig::POSITION_CONTROL_CONFIG_VERSION;
   // version 3 の追加項目。既定は specs の既定値。path_deceleration は crane の計画減速度と
   // 同じ値にする（launch で planning_deceleration を渡す）。deceleration とは別に管理する
   double position_control_lateral_acceleration_ = 1.3;
@@ -575,6 +576,9 @@ private:
         !in_range(
           config_msg.lookahead_distance, CommConfig::LOOKAHEAD_DISTANCE_MIN,
           CommConfig::LOOKAHEAD_DISTANCE_MAX)) {
+        // 送らなくても、組み立てた設定は sent=false で残す（/rosout は bag に入らない）
+        config_msg.sent = false;
+        position_control_config_pub_->publish(config_msg);
         RCLCPP_ERROR_THROTTLE(
           get_logger(), *get_clock(), 5000,
           "version 3 の追加項目が範囲外です (lateral_acceleration=%.3f [0.1,10], "
