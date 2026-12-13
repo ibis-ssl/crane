@@ -1,3 +1,18 @@
+# Duck は審判ではなく Crane 専用のトラッカー。下の AutoRef の隣で有効にする。
+x-duck-tracker: &duck-tracker
+  image: ${DUCK_TRACKER_IMAGE:-ghcr.io/ibis-ssl/duck-tracker:main}
+  pull_policy: ${DUCK_TRACKER_PULL_POLICY:-always}
+  container_name: crane-duck-tracker
+  network_mode: host
+  environment:
+    VisionReceiver__Port: "${VISION_PORT:-10020}"
+    Tracker__SourceName: duck-crane
+    Tracker__ActiveProfileName: ${DUCK_TRACKER_PROFILE:-sim}
+    Tracker__Profiles__sim__Publish__MulticastAddress: 224.5.23.2
+    Tracker__Profiles__sim__Publish__Port: "11011"
+    Tracker__Profiles__default__Publish__MulticastAddress: 127.0.0.1
+    Tracker__Profiles__default__Publish__Port: "11011"
+
 services:
   web-debugger:
     build:
@@ -141,6 +156,11 @@ services:
   #     - --trackerAddress
   #     - 224.5.23.2:11010
   #   network_mode: host
+
+  # Crane だけ Duck に切り替えるには次の 1 行を有効にする。AutoRef は残す。
+  # 変更前に docker-dev.sh down、変更後に同じモードで起動し、tracker 引数なしで Crane を再起動する。
+  # ローカル版は起動時に DUCK_TRACKER_REVISION=<ビルドしたコミットID> を渡す。
+  # duck-tracker: *duck-tracker
 
   ssl-log-recorder:
     image: robocupssl/ssl-log-recorder:latest

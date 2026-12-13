@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -eu
+
+compose="$(dirname "$0")/@DEV_COMPOSE@"
+# ソースのない配布版と既定構成では Docker 自体が不要。
+# 末尾改行も launch の変数値に含まれるため printf を使う。
+if [[ ! -f $compose ]] || ! grep -Eq '^[[:space:]]+duck-tracker:' "$compose"; then
+    printf '%s' external
+    exit 0
+fi
+
+# コメントだけで選択を決めず、起動するモードの有効なサービスを Compose で解決する。
+args=(-f "$compose")
+if [[ $1 == 10020 ]]; then
+    args+=(--profile sim-erforce)
+fi
+services=$(docker compose "${args[@]}" config --services)
+if grep -qx duck-tracker <<<"$services"; then
+    printf '%s' duck_compose
+else
+    printf '%s' external
+fi

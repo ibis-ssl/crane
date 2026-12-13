@@ -164,6 +164,27 @@ else
     export ROBOT_MANAGER_ENABLED=0
 fi
 
+compose=(docker compose -f "$COMPOSE_FILE")
+if [[ $MODE == "sim" ]]; then
+    compose+=(--profile sim-erforce)
+    export DUCK_TRACKER_PROFILE=sim
+else
+    export VISION_PORT=10006 REFEREE_PORT=10003 TRACKER_PORT=10010 DUCK_TRACKER_PROFILE=default
+fi
+
+# 公開済みの main だけ毎回確認し、ローカル版は取得しない。
+if [[ ${DUCK_TRACKER_IMAGE:-local} == local && -n ${DUCK_TRACKER_REVISION:-} ]]; then
+    export DUCK_TRACKER_IMAGE="duck-tracker:$DUCK_TRACKER_REVISION"
+    export DUCK_TRACKER_PULL_POLICY=never
+elif [[ ${DUCK_TRACKER_IMAGE:-} == local ]]; then
+    echo "DUCK_TRACKER_IMAGE=local には DUCK_TRACKER_REVISION が必要です。" >&2
+    exit 1
+elif [[ -n ${DUCK_TRACKER_IMAGE:-} && $DUCK_TRACKER_IMAGE != ghcr.io/ibis-ssl/duck-tracker:main ]]; then
+    export DUCK_TRACKER_PULL_POLICY=missing
+else
+    export DUCK_TRACKER_PULL_POLICY=always
+fi
+
 # 最小構成モード: シミュレータ本体、GC (8081)、Vision Client (8082)、Web Debugger (8090)、AutoRef のみを起動。
 # ER-Force では cm4-sim も「シミュレータ本体」に含める。標準構成では Crane の送信先は
 # cm4-sim(12400+id) であり、これを外すと simulator-cli は 12346 で待つので指令が誰にも届かない。
@@ -173,12 +194,10 @@ if [[ $MINIMAL == "true" ]] && [[ $COMPOSE_COMMAND == "up" ]]; then
     else
         DOCKER_ARGS+=("ssl-game-controller" "ssl-vision-client" "web-debugger")
     fi
+    services=$("${compose[@]}" config --services)
+    if grep -qx duck-tracker <<<"$services"; then
+        DOCKER_ARGS+=("duck-tracker")
+    fi
 fi
 
-if [[ $MODE == "sim" ]]; then
-    # シミュレーション環境(status-board有効)
-    docker compose -f "$COMPOSE_FILE" --profile sim-erforce "${DOCKER_ARGS[@]}"
-else
-    # 実機環境(Visionポート変更、status-board無効)
-    VISION_PORT=10006 REFEREE_PORT=10003 TRACKER_PORT=10010 docker compose -f "$COMPOSE_FILE" "${DOCKER_ARGS[@]}"
-fi
+"${compose[@]}" "${DOCKER_ARGS[@]}"

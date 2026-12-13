@@ -42,10 +42,14 @@ limitations under the License.
   <let name="referee_port" value="10003" unless="$(var sim)"/>
 
   <!-- トラッカー選択：通常は従来の外部送信元を購読するだけ -->
-  <arg name="tracker" default="$(env CRANE_TRACKER external)" description="追跡結果の送信元">
+  <arg name="tracker" default="$(env CRANE_TRACKER auto)" description="追跡結果の送信元">
+    <choice value="auto"/>
+    <choice value="duck_compose"/>
     <choice value="external"/>
     <choice value="duck"/>
   </arg>
+  <let name="tracker" if="$(equals $(var tracker) auto)"
+       value="$(command 'bash &quot;$(find-pkg-share crane_bringup)/dev-tracker.sh&quot; $(var vision_port)' warn)"/>
   <let name="duck_main" value="ghcr.io/ibis-ssl/duck-tracker:main"/>
   <let name="duck_default" value="$(var duck_main)"/>
   <let name="duck_default" value="local" unless="$(equals $(env DUCK_TRACKER_REVISION unset) unset)"/>
@@ -53,10 +57,13 @@ limitations under the License.
        description="Duck のイメージ参照。無指定は GHCR の main、local は DUCK_TRACKER_REVISION を使用"/>
   <let name="tracker_address" value="224.5.23.2"/>
   <let name="tracker_port" value="11010"/>
-  <group if="$(equals $(var tracker) duck)" scoped="false">
+  <!-- Compose 管理時は購読だけ行う。明示的に duck を指定したときだけ launch が起動する。 -->
+  <group unless="$(equals $(var tracker) external)" scoped="false">
     <!-- 実機では Duck の出力を大会ネットワークへ送らない -->
     <let name="tracker_address" value="127.0.0.1" unless="$(var sim)"/>
     <let name="tracker_port" value="11011"/>
+  </group>
+  <group if="$(equals $(var tracker) duck)" scoped="false">
     <let name="duck_profile" value="sim" if="$(var sim)"/>
     <let name="duck_profile" value="default" unless="$(var sim)"/>
     <let name="selected_duck_image" value="$(var duck_image)"/>
