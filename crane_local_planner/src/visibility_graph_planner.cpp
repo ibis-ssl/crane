@@ -65,6 +65,15 @@ VisibilityGraphPlanner::VisibilityGraphPlanner(rclcpp::Node & node)
     node, "visibility_graph.goal_change_threshold", goal_change_threshold_);
   crane::get_or_declare_parameter(
     node, "visibility_graph.full_replan_interval", full_replan_interval_);
+  crane::get_or_declare_parameter(
+    node, "visibility_graph.latency_compensation_time", latency_compensation_time_);
+  crane::get_or_declare_parameter(
+    node, "visibility_graph.lateral_acceleration", lateral_acceleration_);
+  crane::get_or_declare_parameter(node, "visibility_graph.corner_tolerance", corner_tolerance_);
+  crane::get_or_declare_parameter(
+    node, "visibility_graph.enable_corner_speed_limit", enable_corner_speed_limit_);
+  crane::get_or_declare_parameter(
+    node, "visibility_graph.enable_path_packets", enable_path_packets_);
 
   int circle_samples = crane::get_or_declare_parameter(node, "visibility_graph.circle_samples", 12);
   int capsule_end_samples =
@@ -165,7 +174,7 @@ auto VisibilityGraphPlanner::buildObstacles(
 }
 
 auto VisibilityGraphPlanner::selectPath(
-  uint8_t robot_id, const Point & current, const Point & goal,
+  uint8_t robot_id, const Point & current, const Point & planning_pos, const Point & goal,
   const std::vector<visibility_graph::Obstacle> & obstacles) -> std::vector<Point>
 {
   // 移動ロボットの障害物回避を最優先。
@@ -187,8 +196,11 @@ auto VisibilityGraphPlanner::selectPath(
   std::vector<Point> retained;
   if (state.valid && (goal - state.goal).norm() <= goal_change_threshold_) {
     const double cross_track_distance = visibility_graph::distanceToPath(current, state.path);
-    retained = visibility_graph::trimPathFromCurrent(current, state.path);
+    // 経路の刈り込み・通過済み頂点除去は遅延外挿位置で行う
+    // （ただし始点は実位置 current に戻し可視性を検証する）
+    retained = visibility_graph::trimPathFromCurrent(planning_pos, state.path);
     if (!retained.empty()) {
+      retained.front() = current;
       retained.back() = goal;
     }
 
@@ -277,13 +289,35 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
     goal = clampPoint(goal, half_width, half_height);
   }
   auto obstacles = buildObstacles(command.robot_id, command);
-  const auto path = selectPath(command.robot_id, current, goal, obstacles);
+  Point planning_pos = current;
+  if (
+    latency_compensation_time_ > 0.0 && std::isfinite(command.current_velocity.x) &&
+    std::isfinite(command.current_velocity.y)) {
+    const Point extrapolated =
+      current +
+      Vector2(command.current_velocity.x, command.current_velocity.y) * latency_compensation_time_;
+    if (!visibility_graph_.nearestDynamicEscape(extrapolated, obstacles, 0.0, 0.0).has_value()) {
+      planning_pos = extrapolated;
+    }
+  }
+  const auto path = selectPath(command.robot_id, current, planning_pos, goal, obstacles);
   const double remaining_distance = visibility_graph::pathLength(path);
 
+  // 頂点切替・先読み用の経路は遅延外挿位置で刈り込んだものを使う
+  std::vector<Point> lookahead_path = path;
+  if ((planning_pos - current).norm() > 1e-4 && path.size() >= 2) {
+    auto trimmed = visibility_graph::trimPathFromCurrent(planning_pos, path);
+    if (trimmed.size() >= 2 && visibility_graph_.isPathVisible({current, trimmed[1]}, obstacles)) {
+      lookahead_path = std::move(trimmed);
+    }
+  }
   const auto subgoal_choice = visibility_graph::selectSubgoal(
-    visibility_graph_, current, path, obstacles, lookahead_distance_, min_subgoal_distance_);
+    visibility_graph_, lookahead_path.front(), lookahead_path, obstacles, lookahead_distance_,
+    min_subgoal_distance_);
   const Point subgoal = subgoal_choice.point;
-  const double subgoal_arc_length = subgoal_choice.arc_length;
+  // 元の経路（実位置 current 起点）における subgoal までの概算弧長
+  const double subgoal_arc_length =
+    std::min(remaining_distance, (planning_pos - current).norm() + subgoal_choice.arc_length);
 
   const bool final_target = (subgoal - path.back()).norm() < 1e-4;
 
@@ -317,6 +351,13 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
     max_velocity, std::sqrt(
                     goal_terminal_speed * goal_terminal_speed +
                     2.0 * planning_deceleration * distance_after_subgoal));
+  double corner_limited_speed = max_velocity;
+  if (enable_corner_speed_limit_ && !final_target) {
+    corner_limited_speed = visibility_graph::computeCornerLimitedSpeed(
+      path, subgoal_arc_length, planning_deceleration, lateral_acceleration_, corner_tolerance_,
+      max_velocity);
+    terminal_speed = std::min(terminal_speed, corner_limited_speed);
+  }
   const double current_speed = std::hypot(command.current_velocity.x, command.current_velocity.y);
   if (
     subgoal_choice.mode != visibility_graph::SubgoalMode::LOOKAHEAD &&
@@ -351,6 +392,103 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
   output.terminal_velocity_x = direction.x() * terminal_speed;
   output.terminal_velocity_y = direction.y() * terminal_speed;
 
+  // 経路パケット（byte 38..60）用の頂点・世代番号・終端速度を設定
+  output.path_valid = false;
+  output.path_generation = 0;
+  output.path_end_speed = 0.0f;
+  output.path_vertex_x.clear();
+  output.path_vertex_y.clear();
+  output.path_vertex_tolerance.clear();
+  if (enable_path_packets_ && path.size() >= 2) {
+    // 射影点や近接した第2点を除いたうえで可視性が保てる場合は除去し、区間1以降の縮退を防ぐ
+    std::vector<Point> tx_path = path;
+    while (tx_path.size() >= 3 && (tx_path[1] - tx_path[0]).norm() < 0.05 &&
+           visibility_graph_.isPathVisible({tx_path[0], tx_path[2]}, obstacles)) {
+      tx_path.erase(tx_path.begin() + 1);
+    }
+    // 区間 1 以降で 5 cm 未満の区間があれば間引く（終点は残す）
+    for (size_t i = 1; i + 1 < tx_path.size();) {
+      if ((tx_path[i + 1] - tx_path[i]).norm() < 0.05 && i + 2 < tx_path.size()) {
+        tx_path.erase(tx_path.begin() + static_cast<std::ptrdiff_t>(i + 1));
+      } else {
+        ++i;
+      }
+    }
+
+    const bool truncated = tx_path.size() > 4;
+    if (truncated) {
+      tx_path.resize(4);
+    }
+
+    // 頂点1以降の区間長がすべて 5 cm 以上であることを確認（区間 0 は機体位置なので除外）
+    bool segments_valid = tx_path.size() >= 2;
+    for (size_t i = 2; i < tx_path.size(); ++i) {
+      if ((tx_path[i] - tx_path[i - 1]).norm() < 0.05) {
+        segments_valid = false;
+        break;
+      }
+    }
+
+    if (segments_valid) {
+      std::vector<Point> intermediate;
+      for (size_t i = 1; i + 1 < tx_path.size(); ++i) {
+        intermediate.push_back(tx_path[i]);
+      }
+      auto & state = path_states_.at(command.robot_id);
+      bool intermediate_changed = false;
+      if (!intermediate.empty() && !state.last_sent_intermediate_vertices.empty()) {
+        // 先頭通過による除去や末尾追加は許容し、対応する途中頂点自体が移動したときだけ世代を進める
+        for (const auto & v : intermediate) {
+          bool matched = false;
+          for (const auto & prev_v : state.last_sent_intermediate_vertices) {
+            if ((v - prev_v).norm() < 0.02) {
+              matched = true;
+              break;
+            }
+          }
+          if (!matched) {
+            intermediate_changed = true;
+            break;
+          }
+        }
+      } else if (intermediate.empty() != state.last_sent_intermediate_vertices.empty()) {
+        // 迂回経路と直線経路が切り替わったときのみ世代を進める
+        if (state.last_sent_intermediate_vertices.empty() && !intermediate.empty()) {
+          intermediate_changed = true;
+        }
+      }
+      if (intermediate_changed) {
+        state.path_generation = static_cast<uint8_t>((state.path_generation + 1) & 0x1F);
+      }
+      state.last_sent_intermediate_vertices = intermediate;
+
+      double path_end_speed = goal_terminal_speed;
+      if (truncated) {
+        const double tx_arc = visibility_graph::pathLength(tx_path);
+        const double dist_after_tx = std::max(0.0, remaining_distance - tx_arc);
+        path_end_speed = std::min(
+          max_velocity, std::sqrt(
+                          goal_terminal_speed * goal_terminal_speed +
+                          2.0 * planning_deceleration * dist_after_tx));
+        const double corner_at_end = visibility_graph::computeCornerLimitedSpeed(
+          path, tx_arc, planning_deceleration, lateral_acceleration_, corner_tolerance_,
+          max_velocity);
+        path_end_speed = std::min(path_end_speed, corner_at_end);
+      }
+
+      output.path_valid = true;
+      output.path_generation = state.path_generation;
+      output.path_end_speed = static_cast<float>(path_end_speed);
+      for (size_t i = 0; i < tx_path.size(); ++i) {
+        output.path_vertex_x.push_back(static_cast<float>(tx_path[i].x()));
+        output.path_vertex_y.push_back(static_cast<float>(tx_path[i].y()));
+        const bool is_intermediate = (i > 0 && i + 1 < tx_path.size());
+        output.path_vertex_tolerance.push_back(
+          is_intermediate ? static_cast<float>(corner_tolerance_) : 0.0f);
+      }
+    }
+  }
+
   addOrUpdatePlanningFactor(
     result, "VisibilityGraphStatus", remaining_distance < 1e-6 ? "HOLD" : "OK");
   addOrUpdatePlanningFactor(
@@ -367,6 +505,8 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
     result, "VisibilityGraphEscape", path_states_.at(command.robot_id).escaping ? "1" : "0");
   addOrUpdatePlanningFactor(
     result, "VisibilityGraphTerminalSpeed", formatPlanningDouble(terminal_speed));
+  addOrUpdatePlanningFactor(
+    result, "VisibilityGraphCornerSpeedLimit", formatPlanningDouble(corner_limited_speed));
   addOrUpdatePlanningFactor(
     result, "VisibilityGraphGoalTerminalSpeed", formatPlanningDouble(goal_terminal_speed));
 

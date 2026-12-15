@@ -1,0 +1,69 @@
+<?xml version="1.0"?>
+<!-- 走行制御ベンチマーク用の最小 launch 構成（session_coordinator なし）。
+     /control_targets にテスト用目標を直接投入して local_planner + sender + cm4_sim + sim を評価する。 -->
+<launch>
+  <arg name="planner" default="visibility_graph"/>
+  <arg name="max_vel" default="6.0"/>
+  <arg name="planning_deceleration" default="1.2"/>
+  <arg name="planning_acceleration" default="3.0"/>
+  <arg name="config_version" default="2"/>
+  <arg name="latency_compensation_time" default="0.0"/>
+  <arg name="lateral_acceleration" default="1.3"/>
+  <arg name="corner_tolerance" default="0.10"/>
+  <arg name="enable_corner_speed_limit" default="false"/>
+  <arg name="enable_path_packets" default="false"/>
+
+  <node pkg="crane_local_planner" exec="crane_local_planner_node" output="screen">
+    <param name="planner" value="$(var planner)"/>
+    <param name="max_vel" value="$(var max_vel)"/>
+    <param name="planning_deceleration" value="$(var planning_deceleration)"/>
+    <param name="planning_acceleration" value="$(var planning_acceleration)"/>
+    <param name="rvo_radius" value="0.15"/>
+    <param name="velocity_damping_gain" value="0.0"/>
+    <param name="update_rate_hz" value="0.0"/>
+    <param name="visibility_graph.latency_compensation_time" value="$(var latency_compensation_time)"/>
+    <param name="visibility_graph.lateral_acceleration" value="$(var lateral_acceleration)"/>
+    <param name="visibility_graph.corner_tolerance" value="$(var corner_tolerance)"/>
+    <param name="visibility_graph.enable_corner_speed_limit" value="$(var enable_corner_speed_limit)"/>
+    <param name="visibility_graph.enable_path_packets" value="$(var enable_path_packets)"/>
+  </node>
+
+  <node pkg="crane_sender" exec="ibis_sender_node" output="screen">
+    <param name="no_movement" value="false"/>
+    <param name="unicast_to_robot_ip" value="false"/>
+    <param name="target_address" value="127.0.0.1"/>
+    <param name="target_port" value="12345"/>
+    <param name="sim_port_base" value="12400"/>
+    <param name="latency_ms" value="0.0"/>
+    <param name="kick_power_limit_straight" value="1.0"/>
+    <param name="kick_power_limit_chip" value="1.0"/>
+    <param name="position_control.kp" value="2.0"/>
+    <param name="position_control.ki" value="0.0"/>
+    <param name="position_control.kd" value="0.0"/>
+    <param name="position_control.deceleration" value="3.0"/>
+    <param name="position_control.tolerance" value="0.01"/>
+    <param name="position_control.config_version" value="$(var config_version)"/>
+    <param name="position_control.lateral_acceleration" value="$(var lateral_acceleration)"/>
+    <param name="position_control.path_deceleration" value="$(var planning_deceleration)"/>
+    <param name="position_control.lookahead_distance" value="0.30"/>
+    <param name="robot_acceleration.acceleration" value="6.0"/>
+    <param name="robot_acceleration.deceleration_high" value="3.0"/>
+    <param name="robot_acceleration.deceleration_low" value="3.0"/>
+    <param name="robot_acceleration.velocity_threshold" value="1.0"/>
+  </node>
+
+  <node pkg="robocup_ssl_comm" exec="game_controller_node">
+    <param name="multicast_address" value="224.5.23.1"/>
+    <param name="multicast_port" value="11003"/>
+  </node>
+
+  <node pkg="crane_world_model_publisher" exec="crane_world_model_publisher_node" output="screen">
+    <param name="initial_team_color" value="YELLOW"/>
+    <param name="team_name" value="Yellow"/>
+    <param name="vision_address" value="224.5.23.2"/>
+    <param name="vision_port" value="10020"/>
+    <param name="tracker_address" value="224.5.23.2"/>
+    <param name="tracker_port" value="11010"/>
+    <param name="field_geometry_config_path" value="field_geometry_div_b.yaml"/>
+  </node>
+</launch>

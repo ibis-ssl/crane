@@ -428,6 +428,20 @@ private:
       packet.target_global_pos[0] = pos_mode.target_x;
       packet.target_global_pos[1] = pos_mode.target_y;
       packet.terminal_velocity = pos_mode.speed_limit_at_target;
+      const size_t n_vertices =
+        std::min({pos_mode.path_vertex_x.size(), pos_mode.path_vertex_y.size(), size_t{4}});
+      if (pos_mode.path_valid && n_vertices >= 2) {
+        packet.path_valid = true;
+        packet.path_vertex_count = static_cast<uint8_t>(n_vertices);
+        packet.path_generation = pos_mode.path_generation & 0x1F;
+        packet.path_end_speed = std::max(0.0f, pos_mode.path_end_speed);
+        for (size_t i = 0; i < n_vertices; ++i) {
+          packet.path_vertex_x[i] = pos_mode.path_vertex_x[i];
+          packet.path_vertex_y[i] = pos_mode.path_vertex_y[i];
+          packet.path_vertex_tolerance[i] =
+            i < pos_mode.path_vertex_tolerance.size() ? pos_mode.path_vertex_tolerance[i] : 0.0f;
+        }
+      }
     } else {
       if (command.control_mode == crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE) {
         // 上位レイヤは位置指令を要求しているのに position_target_mode が空。

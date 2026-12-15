@@ -592,7 +592,9 @@ auto trimPathFromCurrent(const Point & current, const std::vector<Point> & path)
   for (size_t i = 1; i < path.size(); ++i) {
     const Point projection = closestPointOnSegment(Segment(path[i - 1], path[i]), current);
     const double distance = (current - projection).norm();
-    if (distance < best_distance) {
+    // 同距離（角の外側など、前後区間の接続点に等距離で射影される場合）は後ろの区間を優先し、
+    // 通過済み頂点が経路の先頭側に残って逆向きサブゴールが出るのを防ぐ。
+    if (distance <= best_distance + 1e-6) {
       best_distance = distance;
       best_segment = i;
       best_projection = projection;
@@ -602,7 +604,10 @@ auto trimPathFromCurrent(const Point & current, const std::vector<Point> & path)
   // 射影点は現在位置から 1mm 程度しか離れていないことがあるが、この点が保持経路の可視性
   // （current -> path[k] が障害物をかすらないこと）を成立させている。目標としての退化は
   // firstWaypointBeyond 側で吸収するので、ここで閾値を上げてはいけない。
-  if ((best_projection - current).norm() > 1e-4) {
+  // ただし射影点が区間終端 path[best_segment] と一致する場合は重複挿入を避ける。
+  if (
+    (best_projection - current).norm() > 1e-4 &&
+    (best_projection - path[best_segment]).norm() > 1e-4) {
     result.push_back(best_projection);
   }
   result.insert(result.end(), path.begin() + static_cast<std::ptrdiff_t>(best_segment), path.end());
@@ -682,6 +687,62 @@ auto selectSubgoal(
     choice.mode = SubgoalMode::PATH_POINT;
   }
   return choice;
+}
+
+auto computeCornerLimitedSpeed(
+  const std::vector<Point> & path, double reference_arc_length, double planning_deceleration,
+  double lateral_acceleration, double corner_tolerance, double max_velocity) -> double
+{
+  double limit = std::max(0.0, max_velocity);
+  if (path.size() < 3 || lateral_acceleration <= 0.0 || corner_tolerance <= 0.0) {
+    return limit;
+  }
+
+  constexpr double MIN_ANGLE_RAD = M_PI / 180.0;          // 1 deg
+  constexpr double MAX_ANGLE_RAD = 170.0 * M_PI / 180.0;  // 170 deg
+  const double decel = std::max(0.0, planning_deceleration);
+
+  double arc = 0.0;
+  for (size_t i = 1; i + 1 < path.size(); ++i) {
+    const Vector2 prev_vec = path[i] - path[i - 1];
+    const double prev_len = prev_vec.norm();
+    arc += prev_len;
+
+    if (arc < reference_arc_length - 1e-4) {
+      continue;
+    }
+
+    const Vector2 next_vec = path[i + 1] - path[i];
+    const double next_len = next_vec.norm();
+    if (prev_len < 1e-4 || next_len < 1e-4) {
+      continue;
+    }
+
+    const double cos_phi = std::clamp(prev_vec.dot(next_vec) / (prev_len * next_len), -1.0, 1.0);
+    const double phi = std::acos(cos_phi);
+    if (phi < MIN_ANGLE_RAD) {
+      continue;
+    }
+
+    double v_corner = 0.0;
+    if (phi <= MAX_ANGLE_RAD) {
+      const double half_phi = 0.5 * phi;
+      const double cos_half = std::cos(half_phi);
+      const double tan_half = std::tan(half_phi);
+      // 区間 0 (機体->頂点1) は機体が近づくと短くなるため L_i の制約から外す
+      const double ref_len = (i == 1) ? next_len : std::min(prev_len, next_len);
+      const double r_tol =
+        (1.0 - cos_half > 1e-6) ? (corner_tolerance * cos_half / (1.0 - cos_half)) : 1e6;
+      const double r_seg = (tan_half > 1e-6) ? (ref_len / (2.0 * tan_half)) : 1e6;
+      const double radius = std::max(0.0, std::min(r_tol, r_seg));
+      v_corner = std::sqrt(lateral_acceleration * radius);
+    }
+
+    const double dist_to_corner = std::max(0.0, arc - reference_arc_length);
+    const double v_braking = std::sqrt(v_corner * v_corner + 2.0 * decel * dist_to_corner);
+    limit = std::min(limit, v_braking);
+  }
+  return limit;
 }
 
 auto decideReplanAction(bool has_safe_retained_path, bool direct_path_visible, bool full_replan_due)
