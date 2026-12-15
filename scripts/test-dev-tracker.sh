@@ -88,6 +88,7 @@ for mode in sim real; do
     bash scripts/docker-dev.sh "$mode" config --services >services
     grep -qx autoref-erforce services
     [[ $(grep -cx duck-tracker services) == 1 ]]
+    # shellcheck disable=SC2094
     resolved "$mode" duck-tracker >"$mode"
     grep -q 'Publish__Port: "11010"' "$mode"
     grep -q 'image: ghcr.io/ibis-ssl/duck-tracker:main' "$mode"
@@ -98,6 +99,7 @@ grep -q 'VisionReceiver__Port: "10020"' sim
 grep -q 'Tracker__ActiveProfileName: default' real
 grep -q 'VisionReceiver__Port: "10006"' real
 grep -q 'Tracker__Profiles__default__Publish__MulticastAddress: 224.5.23.2' real
+# shellcheck disable=SC2209
 DUCK_TRACKER_REVISION=test resolved sim duck-tracker >local
 grep -q 'image: duck-tracker:test' local
 grep -q 'pull_policy: never' local
