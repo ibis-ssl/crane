@@ -347,4 +347,39 @@ TEST(VisibilityGraphTest, SelectSubgoalDoesNotCutBoxCornerWhenSkippingProjection
   EXPECT_TRUE(graph.isPathVisible({current, choice.point}, obstacles));
 }
 
+TEST(VisibilityGraphTest, TrimPathFromCurrentAdvancesPastCornerWhenOvershooting)
+{
+  const std::vector<Point> path{Point(0.0, 0.0), Point(1.0, 0.0), Point(1.0, 1.0)};
+  // 角 (1.0, 0.0) の外側にふくらんだ位置 (1.05, -0.05) は区間1・区間2の
+  // どちらにも等距離 (1.0, 0.0) に射影される。後ろの区間を優先することで
+  // 通過済み頂点 (1.0, 0.0) の重複残留を防ぐ。
+  const auto trimmed = trimPathFromCurrent(Point(1.05, -0.05), path);
+  ASSERT_EQ(trimmed.size(), 3U);
+  EXPECT_NEAR(trimmed[0].x(), 1.05, 1e-9);
+  EXPECT_NEAR(trimmed[1].x(), 1.0, 1e-9);
+  EXPECT_NEAR(trimmed[1].y(), 0.0, 1e-9);
+  EXPECT_NEAR(trimmed[2].x(), 1.0, 1e-9);
+  EXPECT_NEAR(trimmed[2].y(), 1.0, 1e-9);
+}
+
+TEST(VisibilityGraphTest, ComputeCornerLimitedSpeedSlowsBeforeSharpCorner)
+{
+  // 直線経路では制限なし
+  const std::vector<Point> straight{Point(0.0, 0.0), Point(1.0, 0.0), Point(2.0, 0.0)};
+  EXPECT_NEAR(computeCornerLimitedSpeed(straight, 0.3, 1.2, 1.3, 0.10, 5.0), 5.0, 1e-9);
+
+  // 90度角の手前 0.3m（頂点まで残り 0.7m）での速度上限
+  const std::vector<Point> corner_90{Point(0.0, 0.0), Point(1.0, 0.0), Point(1.0, 1.0)};
+  const double limited_far = computeCornerLimitedSpeed(corner_90, 0.3, 1.2, 1.3, 0.10, 5.0);
+  const double limited_near = computeCornerLimitedSpeed(corner_90, 0.9, 1.2, 1.3, 0.10, 5.0);
+  EXPECT_LT(limited_far, 5.0);
+  EXPECT_LT(limited_near, limited_far);
+  EXPECT_GT(limited_near, 0.3);
+
+  // 175度折り返しでは頂点速度 0 扱い
+  const std::vector<Point> hairpin{Point(0.0, 0.0), Point(1.0, 0.0), Point(0.0, 0.05)};
+  const double hairpin_at_corner = computeCornerLimitedSpeed(hairpin, 1.0, 1.2, 1.3, 0.10, 5.0);
+  EXPECT_NEAR(hairpin_at_corner, 0.0, 0.05);
+}
+
 }  // namespace crane::visibility_graph

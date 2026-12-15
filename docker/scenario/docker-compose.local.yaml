@@ -41,6 +41,7 @@ services:
       --rx-jitter-ms ${RX_JITTER_MS:-0}
       --rx-loss-rate ${RX_LOSS_RATE:-0.0}
       --seed ${CM4_SEED:-0}
+      ${CM4_EXTRA_ARGS:-}
     tty: true
     stdin_open: true
     restart: "no"

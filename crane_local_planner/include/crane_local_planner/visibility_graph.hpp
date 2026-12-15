@@ -279,6 +279,21 @@ struct SubgoalChoice
   -> SubgoalChoice;
 
 /**
+ * @brief 経路の各中間頂点の旋回角に応じた通過速度上限と手前からの減速上限を計算する
+ *
+ * @param path 経路（2 点以上）
+ * @param reference_arc_length 評価基準点（サブゴール等）の path[0] からの弧長 [m]
+ * @param planning_deceleration 計画減速度 [m/s^2]
+ * @param lateral_acceleration 横加速度上限 [m/s^2]
+ * @param corner_tolerance 頂点での許容誤差 [m]
+ * @param max_velocity 速度上限 [m/s]
+ * @return double 制限された速度上限 [m/s]
+ */
+[[nodiscard]] auto computeCornerLimitedSpeed(
+  const std::vector<Point> & path, double reference_arc_length, double planning_deceleration,
+  double lateral_acceleration, double corner_tolerance, double max_velocity) -> double;
+
+/**
  * @brief 予測されたロボットの障害物を作成する
  *
  * @param ego_velocity 自分の速度

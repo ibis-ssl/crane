@@ -33,6 +33,8 @@ private:
     // 前周期に移動ロボットからの退避を出したか。退避判定のヒステリシスに使う
     bool escaping = false;
     std::chrono::steady_clock::time_point next_full_replan{};
+    std::vector<Point> last_sent_intermediate_vertices;
+    uint8_t path_generation = 0;
   };
   /**
   * @brief 障害物を構築する
@@ -54,7 +56,7 @@ private:
   * @return std::vector<Point> 選択された経路
   */
   [[nodiscard]] auto selectPath(
-    uint8_t robot_id, const Point & current, const Point & goal,
+    uint8_t robot_id, const Point & current, const Point & planning_pos, const Point & goal,
     const std::vector<visibility_graph::Obstacle> & obstacles) -> std::vector<Point>;
 
   /**
@@ -88,6 +90,11 @@ private:
   double field_boundary_offset_ = 0.2;
   double penalty_area_offset_ = 0.1;
   double penalty_area_offset_stop_ = 0.4;
+  double latency_compensation_time_ = 0.0;
+  double lateral_acceleration_ = 1.3;
+  double corner_tolerance_ = 0.10;
+  bool enable_corner_speed_limit_ = true;
+  bool enable_path_packets_ = true;
 };
 
 }  // namespace crane
