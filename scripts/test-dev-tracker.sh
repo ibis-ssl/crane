@@ -88,21 +88,22 @@ for mode in sim real; do
     bash scripts/docker-dev.sh "$mode" config --services >services
     grep -qx autoref-erforce services
     [[ $(grep -cx duck-tracker services) == 1 ]]
-    # shellcheck disable=SC2094
-    resolved "$mode" duck-tracker >"$mode"
-    grep -q 'Publish__Port: "11010"' "$mode"
-    grep -q 'image: ghcr.io/ibis-ssl/duck-tracker:main' "$mode"
-    grep -q 'pull_policy: always' "$mode"
+    resolved "$mode" duck-tracker >"resolved_${mode}"
+    grep -q 'Publish__Port: "11010"' "resolved_${mode}"
+    grep -q 'image: ghcr.io/ibis-ssl/duck-tracker:main' "resolved_${mode}"
+    grep -q 'pull_policy: always' "resolved_${mode}"
 done
-grep -q 'Tracker__ActiveProfileName: sim' sim
-grep -q 'VisionReceiver__Port: "10020"' sim
-grep -q 'Tracker__ActiveProfileName: default' real
-grep -q 'VisionReceiver__Port: "10006"' real
-grep -q 'Tracker__Profiles__default__Publish__MulticastAddress: 224.5.23.2' real
-# shellcheck disable=SC2209
-DUCK_TRACKER_REVISION=test resolved sim duck-tracker >local
-grep -q 'image: duck-tracker:test' local
-grep -q 'pull_policy: never' local
+grep -q 'Tracker__ActiveProfileName: sim' resolved_sim
+grep -q 'VisionReceiver__Port: "10020"' resolved_sim
+grep -q 'Tracker__ActiveProfileName: default' resolved_real
+grep -q 'VisionReceiver__Port: "10006"' resolved_real
+grep -q 'Tracker__Profiles__default__Publish__MulticastAddress: 224.5.23.2' resolved_real
+(
+    export DUCK_TRACKER_REVISION=test
+    resolved sim duck-tracker >local_resolved
+)
+grep -q 'image: duck-tracker:test' local_resolved
+grep -q 'pull_policy: never' local_resolved
 digest=ghcr.io/ibis-ssl/duck-tracker@sha256:$(printf '%064d' 1)
 DUCK_TRACKER_IMAGE="$digest" resolved sim duck-tracker >fixed
 grep -Fq "image: $digest" fixed
