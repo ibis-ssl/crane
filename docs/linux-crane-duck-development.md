@@ -98,8 +98,8 @@ Crane の標準起動は、トラッカー名を引数に取りません。[`cra
 ```bash
 cd ~/Duck
 Tracker__Profiles__default__Publish__Port=11010 \
-	dotnet run --project Tracker/Tracker.RuntimeHost -c Release --no-launch-profile -- \
-	--profile default --VisionReceiver:Port=10006
+ dotnet run --project Tracker/Tracker.RuntimeHost -c Release --no-launch-profile -- \
+ --profile default --VisionReceiver:Port=10006
 ```
 
 ### Crane を実機モードで起動する
