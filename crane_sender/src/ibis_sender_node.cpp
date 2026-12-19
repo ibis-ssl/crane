@@ -17,6 +17,7 @@
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
 #include <crane_msgs/msg/position_control_config.hpp>
 #include <crane_msgs/msg/robot_commands.hpp>
+#include <crane_msgs/msg/robot_feedback_array.hpp>
 #include <crane_utils/parameter.hpp>
 #include <cstring>
 #include <format>
@@ -26,6 +27,7 @@
 #include <string>
 #include <vector>
 
+#include "crane_sender/atlas_pad_polar.hpp"
 #include "crane_sender/latency_time.hpp"
 #include "crane_sender/robot_packet.h"
 
@@ -134,6 +136,30 @@ private:
   // （specs common/control_packet.md「FLAGS」）。
   bool tx_sequence_enabled_ = false;
 
+  // Atlas（4WS）の手動操作経路（PAD_POLAR 付き Mode 3）で送る機体。既定は空（通常の送信経路のみ）。
+  // PAD_POLAR は仕様上「手動操作」用で、AI 用の駆動許可ではない。ベンチ試験用に明示的に有効にする。
+  // 詳細は crane_sender/atlas_pad_polar.hpp と docs/network.md。
+  std::array<bool, CommConfig::AI_CMD_V2_ROBOT_NUM> atlas_pad_polar_enabled_{};
+  std::array<atlas_pad_polar::Controller, CommConfig::AI_CMD_V2_ROBOT_NUM> atlas_controllers_{};
+  // PAD_POLAR 経路で送るモード。5 = Mode 5 A1（既定）、3 = Mode 3。
+  // A1 の既定値は Orion_CM4 の参照 GUI（host/apps/main_network_gui.py）と同じ。
+  int atlas_pad_polar_mode_ = 5;
+  double atlas_agility_ = 1.0;           // 機動性 0..1
+  double atlas_yaw_priority_ = 0.6;      // 方位優先度 0..1
+  int atlas_reversal_speed_mm_s_ = 150;  // 駆動反転許可速度の上限 0..500 mm/s
+  int atlas_lookahead_ms_ = 20;          // 並進方向の先読み 0..80 ms
+
+  struct RobotFeedbackCache
+  {
+    atlas_pad_polar::Feedback feedback;
+    std::chrono::steady_clock::time_point received{};
+    bool has_received = false;
+  };
+  std::array<RobotFeedbackCache, CommConfig::AI_CMD_V2_ROBOT_NUM> robot_feedback_cache_{};
+  // /robot_feedback がこれ以上届いていなければ、駆動状態は無効として扱う
+  static constexpr std::chrono::milliseconds ROBOT_FEEDBACK_TIMEOUT{300};
+  rclcpp::Subscription<crane_msgs::msg::RobotFeedbackArray>::SharedPtr sub_robot_feedback_;
+
 public:
   explicit IbisSenderNode(const rclcpp::NodeOptions & options)
   : Node("ibis_sender", options),
@@ -155,6 +181,38 @@ public:
       this, "robot_acceleration.velocity_threshold", robot_acceleration_velocity_threshold_);
 
     world_model = std::make_shared<WorldModelWrapper>(*this);
+
+    crane::get_or_declare_parameter(this, "atlas_pad_polar.mode", atlas_pad_polar_mode_);
+    crane::get_or_declare_parameter(this, "atlas_pad_polar.agility", atlas_agility_);
+    crane::get_or_declare_parameter(this, "atlas_pad_polar.yaw_priority", atlas_yaw_priority_);
+    crane::get_or_declare_parameter(
+      this, "atlas_pad_polar.reversal_speed_mm_s", atlas_reversal_speed_mm_s_);
+    crane::get_or_declare_parameter(this, "atlas_pad_polar.lookahead_ms", atlas_lookahead_ms_);
+    if (atlas_pad_polar_mode_ != 3 && atlas_pad_polar_mode_ != 5) {
+      RCLCPP_ERROR(
+        get_logger(), "atlas_pad_polar.mode=%d は未対応です（3 か 5）。5 を使います",
+        atlas_pad_polar_mode_);
+      atlas_pad_polar_mode_ = 5;
+    }
+    {
+      const auto ids =
+        crane::get_or_declare_parameter(*this, "atlas_pad_polar.robot_ids", std::vector<int64_t>{});
+      for (const auto id : ids) {
+        if (id >= 0 && id < CommConfig::AI_CMD_V2_ROBOT_NUM) {
+          atlas_pad_polar_enabled_[static_cast<size_t>(id)] = true;
+          RCLCPP_WARN(
+            get_logger(),
+            "robot_id=%ld: Atlas の PAD_POLAR 経路（手動操作の流用）を有効にしました。"
+            "機体が 4WS と判別でき、駆動状態が準備完了のときだけ走ります",
+            id);
+        } else {
+          RCLCPP_ERROR(get_logger(), "atlas_pad_polar.robot_ids の %ld は範囲外です（無視）", id);
+        }
+      }
+    }
+    sub_robot_feedback_ = create_subscription<crane_msgs::msg::RobotFeedbackArray>(
+      "/robot_feedback", 10,
+      [this](const crane_msgs::msg::RobotFeedbackArray & msg) { onRobotFeedback(msg); });
 
     sent_commands_pub_ = create_publisher<VelocityCommandsMsg>("/sent_robot_commands", 10);
     sub_commands = create_subscription<VelocityCommandsMsg>(
@@ -231,6 +289,120 @@ public:
 private:
   // 実機 CM4 のアドレス規則（crane_robot_receiver の ping_status_node と同じ）
   static std::string robotAddress(int id) { return std::format("192.168.20.{}", 100 + id); }
+
+  void onRobotFeedback(const crane_msgs::msg::RobotFeedbackArray & msg)
+  {
+    const auto now = std::chrono::steady_clock::now();
+    for (const auto & fb : msg.feedback) {
+      if (fb.robot_id >= CommConfig::AI_CMD_V2_ROBOT_NUM) {
+        continue;
+      }
+      auto & cache = robot_feedback_cache_[fb.robot_id];
+      cache.feedback.is_atlas = fb.machine_type == crane_msgs::msg::RobotFeedback::MACHINE_TYPE_4WS;
+      cache.feedback.drive_status_valid = fb.drive_status_valid;
+      cache.feedback.drive_state = fb.drive_state;
+      cache.received = now;
+      cache.has_received = true;
+    }
+  }
+
+  // 新しい /robot_feedback が届いていないときは、駆動状態を無効として返す
+  atlas_pad_polar::Feedback currentFeedback(size_t robot_id) const
+  {
+    const auto & cache = robot_feedback_cache_[robot_id];
+    auto feedback = cache.feedback;
+    if (
+      !cache.has_received ||
+      std::chrono::steady_clock::now() - cache.received > ROBOT_FEEDBACK_TIMEOUT) {
+      feedback.drive_status_valid = false;
+    }
+    return feedback;
+  }
+
+  // 0..1 を 0..255 に丸める。範囲外・非有限は 0..1 に収める（非有限は 0）
+  static uint8_t unitToByte(double value)
+  {
+    if (!std::isfinite(value)) {
+      return 0;
+    }
+    return static_cast<uint8_t>(std::lround(255.0 * std::clamp(value, 0.0, 1.0)));
+  }
+
+  /**
+   * @brief Atlas の PAD_POLAR 経路が有効な機体の指令を、手動操作の形式へ作り替える
+   * @return PAD_POLAR 経路で送った（packet を上書きした）とき true
+   */
+  bool applyAtlasPadPolar(
+    RobotCommandV2 & packet, const crane_msgs::msg::RobotCommand & command, int robot_id,
+    atlas_pad_polar::Output & out)
+  {
+    if (!atlas_pad_polar_enabled_[robot_id]) {
+      return false;
+    }
+    using crane_msgs::msg::RobotCommand;
+    atlas_pad_polar::Input in;
+    in.enabled = true;
+    in.feedback = currentFeedback(robot_id);
+    in.now_s =
+      std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    in.velocity_mode = command.control_mode == RobotCommand::POLAR_VELOCITY_TARGET_MODE &&
+                       !command.polar_velocity_target_mode.empty();
+    in.stop_requested = command.stop_flag;
+    if (in.velocity_mode) {
+      in.velocity_r = command.polar_velocity_target_mode.front().target_velocity_r;
+      in.velocity_theta = command.polar_velocity_target_mode.front().target_velocity_theta;
+    }
+    in.target_theta = command.target_theta;
+    in.linear_velocity_limit = packet.linear_velocity_limit;
+    in.acceleration_limit = packet.acceleration_limit;
+    in.angular_velocity_limit = packet.angular_velocity_limit;
+    in.yaw_valid = packet.is_vision_available;
+    in.yaw = command.current_pose.theta;
+
+    out = atlas_controllers_[robot_id].update(in);
+    if (!out.use_pad_polar) {
+      return false;  // 4WS と判別できるまでは通常の経路
+    }
+
+    // 仕様: PAD_POLAR の指令は Mode 3 で、FLAGS は PAD_POLAR・Vision 有効・STOP_EMERGENCY に限る。
+    // キック・ドリブルは 0。bit 6・7（経路・連番）は 0。
+    packet.pad_polar = true;
+    packet.stop_emergency = out.stop_emergency;
+    packet.enable_chip = false;
+    packet.kick_power = 0.0f;
+    packet.dribble_power = 0.0f;
+    packet.sequence_valid = false;
+    packet.path_valid = false;
+    packet.tx_sequence = 0;
+    if (atlas_pad_polar_mode_ == 5) {
+      // Mode 5 A1（specs common/control_modes.md）。方式 1 は SBC（Radxa）が操舵の基準角を計算する
+      packet.control_mode = FOUR_WHEEL_STEERING_TARGET_MODE;
+      auto & a1 = packet.mode_args.four_wheel_steering_a1;
+      a1.polar.target_global_velocity_r = out.velocity_r;
+      a1.polar.target_global_velocity_theta = out.velocity_theta;
+      a1.agility = unitToByte(atlas_agility_);
+      a1.yaw_priority = unitToByte(atlas_yaw_priority_);
+      for (auto & raw : a1.steering_angle_raw) {
+        raw = 32767;  // 基準角 0 rad（方式 1 では SBC が上書きする）
+      }
+      a1.steering_method = 1;
+      a1.reversal_speed_limit_mm_s =
+        static_cast<uint16_t>(std::clamp(atlas_reversal_speed_mm_s_, 0, 500));
+      a1.lookahead_ms = static_cast<uint8_t>(std::clamp(atlas_lookahead_ms_, 0, 80));
+    } else {
+      packet.control_mode = POLAR_VELOCITY_TARGET_MODE;
+      packet.mode_args.polar_velocity.target_global_velocity_r = out.velocity_r;
+      packet.mode_args.polar_velocity.target_global_velocity_theta = out.velocity_theta;
+    }
+    packet.target_global_theta = out.target_theta;
+    packet.linear_velocity_limit = out.linear_velocity_limit;
+    packet.acceleration_limit = out.acceleration_limit;
+    packet.angular_velocity_limit = out.angular_velocity_limit;
+    packet.target_global_pos[0] = command.current_pose.x;
+    packet.target_global_pos[1] = command.current_pose.y;
+    packet.terminal_velocity = 0.0f;
+    return true;
+  }
 
   void callback(const VelocityCommandsMsg & msg)
   {
@@ -478,6 +650,8 @@ private:
         continue;
       }
       RobotCommandV2 packet = createRobotPacket(command, counter_, available_ids);
+      atlas_pad_polar::Output atlas_out;
+      const bool atlas_pad_polar = applyAtlasPadPolar(packet, command, command.robot_id, atlas_out);
       RobotCommandSerializedV2 serialized_packet{};
       RobotCommandSerializedV2_serialize(&serialized_packet, &packet);
 
@@ -494,6 +668,10 @@ private:
       addOrUpdatePlanningFactor(
         command, "SenderElapsedVisionMs", std::to_string(packet.elapsed_time_ms_since_last_vision));
       addOrUpdatePlanningFactor(command, "SenderTxSequence", std::to_string(packet.tx_sequence));
+      addOrUpdatePlanningFactor(
+        command, "SenderPadPolarPhase", std::to_string(static_cast<int>(atlas_out.phase)));
+      addOrUpdatePlanningFactor(
+        command, "SenderPadPolarYaw0", formatPlanningDouble(atlas_out.yaw0));
 
       std::array<uint8_t, CommConfig::AI_CMD_V2_PACKET_SIZE> buf{};
       // 受信側（ai_cmd_v2.out）は先頭が本体の CHECK_COUNTER と一致しないデータグラムを捨てる
@@ -506,7 +684,10 @@ private:
       try {
         udp_socket_.send_to(boost::asio::buffer(buf), command_endpoints_[command.robot_id]);
         sent = true;
-        last_sent_robot_ids_.push_back(command.robot_id);
+        // PAD_POLAR 経路の機体は CM4 側の位置制御を使わないので、設定パケットは送らない
+        if (!atlas_pad_polar) {
+          last_sent_robot_ids_.push_back(command.robot_id);
+        }
         // 65535 の次は 0（uint16 の剰余）。
         if (tx_sequence_enabled_) {
           ++tx_sequences_[command.robot_id];

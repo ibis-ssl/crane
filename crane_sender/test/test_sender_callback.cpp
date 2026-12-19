@@ -15,6 +15,7 @@
 
 #include <chrono>
 #include <crane_msgs/msg/robot_commands.hpp>
+#include <crane_msgs/msg/robot_feedback_array.hpp>
 #include <crane_msgs/msg/world_model.hpp>
 #include <memory>
 #include <optional>
@@ -505,4 +506,284 @@ TEST_F(SenderCallbackTest, PositionControlConfigUnsupportedVersionIsNotSent)
   spinUntil([] { return false; }, 200ms);
 
   EXPECT_TRUE(receiveConfig(rx).empty());
+}
+
+// ---- Atlas の PAD_POLAR 経路（手動操作の流用）----
+namespace
+{
+using crane_msgs::msg::RobotFeedback;
+using crane_msgs::msg::RobotFeedbackArray;
+
+// 届いている分のデータグラムをすべて読み、最後の 1 つを返す。無ければ空
+std::vector<uint8_t> drainLast(boost::asio::ip::udp::socket & rx)
+{
+  std::vector<uint8_t> last;
+  std::array<uint8_t, 1024> buf{};
+  while (true) {
+    boost::system::error_code ec;
+    const auto n = rx.receive(boost::asio::buffer(buf), 0, ec);
+    if (ec) break;
+    last.assign(buf.begin(), buf.begin() + n);
+  }
+  return last;
+}
+
+// [CHECK_COUNTER][64B 本体] のデータグラムを本体として復号する
+RobotCommandV2 decodeDatagram(const std::vector<uint8_t> & datagram)
+{
+  RobotCommandSerializedV2 serialized{};
+  std::memcpy(serialized.data, datagram.data() + 1, sizeof(serialized.data));
+  return RobotCommandSerializedV2_deserialize(&serialized);
+}
+
+int phaseOf(const RobotCommands & sent)
+{
+  for (const auto & f : sent.robot_commands.front().planning_factors) {
+    if (f.name == "SenderPadPolarPhase") return std::stoi(f.value);
+  }
+  return -1;
+}
+}  // namespace
+
+class PadPolarTest : public SenderCallbackTest
+{
+protected:
+  // 機体 1 の帰還を流し、sender が受け取るまで少し待つ（指令の途絶判定 0.15 秒に収める）
+  void publishFeedback(uint8_t machine_type, bool status_valid, uint8_t drive_state)
+  {
+    RobotFeedbackArray array;
+    RobotFeedback fb;
+    fb.robot_id = 1;
+    fb.machine_type = machine_type;
+    fb.drive_status_valid = status_valid;
+    fb.drive_state = drive_state;
+    array.feedback.push_back(fb);
+    feedback_pub_->publish(array);
+    spinUntil([] { return false; }, 40ms);
+  }
+
+  void startPadPolar(std::vector<rclcpp::Parameter> extra)
+  {
+    startSender(false, std::move(extra));
+    feedback_pub_ = probe_->create_publisher<RobotFeedbackArray>("/robot_feedback", 10);
+    spinUntil([this] { return feedback_pub_->get_subscription_count() > 0; });
+    publishWorldModel(0ms);
+  }
+
+  static RobotCommand padPolarCommand()
+  {
+    auto cmd = command(1);
+    cmd.polar_velocity_target_mode.emplace_back();
+    cmd.polar_velocity_target_mode.front().target_velocity_r = 1.0f;
+    cmd.polar_velocity_target_mode.front().target_velocity_theta = 0.5f;
+    cmd.target_theta = 0.2f;
+    cmd.current_pose.theta = 1.0;
+    cmd.omega_limit = 3.0f;
+    cmd.kick_power = 0.5f;
+    cmd.dribble_power = 1.0f;
+    cmd.chip_enable = true;
+    cmd.local_planner_config.final_planned_max_velocity.value = 2.0;
+    return cmd;
+  }
+
+  rclcpp::Publisher<RobotFeedbackArray>::SharedPtr feedback_pub_;
+};
+
+TEST_F(PadPolarTest, IsDisabledByDefaultEvenForAtlasInReadyState)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx1(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50991));
+  rx1.non_blocking(true);
+  startPadPolar({});
+  publishFeedback(RobotFeedback::MACHINE_TYPE_4WS, true, 1);
+
+  RobotCommands msg;
+  msg.robot_commands = {padPolarCommand()};
+  const auto sent = send(msg);
+  ASSERT_TRUE(sent.has_value());
+  EXPECT_EQ(0, phaseOf(*sent));
+  spinUntil([] { return false; }, 100ms);
+  const auto datagram = drainLast(rx1);
+  ASSERT_EQ(65u, datagram.size());
+  const auto wire = decodeDatagram(datagram);
+  EXPECT_FALSE(wire.pad_polar);
+  EXPECT_FLOAT_EQ(0.5f, wire.kick_power);  // 通常経路ではキックも従来どおり
+}
+
+TEST_F(PadPolarTest, NonAtlasMachineKeepsTheNormalPathEvenWhenEnabled)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx1(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50991));
+  rx1.non_blocking(true);
+  startPadPolar({rclcpp::Parameter("atlas_pad_polar.robot_ids", std::vector<int64_t>{1})});
+  publishFeedback(RobotFeedback::MACHINE_TYPE_ORION, false, 0);
+
+  RobotCommands msg;
+  msg.robot_commands = {padPolarCommand()};
+  const auto sent = send(msg);
+  ASSERT_TRUE(sent.has_value());
+  EXPECT_EQ(0, phaseOf(*sent));
+  spinUntil([] { return false; }, 100ms);
+  const auto wire = decodeDatagram(drainLast(rx1));
+  EXPECT_FALSE(wire.pad_polar);
+}
+
+TEST_F(PadPolarTest, PrepareThenEnableThenDriveInYaw0Frame)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx1(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50991));
+  boost::asio::ip::udp::socket rx_config(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50998));
+  rx1.non_blocking(true);
+  rx_config.non_blocking(true);
+  startPadPolar({rclcpp::Parameter("atlas_pad_polar.robot_ids", std::vector<int64_t>{1})});
+
+  const auto step = [&](uint8_t drive_state) {
+    publishFeedback(RobotFeedback::MACHINE_TYPE_4WS, true, drive_state);
+    (void)drainLast(rx1);
+    RobotCommands msg;
+    msg.robot_commands = {padPolarCommand()};
+    const auto sent = send(msg);
+    EXPECT_TRUE(sent.has_value());
+    spinUntil([] { return false; }, 30ms);
+    const auto datagram = drainLast(rx1);
+    EXPECT_EQ(65u, datagram.size());
+    return std::make_pair(sent.value_or(RobotCommands{}), decodeDatagram(datagram));
+  };
+
+  // 待機中: 停止付きの準備。キック・ドリブル・チップは 0 で、上限は受理範囲
+  auto [sent0, wire0] = step(0);
+  EXPECT_EQ(1, phaseOf(sent0));
+  EXPECT_TRUE(wire0.pad_polar);
+  EXPECT_TRUE(wire0.stop_emergency);
+  EXPECT_EQ(FOUR_WHEEL_STEERING_TARGET_MODE, wire0.control_mode);  // 既定は Mode 5 A1
+  EXPECT_FLOAT_EQ(0.0f, wire0.kick_power);
+  EXPECT_FLOAT_EQ(0.0f, wire0.dribble_power);
+  EXPECT_FALSE(wire0.enable_chip);
+  EXPECT_FALSE(wire0.sequence_valid);
+  EXPECT_FALSE(wire0.path_valid);
+
+  // 準備完了: 非停止・速度 0（yaw0 = 1.0 を記録）
+  auto [sent1, wire1] = step(1);
+  EXPECT_EQ(2, phaseOf(sent1));
+  EXPECT_TRUE(wire1.pad_polar);
+  EXPECT_FALSE(wire1.stop_emergency);
+  EXPECT_NEAR(0.0f, wire1.mode_args.polar_velocity.target_global_velocity_r, 0.01);
+
+  // 操作中: 速度は上限内で、方向と方位は yaw0 を引いた値
+  auto [sent2, wire2] = step(2);
+  EXPECT_EQ(3, phaseOf(sent2));
+  EXPECT_TRUE(wire2.pad_polar);
+  EXPECT_FALSE(wire2.stop_emergency);
+  EXPECT_NEAR(1.0f, wire2.mode_args.polar_velocity.target_global_velocity_r, 0.01);
+  EXPECT_NEAR(0.5f - 1.0f, wire2.mode_args.polar_velocity.target_global_velocity_theta, 0.01);
+  EXPECT_NEAR(0.2f - 1.0f, wire2.target_global_theta, 0.01);
+  EXPECT_NEAR(2.0f, wire2.linear_velocity_limit, 0.01);
+  EXPECT_NEAR(3.0f, wire2.angular_velocity_limit, 0.01);
+  EXPECT_GE(wire2.acceleration_limit, 0.1f);
+  EXPECT_FLOAT_EQ(0.0f, wire2.kick_power);
+
+  // 停止要求が来たら、停止付きの準備へ戻る
+  publishFeedback(RobotFeedback::MACHINE_TYPE_4WS, true, 2);
+  (void)drainLast(rx1);
+  auto stop_cmd = padPolarCommand();
+  stop_cmd.stop_flag = true;
+  RobotCommands stop_msg;
+  stop_msg.robot_commands = {stop_cmd};
+  const auto stop_sent = send(stop_msg);
+  ASSERT_TRUE(stop_sent.has_value());
+  spinUntil([] { return false; }, 30ms);
+  const auto stop_wire = decodeDatagram(drainLast(rx1));
+  EXPECT_EQ(1, phaseOf(*stop_sent));
+  EXPECT_TRUE(stop_wire.stop_emergency);
+  EXPECT_NEAR(0.0f, stop_wire.mode_args.polar_velocity.target_global_velocity_r, 0.01);
+
+  // PAD_POLAR 経路の機体へは、CM4 の位置制御設定パケットを送らない
+  spinUntil([] { return false; }, 200ms);
+  EXPECT_TRUE(receiveConfig(rx_config).empty());
+}
+
+TEST_F(PadPolarTest, PositionCommandIsNeverSentAsPositionModeToAtlas)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx1(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50991));
+  rx1.non_blocking(true);
+  startPadPolar({rclcpp::Parameter("atlas_pad_polar.robot_ids", std::vector<int64_t>{1})});
+  publishFeedback(RobotFeedback::MACHINE_TYPE_4WS, true, 2);
+
+  auto cmd = padPolarCommand();
+  cmd.control_mode = RobotCommand::POSITION_TARGET_MODE;
+  cmd.position_target_mode.emplace_back();
+  RobotCommands msg;
+  msg.robot_commands = {cmd};
+  const auto sent = send(msg);
+  ASSERT_TRUE(sent.has_value());
+  spinUntil([] { return false; }, 100ms);
+  const auto wire = decodeDatagram(drainLast(rx1));
+  // 操作中の状態でも、位置指令は速度に変換できないので、停止付きの極座標（mode 5 A1）にする。
+  // mode 4 は送らない
+  EXPECT_EQ(FOUR_WHEEL_STEERING_TARGET_MODE, wire.control_mode);
+  EXPECT_TRUE(wire.pad_polar);
+  EXPECT_TRUE(wire.stop_emergency);
+}
+
+TEST_F(PadPolarTest, Mode5A1CarriesSpecFieldsWithGuiDefaults)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx1(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50991));
+  rx1.non_blocking(true);
+  startPadPolar({rclcpp::Parameter("atlas_pad_polar.robot_ids", std::vector<int64_t>{1})});
+  publishFeedback(RobotFeedback::MACHINE_TYPE_4WS, true, 0);
+
+  RobotCommands msg;
+  msg.robot_commands = {padPolarCommand()};
+  ASSERT_TRUE(send(msg).has_value());
+  spinUntil([] { return false; }, 100ms);
+  const auto datagram = drainLast(rx1);
+  ASSERT_EQ(65u, datagram.size());
+  const uint8_t * body = datagram.data() + 1;
+  EXPECT_EQ(5, body[CONTROL_MODE]);
+  EXPECT_EQ('A', body[28]);
+  EXPECT_EQ('1', body[29]);
+  EXPECT_EQ(255, body[30]);         // 機動性 1.0
+  EXPECT_EQ(153, body[31]);         // 方位優先度 0.6 = 153/255
+  for (size_t i = 0; i < 4; ++i) {  // 基準角 0 rad
+    EXPECT_EQ(0x7F, body[32 + 2 * i]);
+    EXPECT_EQ(0xFF, body[33 + 2 * i]);
+  }
+  EXPECT_EQ(1, body[40]);  // 方式 1: SBC が基準角を計算
+  EXPECT_EQ(0, body[41]);
+  EXPECT_EQ(150, body[42]);  // 反転許可速度 150 mm/s
+  EXPECT_EQ(20, body[43]);   // 先読み 20 ms
+  for (size_t i = 44; i <= 63; ++i) {
+    EXPECT_EQ(0, body[i]) << "byte " << i;  // 予約・連番領域は 0
+  }
+  EXPECT_NE(0, body[FLAGS] & (1 << PAD_POLAR));  // PAD_POLAR は 1
+  EXPECT_EQ(0, body[FLAGS] & 0xC0);              // bit 6・7（経路・連番）は 0
+}
+
+TEST_F(PadPolarTest, Mode3CanBeSelectedAndA1ValuesAreConfigurable)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx1(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50991));
+  rx1.non_blocking(true);
+  startPadPolar(
+    {rclcpp::Parameter("atlas_pad_polar.robot_ids", std::vector<int64_t>{1}),
+     rclcpp::Parameter("atlas_pad_polar.mode", 3)});
+  publishFeedback(RobotFeedback::MACHINE_TYPE_4WS, true, 0);
+
+  RobotCommands msg;
+  msg.robot_commands = {padPolarCommand()};
+  ASSERT_TRUE(send(msg).has_value());
+  spinUntil([] { return false; }, 100ms);
+  auto wire = decodeDatagram(drainLast(rx1));
+  EXPECT_EQ(POLAR_VELOCITY_TARGET_MODE, wire.control_mode);
+  EXPECT_TRUE(wire.pad_polar);
+  EXPECT_TRUE(wire.stop_emergency);
 }
