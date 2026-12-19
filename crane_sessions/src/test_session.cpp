@@ -85,12 +85,22 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
     command->setTargetTheta(wp.theta.value());
   }
 
-  // 目標位置に到達したら待機開始
-  if (command->getTargetDistance() < 0.05 && not sleep_until.has_value()) {
+  // 目標位置に到達し、ほぼ止まったら待機開始。到着の瞬間に速度が残っているのに待機へ入ると、
+  // 速度0（stopHere）が1周期で指令され、急停止になる。止まるまでは計画（RVO2）の減速に任せる
+  constexpr double ARRIVAL_SPEED_THRESHOLD = 0.1;  // [m/s]
+  const double current_speed = world_model->getOurRobot(robot_id.id)->vel.linear.norm();
+  if (
+    command->getTargetDistance() < 0.05 && current_speed < ARRIVAL_SPEED_THRESHOLD &&
+    not sleep_until.has_value()) {
     RCLCPP_INFO(
       rclcpp::get_logger("TestSession"), "Arrived at waypoint[%zu], sleeping for %.1f sec",
       current_index, default_sleep_sec);
     sleep_until = now + rclcpp::Duration::from_seconds(default_sleep_sec);
+  }
+  // 待機中は厳密に速度0（現在位置を目標にして停止）を送る。目標付近で微小な速度指令が残ると、
+  // Atlas の操舵の巻き戻し（速度指令ゼロが一定時間続くことが条件）が働かず、操舵が巻き込まれる
+  if (sleep_until.has_value()) {
+    command->stopHere();
   }
   robot_commands.emplace_back(command->getMsg());
 
