@@ -342,6 +342,13 @@ inline auto decodeCommonPacket(const std::vector<char> & buf, rclcpp::Time stamp
   return feedback;
 }
 
+// Atlas の帰還を制御用の集計へ渡してよいか。姿勢（yaw）が有限であることだけを求める。
+// 位置・オドメトリ速度は現行のAtlasでは常にNaNなので条件にしない。Orion は常に渡す。
+inline bool isUsableAtlasFeedback(MachineType machine, const RobotFeedback & feedback)
+{
+  return machine != MachineType::Atlas || std::isfinite(feedback.yaw_angle);
+}
+
 // validatePacket が受理したパケットに対して使用する。
 inline auto decodePacket(const std::vector<char> & buf, rclcpp::Time stamp) -> RobotFeedback
 {
@@ -436,6 +443,9 @@ struct DriveStatusEvaluation
 {
   bool valid = false;
   bool ai_drive_allowed = false;
+  // 照合済みの駆動状態の生値（byte 6、specs common/drive_status.md）。valid が false のときは 0。
+  // 0 は有効値「待機」と区別できないので、必ず valid と併せて読むこと。
+  uint8_t state = 0;
 };
 
 // 共通帰還（128B）と Atlas 駆動状態通知（8B）を周期番号・指令エコーで照合する。
@@ -465,7 +475,7 @@ public:
     if (!matched_ || !isFresh(matched_->status_stamp, now)) {
       return {};
     }
-    return {true, matched_->state == DRIVE_STATUS_STATE_AI_ALLOWED};
+    return {true, matched_->state == DRIVE_STATUS_STATE_AI_ALLOWED, matched_->state};
   }
 
   void reset()
