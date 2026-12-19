@@ -198,7 +198,12 @@ public:
       const auto ids =
         crane::get_or_declare_parameter(*this, "atlas_pad_polar.robot_ids", std::vector<int64_t>{});
       for (const auto id : ids) {
-        if (id >= 0 && id < CommConfig::AI_CMD_V2_ROBOT_NUM) {
+        // 負の値は「対象なし」の目印。空配列は launch の引数から渡すと型が決まらず
+        // 宣言に失敗するため、launch の既定は [-1] にしてある
+        if (id < 0) {
+          continue;
+        }
+        if (id < CommConfig::AI_CMD_V2_ROBOT_NUM) {
           atlas_pad_polar_enabled_[static_cast<size_t>(id)] = true;
           RCLCPP_WARN(
             get_logger(),
