@@ -75,6 +75,8 @@ ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph r
 
 終了時は Crane、Duck の順に Ctrl+C で止め、Crane のリポジトリで `./scripts/docker-dev.sh sim down` を実行します。
 
+通常の Docker 起動で ER-Force と Duck を切り替える場合は、[`docker/dev/docker-compose.yaml` の `services` 先頭](../docker/dev/docker-compose.yaml)で構成を1つ選びます。[選択肢と配信先](network.md)を参照してください。手動モードでは、ホストの Duck を起動するためにこの切り替えは不要です。
+
 ## 4. 実機に切り替える
 
 試走をすべて終了し、[ネットワーク手順](network.md#実機へ切り替える)に従い、Crane のリポジトリ直下で `sudo ./scripts/restore-real-network.sh` を実行します。`sim:=false` だけでは試走用の隔離は解除されません。
@@ -87,17 +89,20 @@ ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph r
 | Referee → Crane | `224.5.23.1:11003` | `224.5.23.1:10003` |
 | Tracker → Crane | `224.5.23.2:11010` | `224.5.23.2:11010` |
 
-- **会場の Tracker を使う場合**：ローカルの Duck は起動しません。会場の Vision・Tracker・Game Controller を使うなら、この手順の Docker サービスも不要です。
-- **専用 LAN でソース版の Duck を使う場合**：Vision と Referee は実機側を利用し、`11010` へ配信するトラッカーが Duck だけになることを確認します。会場のアドレス・ポート・ネットワークインターフェースが表と合う場合は、Duck のリポジトリで次のように起動します。
+### Crane が受け取るトラッカーを指定する
+
+Crane の標準起動は、トラッカー名を引数に取りません。[`crane.launch.xml`](../crane_bringup/launch/crane.launch.xml) が `224.5.23.2:11010` を受信するため、**使うトラッカーだけをこの宛先へ配信**させます。同じ宛先に複数のトラッカーを配信しないでください。
+
+実機でソース版の Duck を使う場合は、専用 LAN で既存の `11010` の送信元が止まっていることを確認します。Vision と Referee は上の表の実機設定を使います。Duck の既定の出力ポートは `10010` なので、`Tracker__Profiles__default__Publish__Port` で `11010` を指定します。
 
 ```bash
 cd ~/Duck
 Tracker__Profiles__default__Publish__Port=11010 \
-  dotnet run --project Tracker/Tracker.RuntimeHost -c Release --no-launch-profile -- \
-  --profile default --VisionReceiver:Port=10006
+	dotnet run --project Tracker/Tracker.RuntimeHost -c Release --no-launch-profile -- \
+	--profile default --VisionReceiver:Port=10006
 ```
 
-Duck 単体の `default` プロファイルは `10010` に配信するため、このコマンドでは Crane に合わせて `11010` を指定しています。
+### Crane を実機モードで起動する
 
 [試合チェック](match.md)に従い、担当者と停止手順・チーム色・サイド・機体番号を確認し、会場側を `HALT` にしてから Crane を起動します。
 
