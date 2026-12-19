@@ -150,20 +150,19 @@ if [[ $MANUAL_TRACKER == true ]]; then
     fi
 
     # サービス名や別構成を渡せると、トラッカー除外を保証できない。
-    if ((${#DOCKER_ARGS[@]} == 0)) || [[ ${#DOCKER_ARGS[@]} == 1 && ${DOCKER_ARGS[0]} == up ]]; then
-        DOCKER_ARGS=(up)
-    elif [[ ${#DOCKER_ARGS[@]} == 1 && (${DOCKER_ARGS[0]} == -d || ${DOCKER_ARGS[0]} == --detach) ]] ||
-        [[ ${#DOCKER_ARGS[@]} == 2 && ${DOCKER_ARGS[0]} == up && (${DOCKER_ARGS[1]} == -d || ${DOCKER_ARGS[1]} == --detach) ]]; then
-        DOCKER_ARGS=(up -d)
-    else
+    if [[ ${DOCKER_ARGS[0]:-} == up ]]; then
+        DOCKER_ARGS=("${DOCKER_ARGS[@]:1}")
+    fi
+    if ((${#DOCKER_ARGS[@]} > 1)) || [[ -n ${DOCKER_ARGS[0]+set} && ${DOCKER_ARGS[0]} != -d && ${DOCKER_ARGS[0]} != --detach ]]; then
         echo "使い方: ./scripts/docker-dev.sh sim --manual-tracker up [-d]" >&2
         exit 2
     fi
+    DOCKER_ARGS=(up "${DOCKER_ARGS[@]}")
 
     export TRACKER_PORT=11010 DUCK_AUTOREF_PORT=11010
-    running_services=$("${compose[@]}" ps --services) || exit 1
+    running_services=$("${compose[@]}" ps --all --status running --status restarting --status paused --services) || exit 1
     if grep -xEq 'duck-tracker|autoref-erforce' <<<"$running_services"; then
-        echo "既存のトラッカーを停止してから再実行してください: ./scripts/docker-dev.sh sim down" >&2
+        echo "既存のトラッカーを停止してから再実行してください。./scripts/docker-dev.sh sim ps --all で確認し、対象だけを docker stop <コンテナ名> で停止します。" >&2
         exit 1
     fi
 
