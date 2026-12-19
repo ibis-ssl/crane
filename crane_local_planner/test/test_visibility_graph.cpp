@@ -201,6 +201,68 @@ TEST(VisibilityGraphTest, TrimPathFromCurrentInsertsProjectionAndDropsPassedWayp
   EXPECT_TRUE(trimPathFromCurrent(Point(0.0, 0.0), {Point(0.0, 0.0)}).empty());
 }
 
+TEST(VisibilityGraphTest, IsLeadingStubDetectsProjectionBehindRobot)
+{
+  // 2026-12-19 の実機ログ: 機体 (0.91, 0.59)、頂点 1 は背後の (0.96, 0.61)、
+  // 頂点 2 は角 (0.74, 0.40)
+  EXPECT_TRUE(isLeadingStub({Point(0.91, 0.59), Point(0.96, 0.61), Point(0.74, 0.40)}));
+  // 過去の始点が背後へ連なる場合（機体 (0.47,-0.50)、背後に 2 点、その先が角 (0.74, 0.40)）。
+  // 先頭の頂点 1 から順に突起と判定され、除いた後も次の頂点 1 が突起と判定される
+  const std::vector<Point> trail{
+    Point(0.47, -0.50), Point(0.45, -0.54), Point(0.42, -0.59), Point(0.74, 0.40)};
+  EXPECT_TRUE(isLeadingStub(trail));
+  // 2026-12-19 の走行で出た、約 0.25 m 背後まで連なる足跡（4 点）。先頭の頂点 1 から順に突起
+  const std::vector<Point> long_trail{Point(0.54, -0.40), Point(0.51, -0.46), Point(0.47, -0.51),
+                                      Point(0.44, -0.56), Point(0.74, 0.40),  Point(1.0, 0.65)};
+  EXPECT_TRUE(isLeadingStub(long_trail));
+  EXPECT_TRUE(
+    isLeadingStub({long_trail[0], long_trail[2], long_trail[3], long_trail[4], long_trail[5]}));
+  EXPECT_TRUE(isLeadingStub({long_trail[0], long_trail[3], long_trail[4], long_trail[5]}));
+  EXPECT_FALSE(isLeadingStub({long_trail[0], long_trail[4], long_trail[5]}));
+  EXPECT_TRUE(isLeadingStub({trail[0], trail[2], trail[3]}));
+  EXPECT_FALSE(isLeadingStub({trail[0], trail[3]}));
+  // 進行方向にある通常の頂点 1 は突起ではない
+  EXPECT_FALSE(isLeadingStub({Point(0.0, 0.0), Point(0.1, 0.0), Point(1.0, 0.0)}));
+  // 直角に折れる（内積 0）角は突起としない
+  EXPECT_FALSE(isLeadingStub({Point(0.0, 0.0), Point(0.1, 0.0), Point(0.1, 1.0)}));
+  // 十分離れた頂点が逆向きに折れる場合（折り返し経路）は突起ではない
+  EXPECT_FALSE(isLeadingStub({Point(0.0, 0.0), Point(1.5, 0.0), Point(0.0, 0.13)}));
+}
+
+TEST(VisibilityGraphTest, RemoveProjectionPointDropsOnlySyntheticVertex)
+{
+  using crane::visibility_graph::removeProjectionPoint;
+  using crane::visibility_graph::trimPathFromCurrent;
+  const std::vector<Point> original{Point(0.74, 0.31), Point(0.74, 0.40), Point(1.0, 0.65)};
+  // 機体が経路から少しずれて進むと射影点が頂点 1 に入る。これは本物の頂点ではない
+  const auto trimmed = trimPathFromCurrent(Point(0.75, 0.34), original);
+  ASSERT_EQ(trimmed.size(), 4u);
+  const auto stored = removeProjectionPoint(trimmed, original);
+  ASSERT_EQ(stored.size(), 3u);
+  EXPECT_NEAR(stored[1].x(), 0.74, 1e-9);
+  EXPECT_NEAR(stored[1].y(), 0.40, 1e-9);
+  // 本物の頂点が頂点 1 のとき（射影点なし）は何も除かない
+  const std::vector<Point> no_projection{Point(0.74, 0.31), Point(0.74, 0.40), Point(1.0, 0.65)};
+  EXPECT_EQ(removeProjectionPoint(no_projection, original).size(), 3u);
+}
+
+TEST(VisibilityGraphTest, StoredPathDoesNotAccumulateProjectionPoints)
+{
+  using crane::visibility_graph::removeProjectionPoint;
+  using crane::visibility_graph::trimPathFromCurrent;
+  // 機体が経路上を前後しても、保存経路へ射影点・過去の始点が積み重ならない
+  std::vector<Point> stored{Point(0.74, 0.31), Point(0.74, 0.40), Point(1.0, 0.65)};
+  const std::vector<Point> positions{
+    Point(0.75, 0.34), Point(0.75, 0.33), Point(0.75, 0.34), Point(0.76, 0.35), Point(0.75, 0.34)};
+  for (const auto & pos : positions) {
+    auto retained = trimPathFromCurrent(pos, stored);
+    retained.front() = pos;
+    stored = removeProjectionPoint(retained, stored);
+    EXPECT_LE(stored.size(), 3u);
+    EXPECT_NEAR(stored[1].y(), 0.40, 1e-9);
+  }
+}
+
 TEST(VisibilityGraphTest, DistanceToPathUsesNearestClampedSegment)
 {
   const std::vector<Point> path{Point(0.0, 0.0), Point(1.0, 0.0), Point(1.0, 1.0)};
@@ -380,6 +442,65 @@ TEST(VisibilityGraphTest, ComputeCornerLimitedSpeedSlowsBeforeSharpCorner)
   const std::vector<Point> hairpin{Point(0.0, 0.0), Point(1.0, 0.0), Point(0.0, 0.05)};
   const double hairpin_at_corner = computeCornerLimitedSpeed(hairpin, 1.0, 1.2, 1.3, 0.10, 5.0);
   EXPECT_NEAR(hairpin_at_corner, 0.0, 0.05);
+}
+
+TEST(VisibilityGraphTest, GenerationIgnoresProjectionKeptByVisibility)
+{
+  // 実機 bag（fast_on1）の頂点列: 機体の真横の射影点 (0.74, y) が頂点 1 に残る
+  const Point corner(0.74, 0.40);
+  const Point goal(1.0, 0.65);
+  std::vector<Point> previous;
+  int advances = 0;
+  for (double y : {0.07, 0.11, 0.13, 0.19, 0.22, 0.25, 0.29}) {
+    const std::vector<Point> tx{Point(0.76, y), Point(0.74, y), corner, goal};
+    const auto g = generationVertices(tx, true);
+    ASSERT_EQ(g.size(), 1U);
+    if (shouldAdvanceGeneration(g, previous)) {
+      ++advances;
+    }
+    previous = g;
+  }
+  EXPECT_EQ(advances, 1);  // 初回（直線→迂回）のみ
+
+  // 射影点を除いた形でも、機体近傍 (5cm 以内) の頂点 1 でも結果は同じ
+  EXPECT_EQ(
+    generationVertices({Point(0.75, 0.27), Point(0.74, 0.27), corner, goal}, false).size(), 1U);
+  EXPECT_FALSE(shouldAdvanceGeneration(
+    generationVertices({Point(0.75, 0.27), Point(0.74, 0.27), corner, goal}, false),
+    generationVertices({Point(0.74, 0.25), corner, goal}, false)));
+}
+
+TEST(VisibilityGraphTest, GenerationAdvancesWhenRealVertexMoves)
+{
+  const std::vector<Point> prev{Point(0.74, 0.40)};
+  // 本物の頂点が 2cm 以上動いたら進める（射影点の有無に依らない）
+  EXPECT_TRUE(shouldAdvanceGeneration(
+    generationVertices(
+      {Point(0.77, 0.38), Point(0.74, 0.38), Point(0.77, 0.40), Point(1.0, 0.65)}, true),
+    prev));
+  // 同じ頂点なら進めない。先頭通過による除去・終点側の追加は許容
+  EXPECT_FALSE(shouldAdvanceGeneration(prev, prev));
+  EXPECT_FALSE(shouldAdvanceGeneration({}, prev));
+  // 直線→迂回は進める
+  EXPECT_TRUE(shouldAdvanceGeneration(prev, {}));
+  // 本物の頂点は頂点 1 でも射影扱いにしない（フラグなし・機体から遠い）
+  EXPECT_EQ(
+    generationVertices({Point(0.5, -0.65), Point(0.74, 0.40), Point(1.0, 0.65)}, false).size(), 1U);
+}
+
+TEST(VisibilityGraphTest, ProjectionRemovalCanBreakVisibility)
+{
+  // 射影点経由では見通せるが、射影点を削って機体から次の頂点へ短絡すると障害物に当たる経路。
+  // 保持経路の保存では、この場合に射影点を削ってはならない（planner の storeRetained が判定する）
+  VisibilityGraph graph;
+  const std::vector<Obstacle> obstacles = {Obstacle::makeCircle(Point(0.0, 0.0), 0.3)};
+  const std::vector<Point> original{Point(-0.4, 0.8), Point(0.5, 0.0), Point(1.0, 0.0)};
+  const std::vector<Point> trimmed{
+    Point(-0.4, 0.5), Point(0.0, 0.5), Point(0.5, 0.0), Point(1.0, 0.0)};
+  EXPECT_TRUE(graph.isPathVisible(trimmed, obstacles));
+  const auto removed = removeProjectionPoint(trimmed, original);
+  ASSERT_EQ(removed.size(), 3U);
+  EXPECT_FALSE(graph.isPathVisible({removed[0], removed[1]}, obstacles));
 }
 
 }  // namespace crane::visibility_graph
