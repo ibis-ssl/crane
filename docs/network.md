@@ -174,6 +174,57 @@ ros2 bag play --rate 10 <bag>
 
 `/position_control_config` は version 3 の追加項目（`lateral_acceleration`・`path_deceleration`・`lookahead_distance`）を足したため、型の形が変わっています。この変更より前に記録した bag のこのトピックは、新しいビルドでは読み出せません。旧 bag のゲイン履歴は、記録時のブランチのビルドで読んでください。
 
+## Atlas（4WS）の手動操作経路（実験的）
+
+Atlas は通常の AI 走行（mode 4、AI 駆動許可）に未対応で、Main が AI 駆動許可（0x80）を出しません（[駆動状態通知](https://github.com/ibis-ssl/specs/blob/main/common/drive_status.md)、[拡張制御モード](https://github.com/ibis-ssl/specs/blob/main/common/control_modes.md)）。代わりに、手動操作用の `PAD_POLAR` 付きの極座標指令を crane から送る経路があります。既定は Mode 5 の極座標 A1（[Atlas 極座標 A1](https://github.com/ibis-ssl/specs/blob/main/common/control_modes.md)）で、パラメータで Mode 3 に切り替えられます。**仕様上の PAD_POLAR は手動操作用で、通常の AI 指令では 0 にします**（[極座標手動操作](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md#atlasの極座標手動操作)、[停止判定](https://github.com/ibis-ssl/specs/blob/main/common/safety_stop.md#atlasの極座標手動操作)）。この経路は手動操作の流用で、ベンチ試験用です。競技では使わず、AI 用の駆動許可が実装されたら置き換えます。実装は [atlas_pad_polar.hpp](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/include/crane_sender/atlas_pad_polar.hpp) と [ibis_sender_node.cpp](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/src/ibis_sender_node.cpp) です。
+
+### 有効にする条件
+
+- `ibis_sender_node` のパラメータ `atlas_pad_polar.robot_ids`（機体番号の配列、既定は空）に、対象の機体を指定します。起動時にだけ読むので、稼働中の変更はできません。現行の `crane.launch.xml` は、このパラメータを渡す引数を持ちません。
+- 対象でも、`/robot_feedback` で 4WS と判別できるまでは通常の送信経路のままです。Orion や機種不明の機体は、対象に指定しても通常経路です。
+- 送るモードは `atlas_pad_polar.mode`（5 が既定、3 も選べる）で決めます。Mode 5 A1 の次の値もパラメータで変えられます。既定は Orion_CM4 の参照 GUI と同じです。範囲外の値は仕様の範囲に丸めます。
+
+  | パラメータ | 既定 | 意味 |
+  |---|---|---|
+  | `atlas_pad_polar.agility` | 1.0 | 機動性（0〜1） |
+  | `atlas_pad_polar.yaw_priority` | 0.6 | 方位優先度（0〜1） |
+  | `atlas_pad_polar.reversal_speed_mm_s` | 150 | 駆動反転を許す速度の上限（0〜500 mm/s） |
+  | `atlas_pad_polar.lookahead_ms` | 20 | 並進方向の先読み（0〜80 ms） |
+
+- プランナーは `rvo2`（速度指令）にします。`visibility_graph` の位置指令（mode 4）は Atlas では速度に変換できないので、停止付きの指令になります。
+- 機体側の条件は次のとおりです。条件は crane から確認できず、満たさなければ走りません。
+  - SW7 を 0〜2 にし、全輪を浮かせて固定する。
+  - 操舵初期校正を済ませる。crane は校正指令（STEER_INIT）を送りません。校正が済むと、駆動状態通知の操舵範囲が全軸で有効になります。
+  - 非常停止を押せる状態にする。手順の正本は [4WS_MainFW の atlas_bringup.md](https://github.com/ibis-ssl/4WS_MainFW/blob/main/doc/atlas_bringup.md#j13で極座標手動操作)。
+
+### 送る内容
+
+`PAD_POLAR` の指令は、Mode 5 A1（または Mode 3）で FLAGS を `PAD_POLAR`・Vision 有効・`STOP_EMERGENCY` に限ります。したがって**この経路ではキック・ドリブル・チップを使えません**（0 にします）。経路・連番の bit 6・7 も 0 です。位置制御設定パケット（12350）は、この経路の機体には送りません。
+
+Mode 5 A1 では、操舵の方式を 1（SBC が基準角を計算）にし、基準角は 4 輪とも 0 rad で送ります。A1 の byte 配置は [crane_sender の robot_packet.h](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/include/crane_sender/robot_packet.h) と仕様を参照してください。方式 1 は、操舵範囲が全軸で有効かつ 40 ms 以内に更新されていることを求めます。満たさないと、非停止の指令が通常の停止に変わります。0番機の Radxa は Mode 5 A1 を受け付けました。
+
+準備から走行までの流れは、駆動状態通知（`/robot_feedback` の `drive_state`）で進めます。
+
+1. 停止付き（`STOP_EMERGENCY`）の準備指令を送る。
+2. 状態が 1（手動操作の準備完了）になったら、非停止・速度 0 に切り替え、そのときの機体向き（Vision の姿勢）を床座標の基準 `yaw0` として記録する。
+3. 状態が 2（操作中）になったら、速度と目標方位を `yaw0` 基準に変換して送る。
+
+Atlas の手動操作は、駆動許可時の機体前方を +X とする床座標で動き、Vision の補正を反映しません。crane の指令はフィールド座標なので、方向と方位から `yaw0` を引いて渡します。ジャイロのドリフトは補正されません。
+
+停止要求、位置指令、非有限値、駆動状態の変化、指令の途絶（0.15 秒）、有効化の遅れ（0.5 秒）のいずれでも、停止付きの準備からやり直します。速度・加速度・角速度の上限は、仕様の受理範囲（0.01〜5 m/s、0.1〜20 m/s²、0.1〜10 rad/s）に収めます。**範囲外（0 を含む）の値は指令ごと拒否され、操作中に進みません。**
+
+### Atlas の位置・オドメトリ速度は NaN
+
+現行の Atlas は、帰還の位置とオドメトリ速度が常に NaN です（[フィードバックパケット](https://github.com/ibis-ssl/specs/blob/main/common/feedback_packet.md)）。`robot_receiver_node` は、姿勢（yaw）が有限なら位置が NaN でも `/robot_feedback` に配信します。位置は NaN のまま出るので、使う側で有限判定をします。この配信がないと、機体種別と駆動状態が届かず、この経路は準備に入りません。
+
+### 通信品質
+
+Main は、有効な指令の更新が 100 ms 途絶えると停止を要求します。無線の遅延が数百 ms ばらつくと、準備完了が保持されず、操作中に入りません（Wi‑Fi の省電力などが原因になります）。試験前に機体への ping の平均と最大を確認してください。50 Hz で送ったとき、平均数 ms の環境では準備から操作中まで進みました。0番機では、Mode 3 と Mode 5 A1 のどちらも、全輪を浮かせて 0.1 m/s・3 秒の前進が動きました（ステア反転を伴う動きは未確認）。無線では、マルチキャストの負荷と AP の DTIM が遅延の原因になります。対策は Orion_CM4 の `docs` の無線の項を参照してください。
+
+### 記録
+
+`/sent_robot_commands` の `planning_factors` に、`SenderPadPolarPhase`（0: 通常経路、1: 準備、2: 有効化待ち、3: 走行）と `SenderPadPolarYaw0` が残ります。`/robot_feedback` に `drive_state`（駆動状態の生値）と `drive_status_valid` があります。0 は有効な「待機」でもあるので、必ず `drive_status_valid` と併せて読みます。`RobotFeedback` の型が変わったため、この追加より前に記録した bag の `/robot_feedback` は、新しいビルドでは読み出せません。
+
 ## 動かないとき
 
 [診断](diagnostics.md)を確認し、Craneの指令生成、UDP送信、CM4の受信・UART中継、G474の解釈、フィードバックの順に切り分けます。届いているのに動作が違う場合は、モード・座標・単位・パケット互換性を確認します。
