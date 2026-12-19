@@ -1,6 +1,6 @@
 # Ubuntu 24.04 で Crane と Duck をソースから開発する
 
-**おすすめは、Crane をホストの ROS 2 で動かし、Duck は手元のソースからビルドした Docker イメージで動かす構成です。** シミュレーター、Game Controller、CM4 シミュレーターは Crane の既存 Compose を使います。FA780 や Docker Desktop は不要です。
+**おすすめは、Crane をホストの ROS 2 で動かし、Duck は手元のソースからビルドした Docker イメージで動かす構成です。** シミュレーター、Game Controller、CM4 シミュレーターは Crane の既存 Compose を使います。Windows ホストや Docker Desktop は不要です。
 
 ```text
 シミュレーター
@@ -43,7 +43,7 @@ docker build -f Tracker/Tracker.RuntimeHost/Dockerfile.source \
   --build-arg DUCK_REVISION="$revision" -t "duck-tracker:$revision" .
 ```
 
-Duck の単体テストだけなら、[.NET 10 SDK](https://learn.microsoft.com/en-us/dotnet/core/install/linux-ubuntu-install#ubuntu-2404) を入れ、リポジトリ直下で `dotnet test Tracker/Tracker.Tests/Tracker.Tests.csproj` を実行します。[Duck の開発手順](https://github.com/ibis-ssl/Duck#開発とテスト)
+Duck の単体テストだけなら、[.NET 10 SDK](https://learn.microsoft.com/en-us/dotnet/core/install/linux-ubuntu-install#ubuntu-2404) を入れます。開発用シミュレーションを停止してから、Duck リポジトリ直下で `dotnet test Tracker/Tracker.Tests/Tracker.Tests.csproj` を実行します。[Duck の開発手順](https://github.com/ibis-ssl/Duck#開発とテスト)
 
 ## 3. 両方の変更を同じシミュレーションで試す
 
@@ -60,7 +60,7 @@ docker inspect crane-duck-tracker --format '{{.Config.Image}}'
 
 表示が `duck-tracker:<手元のコミットID>` なら、公開イメージではなくローカルビルドが選ばれています。起動スクリプトはシミュレーションのマルチキャストをホスト内に隔離します。Compose を直接起動してこの手順を飛ばさないでください。[Crane の通信・トラッカー切替手順](network.md#トラッカーの選択と録画)
 
-1. 別のターミナルで、ビルドした Crane を起動します。
+4. 別のターミナルで、ビルドした Crane を起動します。
 
 ```bash
 cd ~/ibis_ws
@@ -69,7 +69,7 @@ source install/local_setup.bash
 ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph record:=false
 ```
 
-1. `ros2 topic echo /world_model` で `delay_checkpoints` の `tracker_udp_received` と `tracker_parsed` が更新されることを確認します。**フィールドに座標が出るだけでは合格にしません。** Vision の代替表示でも座標が出るためです。終了は Crane を Ctrl+C で止め、Crane リポジトリで `./scripts/docker-dev.sh sim down`。試走中は **11010 への追跡結果の送信元を Duck 1つ**にします。
+5. `ros2 topic echo /world_model` で `delay_checkpoints` の `tracker_udp_received` と `tracker_parsed` が更新されることを確認します。**フィールドに座標が出るだけでは合格にしません。** Vision の代替表示でも座標が出るためです。終了は Crane を Ctrl+C で止め、Crane リポジトリで `./scripts/docker-dev.sh sim down`。試走中は **11010 への追跡結果の送信元を Duck 1つ**にします。
 
 ## 4. 実機に切り替える
 
@@ -81,7 +81,7 @@ ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph r
 | Referee → Crane | `224.5.23.1:11003` | `224.5.23.1:10003` |
 | Tracker → Crane | `224.5.23.2:11010` | `224.5.23.2:11010` |
 
-実機のアドレス・ポート・インターフェースは会場側と照合してください。Drone など別用途ではなく、Crane のロボットサッカー用の構成です。
+実機のアドレス・ポート・インターフェースは会場側と照合してください。
 
 ### 専用 LAN で手元の Duck を使う
 
