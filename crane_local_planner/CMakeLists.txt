@@ -60,6 +60,9 @@ if(BUILD_TESTING)
   ament_auto_add_gtest(test_penalty_avoidance_helper test/test_penalty_avoidance_helper.cpp)
   target_include_directories(test_penalty_avoidance_helper PUBLIC include)
   target_link_libraries(test_penalty_avoidance_helper Eigen3::Eigen)
+  ament_auto_add_gtest(test_braking_velocity test/test_braking_velocity.cpp)
+  target_include_directories(test_braking_velocity PUBLIC include)
+  target_link_libraries(test_braking_velocity Eigen3::Eigen)
   ament_auto_add_gtest(test_visibility_graph
     test/test_visibility_graph.cpp
     src/visibility_graph.cpp

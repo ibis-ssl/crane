@@ -78,6 +78,8 @@ limitations under the License.
   <!-- 経路計画用の減速度パラメータ（実行側の90%以下に設定して計画と実行の不一致によるオーバーシュートを防止） -->
   <arg name="planning_deceleration" default="1.2" description="減速計算用の減速度 [m/s^2]"/>
   <!-- 経路計画用の加速度パラメータ（加速フェーズ専用、減速度より高い値を設定可能） -->
+  <arg name="use_norm_braking" default="false" description="RVO2の希望速度を、軸ごとでなく距離のノルムで決める（目標付近の方向反転の抑制）"/>
+  <arg name="final_approach_gain" default="0.0" description="use_norm_braking 時、目標付近の速さを gain*距離 以下にする係数 [1/s]。0以下で無効"/>
   <arg name="planning_acceleration" default="3.0" description="加速フェーズの計画用加速度 [m/s^2]"/>
 
   <!-- ============================================================ -->
@@ -126,6 +128,8 @@ limitations under the License.
       <param name="max_vel" value="$(var max_vel)"/>
       <param name="planning_deceleration" value="$(var planning_deceleration)"/>
       <param name="planning_acceleration" value="$(var planning_acceleration)"/>
+      <param name="use_norm_braking" value="$(var use_norm_braking)"/>
+      <param name="final_approach_gain" value="$(var final_approach_gain)"/>
       <param name="rvo_radius" value="0.15"/>
       <param name="velocity_damping_gain" value="0.0"/>
       <param name="update_rate_hz" value="0.0"/>
@@ -141,6 +145,8 @@ limitations under the License.
       <param name="max_vel" value="$(var max_vel)"/>
       <param name="planning_deceleration" value="$(var planning_deceleration)"/>
       <param name="planning_acceleration" value="$(var planning_acceleration)"/>
+      <param name="use_norm_braking" value="$(var use_norm_braking)"/>
+      <param name="final_approach_gain" value="$(var final_approach_gain)"/>
       <param name="velocity_damping_gain" value="0.1"/>
       <param name="update_rate_hz" value="0.0"/>
       <param name="straight_kick_power_array" value="[0.0, 0.3, 0.6, 1.0]"/>

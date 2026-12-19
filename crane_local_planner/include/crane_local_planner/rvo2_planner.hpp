@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 
+#include "braking_velocity.hpp"
 #include "penalty_avoidance_helper.hpp"
 #include "planner_base.hpp"
 
@@ -161,6 +162,12 @@ private:
   // D成分ゲイン: 現在速度に比例したダンピング項のゲイン
   // target_vel = position_error - velocity_damping_gain * current_vel
   ParameterWithEvent<double> velocity_damping_gain;
+
+  // true: 希望速度の大きさを、軸ごとでなく目標までの距離のノルムで決める（braking_velocity.hpp）。
+  // 既定は false（従来の軸ごとの sqrt 制動則）
+  ParameterWithEvent<bool> use_norm_braking;
+  // use_norm_braking 時、目標付近の速さを gain·距離 以下にする係数 [1/s]。0 以下で無効
+  ParameterWithEvent<double> final_approach_gain;
 
   rclcpp::Subscription<crane_msgs::msg::RobotFeedbackArray>::SharedPtr sub_feedback_array;
 
