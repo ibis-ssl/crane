@@ -2,21 +2,15 @@
 
 # 経由点で未指定の場合に適用する既定値
 defaults:
-  max_velocity: 3.0        # m/s
-  max_acceleration: 2.5    # m/s^2
-  sleep_sec: 5.0           # 各経由点での休憩秒数（省略時）
+  max_velocity: 1.5        # m/s
+  max_acceleration: 3.0    # m/s^2
+  sleep_sec: 2.0           # 各経由点での休憩秒数（省略時）
 
+# 経路追従インテグレーション（2026-12-19, 8番機）の角あり走行:
+# A-B の直線が膨張したペナルティエリア（x>0.745, |y|<0.4）を横切るので、
+# 迂回経路（途中頂点 1 個）が生成される。フィールドは 2.29 x 1.63 m。
 waypoints:
-  # position: [x, y] または [x, y, theta(度)]
-  # theta は省略可能。省略した場合は角度制御なし
-  # - position: [3.5, 2.0, 90]
-  #   max_velocity: 0.5       # この区間の最高速度上書き
-  #   max_acceleration: 3.0   # この区間の最大加速度上書き
-  # - position: [3.5, -2.0, 180]
-  # - position: [-3.5, -2.0, -90]
-  # - position: [-3.5, 2.0, 0]
-  # - position: [0.0, 0.0]    # 角度なし（位置のみ）
-  - position: [3.0, -2.5]
-  - position: [-3.0, -2.5]
+  - position: [0.4, -0.65]
+  - position: [1.0, 0.65]
 # このプランナで動かす自チームロボットID
 robot_id: 8
