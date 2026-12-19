@@ -86,6 +86,7 @@ FLAG_BITS = {
 CONTROL_MODES = {
     "POLAR_VELOCITY_TARGET_MODE": 3,
     "POSITION_TARGET_WITH_TERMINAL_VELOCITY_MODE": 4,
+    "FOUR_WHEEL_STEERING_TARGET_MODE": 5,
 }
 
 # --- serialize 本体の forward(..., range) から採取したレンジ ---
