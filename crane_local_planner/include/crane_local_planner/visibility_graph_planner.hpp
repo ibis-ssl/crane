@@ -35,6 +35,8 @@ private:
     std::chrono::steady_clock::time_point next_full_replan{};
     std::vector<Point> last_sent_intermediate_vertices;
     uint8_t path_generation = 0;
+    // 直近の selectPath が返した経路の頂点 1 が、保持経路の射影点（本物の頂点ではない）か
+    bool leading_projection = false;
   };
   /**
   * @brief 障害物を構築する
