@@ -199,8 +199,63 @@ TEST(AtlasPadPolar, LeavingActiveStateGoesBackToPrepare)
   in = makeInput(0.08);
   setState(in, DRIVE_STATE_MANUAL_ACTIVE);
   ASSERT_EQ(Phase::kActive, c.update(in).phase);
+  // 通知が無効のままなら、猶予（ACTIVE_STATUS_INVALID_GRACE_S）のあとで準備へ戻る
   in = makeInput(0.10);
   setState(in, DRIVE_STATE_MANUAL_ACTIVE, false);
+  EXPECT_EQ(Phase::kActive, c.update(in).phase);
+  in = makeInput(0.10 + ACTIVE_STATUS_INVALID_GRACE_S + 0.02);
+  setState(in, DRIVE_STATE_MANUAL_ACTIVE, false);
+  EXPECT_EQ(Phase::kPrepare, c.update(in).phase);
+}
+
+TEST(AtlasPadPolar, BriefInvalidDriveStatusDoesNotStopActive)
+{
+  // 駆動状態の通知は1周期の照合ずれで一瞬無効になる。そのたびに STOP_EMERGENCY を送ると、
+  // Main の状態が正常でも自分の停止指令で待機に落ちるので、短い無効は操作中のまま続ける
+  Controller c;
+  auto in = makeInput(0.0);
+  setState(in, DRIVE_STATE_MANUAL_READY);
+  (void)c.update(in);
+  in = makeInput(0.02);
+  setState(in, DRIVE_STATE_MANUAL_ACTIVE);
+  ASSERT_EQ(Phase::kActive, c.update(in).phase);
+
+  in = makeInput(0.04);
+  setState(in, DRIVE_STATE_MANUAL_ACTIVE, false);  // 一瞬だけ無効
+  auto out = c.update(in);
+  EXPECT_EQ(Phase::kActive, out.phase);
+  EXPECT_FALSE(out.stop_emergency);
+  EXPECT_GT(out.velocity_r, 0.0f);  // 走行指令をそのまま送り続ける
+
+  in = makeInput(0.05);
+  setState(in, DRIVE_STATE_MANUAL_ACTIVE);  // 有効に戻る
+  EXPECT_EQ(Phase::kActive, c.update(in).phase);
+
+  // 猶予の起点は有効に戻ったときにリセットされる（無効が離れて何度か起きても累積しない）
+  // （更新の間隔は COMMAND_GAP_RESET_S=0.15 s 未満に保つ）
+  for (int i = 0; i < 5; ++i) {
+    in = makeInput(0.06 + 0.1 * i);
+    setState(in, DRIVE_STATE_MANUAL_ACTIVE, false);
+    EXPECT_EQ(Phase::kActive, c.update(in).phase);
+    in = makeInput(0.07 + 0.1 * i);
+    setState(in, DRIVE_STATE_MANUAL_ACTIVE);
+    EXPECT_EQ(Phase::kActive, c.update(in).phase);
+  }
+}
+
+TEST(AtlasPadPolar, ValidNonActiveStatusStopsActiveWithoutGrace)
+{
+  // Main が実際に待機へ移ったことが有効な通知で分かる場合は、猶予せず準備へ戻す
+  Controller c;
+  auto in = makeInput(0.0);
+  setState(in, DRIVE_STATE_MANUAL_READY);
+  (void)c.update(in);
+  in = makeInput(0.02);
+  setState(in, DRIVE_STATE_MANUAL_ACTIVE);
+  ASSERT_EQ(Phase::kActive, c.update(in).phase);
+
+  in = makeInput(0.03);
+  setState(in, DRIVE_STATE_MANUAL_READY);
   EXPECT_EQ(Phase::kPrepare, c.update(in).phase);
 }
 

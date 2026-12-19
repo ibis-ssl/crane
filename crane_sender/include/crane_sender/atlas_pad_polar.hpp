@@ -48,6 +48,11 @@ constexpr float ANGULAR_VELOCITY_LIMIT_MAX = 10.0f;
 constexpr double COMMAND_GAP_RESET_S = 0.15;
 // 非停止指令（速度 0）を送ってから駆動状態が「操作中」にならないときに、準備へ戻す時間
 constexpr double ENABLING_TIMEOUT_S = 0.5;
+// 操作中に、駆動状態の通知が一瞬だけ無効になっても、準備（停止）へ戻さない猶予。
+// 通知は周期番号・指令エコーの照合が1周期外れるだけで無効になる（実測で約10 ms）。ここで即座に
+// STOP_EMERGENCY を送ると、Main の状態が正常でも、自分の停止指令で待機に落ちてしまう。
+// Main が本当に待機などへ移った場合は、有効な状態通知で分かるので、猶予なしで準備へ戻す。
+constexpr double ACTIVE_STATUS_INVALID_GRACE_S = 0.1;
 
 enum class Phase : uint8_t {
   kOff = 0,       // この機体では使わない（通常の送信経路）
@@ -165,7 +170,11 @@ public:
     if (!go) {
       // 停止要求・速度に変換できない指令・非有限値では、駆動を止めて準備からやり直す
       phase_ = Phase::kPrepare;
-    } else {
+    }
+    if (phase_ != Phase::kActive) {
+      status_invalid_since_s_ = -1.0;
+    }
+    if (go) {
       switch (phase_) {
         case Phase::kPrepare:
           if (ready && in.yaw_valid && std::isfinite(in.yaw)) {
@@ -183,8 +192,18 @@ public:
           }
           break;
         case Phase::kActive:
-          if (!active) {
-            phase_ = Phase::kPrepare;
+          if (active) {
+            status_invalid_since_s_ = -1.0;
+          } else if (!fb.drive_status_valid) {
+            // 通知の一時的な無効は猶予する。続くときだけ準備へ戻す（通信途絶などの安全側）
+            if (status_invalid_since_s_ < 0.0) {
+              status_invalid_since_s_ = in.now_s;
+            }
+            if (in.now_s - status_invalid_since_s_ > ACTIVE_STATUS_INVALID_GRACE_S) {
+              phase_ = Phase::kPrepare;
+            }
+          } else {
+            phase_ = Phase::kPrepare;  // 有効な通知で、操作中でないと分かった
           }
           break;
         case Phase::kOff:
@@ -225,6 +244,7 @@ private:
   bool has_last_update_ = false;
   double last_update_s_ = 0.0;
   double enabling_since_s_ = 0.0;
+  double status_invalid_since_s_ = -1.0;  // 操作中に通知が無効になり始めた時刻
   float yaw0_ = 0.0f;
 };
 
