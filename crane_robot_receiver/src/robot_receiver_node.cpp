@@ -92,11 +92,11 @@ public:
     ++valid_packet_count_;
     receive_timestamps_.push_back(stamp);
     pruneTimestampsLocked();
-    // J13で未取得の姿勢・位置はNaN。通信統計には含め、制御用の平均には渡さない。
-    if (
-      machine_ == protocol::MachineType::Atlas &&
-      (!std::isfinite(new_packet.yaw_angle) || !std::isfinite(new_packet.odom[0]) ||
-       !std::isfinite(new_packet.odom[1]))) {
+    // J13で未取得の姿勢はNaN。通信統計には含め、制御用の平均には渡さない。
+    // 位置・オドメトリ速度は現行のAtlasでは常にNaN（specs/common/feedback_packet.md）なので
+    // 除外の条件にしない。条件にすると Atlas の帰還が一切配信されず、機体種別や駆動状態も届かない。
+    // 位置のNaNは集約後もNaNのまま配信し、消費側が有限判定で扱う。
+    if (!protocol::isUsableAtlasFeedback(machine_, new_packet)) {
       packet_queue_.clear();
       last_output_.reset();
       return;
@@ -446,6 +446,7 @@ public:
         const auto drive_status = receiver->getDriveStatus(now);
         robot_feedback_msg.drive_status_valid = drive_status.valid;
         robot_feedback_msg.ai_drive_allowed = drive_status.ai_drive_allowed;
+        robot_feedback_msg.drive_state = drive_status.state;
         msg.feedback.push_back(robot_feedback_msg);
       }
       publisher->publish(msg);
