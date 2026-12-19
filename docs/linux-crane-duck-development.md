@@ -1,6 +1,6 @@
 # Ubuntu 24.04 で Crane と Duck をソースから開発する
 
-**Crane と Duck は Linux ホストで直接動かします。** Docker は、Crane が用意するシミュレーター・CM4 シミュレーター・Game Controller にだけ使います。Duck の Compose や Docker イメージは不要です。
+**Crane と Duck は Linux ホストで直接動かします。** Docker は、Crane が用意するシミュレーター、Game Controller、Vision Client などの周辺サービスに使います。Duck の Compose や Docker イメージは不要です。
 
 ![Crane の Compose は周辺サービスだけを起動し、ホストの Duck と Crane を UDP でつなぐ](linux-crane-duck-development.dio.svg)
 
@@ -41,16 +41,17 @@ Duck の単体テストは、試走とは別に `dotnet test Tracker/Tracker.Tes
 
 ### ターミナル1：周辺サービスだけ起動する
 
-シミュレーションを使うホストには [Docker Engine と Compose V2](https://docs.docker.com/engine/install/ubuntu/) が必要です。以前起動したローカルのトラッカーがあれば停止します。
+シミュレーションを使うホストには [Docker Engine と Compose V2](https://docs.docker.com/engine/install/ubuntu/) が必要です。
 
 ```bash
 cd ~/ibis_ws/src/crane
-./scripts/docker-dev.sh sim down
-./scripts/docker-dev.sh sim up -d erforce-sim cm4-sim ssl-game-controller
+./scripts/docker-dev.sh sim --manual-tracker up -d
 ./scripts/docker-dev.sh sim ps
 ```
 
-起動するサービスを明示するので、初期状態の Compose ファイルは編集不要です。以前 `*duck-tracking`（自動審判との併用）に切り替えた作業ツリーでは、Game Controller の追跡入力も `11011` に切り替わっているため、標準の `*erforce-tracking` に戻します。標準設定でも、サービス名を指定しているので `duck-tracker` と `autoref-erforce` は起動しません。3サービスが起動中で、これらのトラッカーが起動していないことを `ps` で確認します。引数なしの `up` や `--minimal` に置き換えないでください。起動スクリプトは試走用のマルチキャストをホスト内に隔離します。初回など、設定変更時は `sudo` の入力が必要です。
+`--manual-tracker` は、通常の `sim up` から `duck-tracker` と `autoref-erforce` だけを除きます。Vision Client は [localhost:8082](http://localhost:8082) で開けます。Compose ファイルの編集は不要です。Game Controller と SSL ログ記録の追跡入力は、ホストの Duck が配信する `11010` に揃います。図には通信経路を確認するための主要サービスだけを載せています。
+
+同じ Compose プロジェクトにトラッカーが起動している場合は、既存の環境を勝手に止めずに起動を中断します。別の試走を終えてから `./scripts/docker-dev.sh sim down` を実行し、起動コマンドをやり直します。別プロジェクトやホスト上のトラッカーは検出しないため、`11010` に配信するのは Duck 1つにします。起動時はマルチキャストをホスト内に隔離し、必要に応じて `sudo` の入力を求めます。
 
 ### ターミナル2：Duck を Release で起動する
 
@@ -70,7 +71,7 @@ source install/local_setup.bash
 ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph record:=false
 ```
 
-別のターミナルで同じ ROS 環境を読み込み、`ros2 topic echo /world_model` を実行します。`delay_checkpoints` の `tracker_udp_received` と `tracker_parsed` が更新されれば、Crane が Duck の追跡結果を受け取っています。フィールドに座標が出るだけでは Vision の代替表示と区別できません。更新されない場合は、Duck の起動ログと `sim` プロファイル、Compose の3サービスを先に確認します。
+別のターミナルで同じ ROS 環境を読み込み、`ros2 topic echo /world_model` を実行します。`delay_checkpoints` の `tracker_udp_received` と `tracker_parsed` が更新されれば、Crane が Duck の追跡結果を受け取っています。フィールドに座標が出るだけでは Vision の代替表示と区別できません。更新されない場合は、Duck の起動ログと `sim` プロファイル、`sim ps` で表示される周辺サービスを先に確認します。
 
 終了時は Crane、Duck の順に Ctrl+C で止め、Crane のリポジトリで `./scripts/docker-dev.sh sim down` を実行します。
 
