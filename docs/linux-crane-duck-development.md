@@ -2,15 +2,9 @@
 
 **Crane と Duck は Linux ホストで直接動かします。** Docker は、Crane が用意するシミュレーター・CM4 シミュレーター・Game Controller にだけ使います。Duck の Compose や Docker イメージは不要です。
 
-```text
-  Docker（Crane の起動スクリプト）
-    ER-Force シミュレーター ── Vision :10020 ──┐
-    Game Controller ───────── Referee :11003 ───┼──────┐
-    CM4 シミュレーター                          │      │
-                                                  ▼      ▼
-  Linux ホスト                                   Duck → Crane
-                                            Tracker :11010
-```
+![Crane の Compose は周辺サービスだけを起動し、ホストの Duck と Crane を UDP でつなぐ](linux-crane-duck-development.dio.svg)
+
+[構成図を開く（編集可能な draw.io SVG）](linux-crane-duck-development.dio.svg)
 
 ## 1. Crane をビルドする
 
