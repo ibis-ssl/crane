@@ -218,6 +218,123 @@ struct WaypointChoice
   -> std::vector<Point>;
 
 /**
+ * @brief 経路の頂点 1 が、機体の背後に残った短い突起（射影点・過去の始点の名残）か判定する
+ *
+ * 頂点 0（機体位置）から頂点 1 までが短く、その向きが「頂点 0 から最初に十分離れた頂点」への
+ * 向きと逆向き（内積が負）のとき、頂点 1 は通過済みの区間に残った突起とみなす。
+ * 突起が複数の頂点に連なる場合（過去の始点が背後へ並ぶ）も、先頭から 1 つずつ判定して除ける。
+ * そのまま送ると、CM4 が頂点 1 へ向かう逆向きの指令を一瞬出し、突起の座標が毎周期動くので
+ * 世代番号も毎周期進む（仕様の「射影点を送信経路から除く」）。
+ *
+ * @param path 経路（先頭が機体位置）
+ * @param max_stub_length 突起とみなす |頂点 1 - 頂点 0| と、基準頂点の距離 [m]
+ */
+[[nodiscard]] inline auto isLeadingStub(
+  const std::vector<Point> & path, double max_stub_length = 0.35) -> bool
+{
+  if (path.size() < 3) {
+    return false;
+  }
+  const Vector2 incoming = path[1] - path[0];
+  if (incoming.norm() >= max_stub_length) {
+    return false;
+  }
+  Vector2 reference = path.back() - path[0];
+  for (size_t i = 2; i < path.size(); ++i) {
+    if ((path[i] - path[0]).norm() >= max_stub_length) {
+      reference = path[i] - path[0];
+      break;
+    }
+  }
+  return incoming.dot(reference) < 0.0;
+}
+
+/**
+ * @brief trimPathFromCurrent が挿入した射影点（頂点 1）を取り除く
+ *
+ * 射影点は機体位置から経路へ下ろした足で、経路の本物の頂点ではない。保持経路にそのまま残すと、
+ * 次周期の刈り込みで過去の始点・射影点が背後に積み重なる（足跡）。また送信経路に含めると、
+ * 射影点は機体と一緒に毎周期動くので世代番号が毎周期進む。
+ *
+ * @param trimmed trimPathFromCurrent の結果（先頭が機体位置）
+ * @param original 刈り込み前の経路
+ * @return 頂点 1 が original の頂点でなければそれを除いた経路。そうでなければ trimmed のまま
+ */
+[[nodiscard]] inline auto removeProjectionPoint(
+  const std::vector<Point> & trimmed, const std::vector<Point> & original) -> std::vector<Point>
+{
+  if (trimmed.size() < 3) {
+    return trimmed;
+  }
+  for (size_t i = 1; i < original.size(); ++i) {
+    if ((original[i] - trimmed[1]).norm() < 1e-6) {
+      return trimmed;
+    }
+  }
+  std::vector<Point> result = trimmed;
+  result.erase(result.begin() + 1);
+  return result;
+}
+
+/**
+ * @brief 世代番号の判定に使う途中頂点（頂点 1 以降の、機体位置でも終点でもない頂点）を取り出す
+ *
+ * 送信経路の頂点 1 が射影点・機体近傍の点・背後の突起のときは、見通しの都合で送信経路に残っていても
+ * 本物の頂点ではない（機体と一緒に毎周期動く）。これを含めて比較すると世代番号が毎周期進むので、
+ * 比較用の列からは除く。送信する頂点列そのものは変えない。
+ *
+ * @param tx_path 送信経路（先頭が機体位置、末尾が終点）
+ * @param vertex1_is_projection 頂点 1 が trimPathFromCurrent の射影点であることが分かっているか
+ * @param near_robot_distance この距離以内の頂点 1 は機体位置とみなす [m]
+ */
+[[nodiscard]] inline auto generationVertices(
+  const std::vector<Point> & tx_path, bool vertex1_is_projection, double near_robot_distance = 0.05)
+  -> std::vector<Point>
+{
+  std::vector<Point> result;
+  for (size_t i = 1; i + 1 < tx_path.size(); ++i) {
+    if (
+      i == 1 && (vertex1_is_projection || (tx_path[1] - tx_path[0]).norm() < near_robot_distance ||
+                 isLeadingStub(tx_path))) {
+      continue;
+    }
+    result.push_back(tx_path[i]);
+  }
+  return result;
+}
+
+/**
+ * @brief 途中頂点が前周期のどれとも一致しないものがあれば世代番号を進めるべきか判定する
+ *
+ * 先頭通過による除去や末尾追加は許容し、対応する途中頂点自体が動いたときだけ進める。
+ * 直線経路から迂回経路へ切り替わったときも進める。
+ */
+[[nodiscard]] inline auto shouldAdvanceGeneration(
+  const std::vector<Point> & current, const std::vector<Point> & previous, double tolerance = 0.02)
+  -> bool
+{
+  if (current.empty()) {
+    return false;
+  }
+  if (previous.empty()) {
+    return true;
+  }
+  for (const auto & v : current) {
+    bool matched = false;
+    for (const auto & q : previous) {
+      if ((v - q).norm() < tolerance) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * @brief 経路（折れ線）までの最短距離を求める
  *
  * @param point 位置

@@ -189,9 +189,24 @@ auto VisibilityGraphPlanner::selectPath(
     state.path = {current, *escape};
     state.goal = goal;
     state.valid = false;
+    state.leading_projection = false;
     return state.path;
   }
   state.escaping = false;
+  state.leading_projection = false;
+
+  // 保持経路を保存する。射影点（頂点 1）は、削っても始点から次の頂点まで見通せる場合に限り削る。
+  // 射影点経由でしか障害物を避けられない経路から射影点を削ると、次周期に迂回区間を失う。
+  // leading_projection は「保持経路の頂点 1 が射影点か」を表し、保存経路から削ったかとは独立
+  auto storeRetained = [&](const std::vector<Point> & kept) {
+    const auto without_projection = visibility_graph::removeProjectionPoint(kept, state.path);
+    const bool has_projection = without_projection.size() != kept.size();
+    state.leading_projection = has_projection;
+    state.path = (has_projection && !visibility_graph_.isPathVisible(
+                                      {without_projection[0], without_projection[1]}, obstacles))
+                   ? kept
+                   : without_projection;
+  };
 
   std::vector<Point> retained;
   if (state.valid && (goal - state.goal).norm() <= goal_change_threshold_) {
@@ -229,10 +244,10 @@ auto VisibilityGraphPlanner::selectPath(
   }
 
   if (action == visibility_graph::ReplanAction::REUSE_RETAINED_PATH) {
-    state.path = retained;
+    storeRetained(retained);
     state.goal = goal;
     state.valid = true;
-    return state.path;
+    return retained;
   }
 
   const auto new_path = visibility_graph_.plan(current, goal, obstacles);
@@ -242,21 +257,27 @@ auto VisibilityGraphPlanner::selectPath(
             std::chrono::duration<double>(std::max(0.0, full_replan_interval_) + stagger));
 
   std::vector<Point> selected;
+  bool selected_retained = false;
   if (!retained.empty() && new_path.has_value()) {
     // 経路の切り替えは、保持経路よりも新しい経路が十分に短い場合のみ行う。
     const double retained_length = visibility_graph::pathLength(retained);
     const double new_length = visibility_graph::pathLength(*new_path);
-    selected =
-      new_length < retained_length * (1.0 - route_switch_improvement_ratio_) ? *new_path : retained;
+    selected_retained = !(new_length < retained_length * (1.0 - route_switch_improvement_ratio_));
+    selected = selected_retained ? retained : *new_path;
   } else if (!retained.empty()) {
     selected = retained;
+    selected_retained = true;
   } else if (new_path.has_value()) {
     selected = *new_path;
   } else {
     selected = {current, current};
   }
 
-  state.path = selected;
+  if (selected_retained) {
+    storeRetained(selected);
+  } else {
+    state.path = selected;
+  }
   state.goal = goal;
   state.valid = selected.size() >= 2;
   return selected;
@@ -402,9 +423,21 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
   if (enable_path_packets_ && path.size() >= 2) {
     // 射影点や近接した第2点を除いたうえで可視性が保てる場合は除去し、区間1以降の縮退を防ぐ
     std::vector<Point> tx_path = path;
-    while (tx_path.size() >= 3 && (tx_path[1] - tx_path[0]).norm() < 0.05 &&
+    // 保持経路の射影点は機体と一緒に毎周期動く。送ると世代番号が毎周期進むので、
+    // 可視性が保てるなら除く（仕様「射影点を送信経路から除く」）
+    bool vertex1_is_projection = path_states_.at(command.robot_id).leading_projection;
+    if (
+      vertex1_is_projection && tx_path.size() >= 3 &&
+      visibility_graph_.isPathVisible({tx_path[0], tx_path[2]}, obstacles)) {
+      tx_path.erase(tx_path.begin() + 1);
+      vertex1_is_projection = false;
+    }
+    // 機体の背後に残った射影点（頂点 1 が頂点 2 とは逆向きに突き出す）も同様に除く
+    while (tx_path.size() >= 3 &&
+           ((tx_path[1] - tx_path[0]).norm() < 0.05 || visibility_graph::isLeadingStub(tx_path)) &&
            visibility_graph_.isPathVisible({tx_path[0], tx_path[2]}, obstacles)) {
       tx_path.erase(tx_path.begin() + 1);
+      vertex1_is_projection = false;
     }
     // 区間 1 以降で 5 cm 未満の区間があれば間引く（終点は残す）
     for (size_t i = 1; i + 1 < tx_path.size();) {
@@ -430,34 +463,13 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
     }
 
     if (segments_valid) {
-      std::vector<Point> intermediate;
-      for (size_t i = 1; i + 1 < tx_path.size(); ++i) {
-        intermediate.push_back(tx_path[i]);
-      }
+      // 世代判定は、見通しの都合で送信経路に残った射影点・機体近傍点を除いた本物の頂点で行う
+      const auto intermediate =
+        visibility_graph::generationVertices(tx_path, vertex1_is_projection);
       auto & state = path_states_.at(command.robot_id);
-      bool intermediate_changed = false;
-      if (!intermediate.empty() && !state.last_sent_intermediate_vertices.empty()) {
-        // 先頭通過による除去や末尾追加は許容し、対応する途中頂点自体が移動したときだけ世代を進める
-        for (const auto & v : intermediate) {
-          bool matched = false;
-          for (const auto & prev_v : state.last_sent_intermediate_vertices) {
-            if ((v - prev_v).norm() < 0.02) {
-              matched = true;
-              break;
-            }
-          }
-          if (!matched) {
-            intermediate_changed = true;
-            break;
-          }
-        }
-      } else if (intermediate.empty() != state.last_sent_intermediate_vertices.empty()) {
-        // 迂回経路と直線経路が切り替わったときのみ世代を進める
-        if (state.last_sent_intermediate_vertices.empty() && !intermediate.empty()) {
-          intermediate_changed = true;
-        }
-      }
-      if (intermediate_changed) {
+      if (
+        visibility_graph::shouldAdvanceGeneration(
+          intermediate, state.last_sent_intermediate_vertices)) {
         state.path_generation = static_cast<uint8_t>((state.path_generation + 1) & 0x1F);
       }
       state.last_sent_intermediate_vertices = intermediate;
