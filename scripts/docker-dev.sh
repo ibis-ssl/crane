@@ -152,8 +152,8 @@ if [[ $MANUAL_TRACKER == true ]]; then
     # サービス名や別構成を渡せると、トラッカー除外を保証できない。
     if ((${#DOCKER_ARGS[@]} == 0)) || [[ ${#DOCKER_ARGS[@]} == 1 && ${DOCKER_ARGS[0]} == up ]]; then
         DOCKER_ARGS=(up)
-    elif [[ ${#DOCKER_ARGS[@]} == 1 && ( ${DOCKER_ARGS[0]} == -d || ${DOCKER_ARGS[0]} == --detach ) ]] ||
-        [[ ${#DOCKER_ARGS[@]} == 2 && ${DOCKER_ARGS[0]} == up && ( ${DOCKER_ARGS[1]} == -d || ${DOCKER_ARGS[1]} == --detach ) ]]; then
+    elif [[ ${#DOCKER_ARGS[@]} == 1 && (${DOCKER_ARGS[0]} == -d || ${DOCKER_ARGS[0]} == --detach) ]] ||
+        [[ ${#DOCKER_ARGS[@]} == 2 && ${DOCKER_ARGS[0]} == up && (${DOCKER_ARGS[1]} == -d || ${DOCKER_ARGS[1]} == --detach) ]]; then
         DOCKER_ARGS=(up -d)
     else
         echo "使い方: ./scripts/docker-dev.sh sim --manual-tracker up [-d]" >&2
