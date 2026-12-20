@@ -163,9 +163,7 @@ targets_duck() {
     [[ $targeted == false ]]
 }
 
-if [[ $MANUAL_TRACKER == false ]]; then
-    ensure_tracker_transition
-fi
+ensure_tracker_transition
 
 if [[ $MANUAL_TRACKER == true ]]; then
     if [[ $MODE != sim || $MINIMAL == true ]]; then
@@ -267,7 +265,7 @@ echo ""
 HAS_SUBCOMMAND=false
 for arg in "${DOCKER_ARGS[@]}"; do
     case "$arg" in
-    up | down | build | ps | start | stop | restart | logs | config | exec | run | pull | create | kill | rm | top)
+    up | down | build | ps | start | stop | restart | logs | config | exec | run | pull | create | kill | rm | top | watch | scale | unpause)
         HAS_SUBCOMMAND=true
         break
         ;;

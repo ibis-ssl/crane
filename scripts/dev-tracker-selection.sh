@@ -62,57 +62,67 @@ configure_tracker_selection() {
 ensure_tracker_transition() {
     local named=false
     [[ $SELECT_DUCK == false && $SELECT_ERFORCE == false ]] || named=true
+    # 配信元 / 購読者を起動・再作成する可能性のある操作だけを監査する。
+    # 表示・pull・利用者自身が選んだ停止操作には Docker の照会を追加しない。
     case "$COMPOSE_COMMAND" in
-    run | start | restart)
+    up) ;;
+    create | run | start | restart | unpause | watch | scale)
         if [[ $named == true ]]; then
             echo "選択した配信設定を反映するには --tracker と up を使用してください。" >&2
             return 2
         fi
-        return 0
         ;;
-    up) ;;
     *) return 0 ;;
     esac
 
-    local -a project_args=()
-    local arg containers id state service layout other_service=false changed_service=false
+    local -a project_args=() active_states=(--status running --status restarting --status paused)
+    local arg containers id state service layout after_command=false
     set -- "${DOCKER_ARGS[@]}"
     while (($#)); do
         arg=$1
         shift
+        if [[ $after_command == true && $COMPOSE_COMMAND == run ]]; then break; fi
         case "$arg" in
+        "$COMPOSE_COMMAND") after_command=true ;;
         -p | --project-name | --project-directory | --env-file | -f | --file)
+            if [[ $after_command == true ]]; then
+                echo "プロジェクト指定は Compose サブコマンドの前に置いてください。" >&2
+                return 2
+            fi
             (($#)) || return 2
             project_args+=("$arg" "$1")
             shift
             ;;
-        -p?* | --project-name=* | --project-directory=* | --env-file=* | -f?* | --file=*) project_args+=("$arg") ;;
-        up | -d | --detach | --no-deps | --no-build | --wait | --force-recreate) ;;
-        --attach | --no-attach | --wait-timeout | --timeout | -t)
-            (($#)) || return 2
-            shift
+        -p?* | --project-name=* | --project-directory=* | --env-file=* | -f?* | --file=*)
+            if [[ $after_command == true ]]; then
+                echo "プロジェクト指定は Compose サブコマンドの前に置いてください。" >&2
+                return 2
+            fi
+            project_args+=("$arg")
             ;;
-        --attach=* | --no-attach=* | --wait-timeout=* | --timeout=*) ;;
-        duck-tracker | autoref-erforce | ssl-game-controller | ssl-log-recorder) changed_service=true ;;
-        -*) [[ $named == false ]] || {
-            echo "明示選択の起動は --tracker 名前 [...] up [-d] で行います。" >&2
-            return 2
-        } ;;
-        *) other_service=true ;;
+        --scale | --scale=* | --remove-orphans)
+            if [[ $named == true ]]; then
+                echo "--tracker 起動では配信元の多重化や他サービスの削除は行いません。" >&2
+                return 2
+            fi
+            ;;
+        duck-tracker | autoref-erforce)
+            # 非選択のプロファイルでもサービス名指定では暗黙に起動し得る。
+            if [[ $named == true ]] && { [[ $arg == duck-tracker && $SELECT_DUCK == false ]] ||
+                [[ $arg == autoref-erforce && $SELECT_ERFORCE == false ]]; }; then
+                echo "$arg は --tracker で選択されていません。" >&2
+                return 2
+            fi
+            ;;
         esac
     done
-    # 特定サービスを明示すると Compose はそのプロファイルを暗黙に有効化する。
-    # 明示選択では集合を一括で起動し、異なる配信元を追加する経路を作らない。
-    if [[ $named == true && ($other_service == true || $changed_service == true) ]]; then
-        echo "--tracker で起動元を選んだ場合は up にサービス名を渡さないでください。" >&2
-        return 2
-    fi
-    if [[ $named == false && $other_service == true && $changed_service == false ]]; then return 0; fi
+    # start/restart は停止済みコンテナの古い配信設定もそのまま再開する。
+    if [[ $COMPOSE_COMMAND == start || $COMPOSE_COMMAND == restart ]]; then active_states=(); fi
 
     # プロジェクト内の稼働中・再起動中・一時停止中の配信元と購読者を確認する。
     # 別構成の残存配信による同一ポートへの混在や、動作中の録画の自動再作成を避ける。
     containers=$("${compose[@]}" "${project_args[@]}" --profile '*' ps --all --orphans \
-        --status running --status restarting --status paused -q) || return 1
+        "${active_states[@]}" -q) || return 1
     for id in $containers; do
         state=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}|{{index .Config.Labels "org.ibis-ssl.crane.tracker-layout"}}' "$id") || return 1
         service=${state%%|*}

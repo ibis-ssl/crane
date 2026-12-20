@@ -68,7 +68,9 @@ export COMPOSE_PROFILES=tracker-duck,tracker-erforce
 
 Duck は sim/real ともに 11010、明示選択した ER-Force は sim 11011・real 10010 に配信します。両方に同じ Vision が届きます。Duck 単独では ER-Force の自動審判は起動しません。Vision Client はどの通常構成でも起動し、既定の追跡ポートは 11010 です。ER-Force だけを明示選択した場合は Vision Client の追跡ポートを上記の ER-Force 側に合わせます。
 
-配信元の集合や sim/real を変更する前は、今の構成で録画を終了して `down` します。異なる構成のサービスが稼働中ならスクリプトは起動を中止し、自動停止・二重配信はしません。別のホスト・プロジェクト・手動起動の送信元は、このチェックの対象外です。**Crane がどちらを使うかだけを変える場合は Compose を止めません。**
+配信元の集合や sim/real を変更する前は、今の構成で録画を終了してから停止します。たとえば両方を起動した場合は `./scripts/docker-dev.sh sim --tracker duck --tracker erforce down` です。異なる構成のサービスが稼働中ならスクリプトは起動を中止し、自動停止・二重配信はしません。別のホスト・プロジェクト・手動起動の送信元は、このチェックの対象外です。**Crane がどちらを使うかだけを変える場合は Compose を止めません。**
+
+同じ構成で録画ツールだけを更新する場合は、録画を終了してから現在の `--tracker` 指定に `up -d --no-deps --force-recreate ssl-log-recorder` を続けます。トラッカーや Game Controller は起動し直しません。
 
 `--tracker` も該当する `COMPOSE_PROFILES` も指定しない場合は、[従来の Compose 構成](../docker/dev/docker-compose.yaml) のままです。既定の ER-Force 単独 sim では 11010 を使います。`--manual-tracker` は配信元を別途起動するモードなので、明示選択とは併用しません。
 
