@@ -131,7 +131,7 @@ if [ "${USE_LOCAL}" = "1" ]; then
     # 後段の `kill -TERM -<pid>` が存在しないグループを狙って何も落とせない。
     # その結果 ros2 launch の子ノード群が毎回残り、実行を繰り返すと DDS domain 0 の
     # participant index を使い切って world_model_publisher が起動できなくなる。
-    setsid ros2 launch crane_bringup crane.launch.xml sim:=true speak:=false team:=Yellow planner:="${PLANNER}" >/tmp/crane_local.log 2>&1 &
+    CRANE_TRACKER_SOURCE=port setsid ros2 launch crane_bringup crane.launch.xml sim:=true speak:=false team:=Yellow planner:="${PLANNER}" >/tmp/crane_local.log 2>&1 &
     CRANE_PID=$!
     echo "craneプロセスID: ${CRANE_PID}"
 

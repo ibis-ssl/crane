@@ -3,7 +3,7 @@
 シミュレーションと実機で共用する。リポジトリルートから起動スクリプトを使う。
 
 ```bash
-./scripts/docker-dev.sh                         # ER-Force
+./scripts/docker-dev.sh                         # ER-Force と Duck
 ./scripts/docker-dev.sh --minimal -d            # シミュレータ開発用の構成
 ./scripts/docker-dev.sh real                    # 実機
 ./scripts/docker-dev.sh down
