@@ -100,7 +100,7 @@ scenario-test-clean:
 	@rm -rf scenario_test_env
 	@echo "Dockerイメージを削除中..."
 	@docker rmi ghcr.io/ibis-ssl/crane:$(CRANE_TAG) 2>/dev/null || true
-	@echo "ssl-log-recorderを削除中..."
+	@echo "旧バージョンで取得したssl-log-recorderを削除中..."
 	@rm -f ssl-log-recorder
 	@echo "ssl-go-toolsを削除中..."
 	@rm -rf ssl-go-tools

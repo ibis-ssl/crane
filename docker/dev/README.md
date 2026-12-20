@@ -3,11 +3,29 @@
 シミュレーションと実機で共用する。リポジトリルートから起動スクリプトを使う。
 
 ```bash
-./scripts/docker-dev.sh                         # ER-Force
+./scripts/docker-dev.sh                         # ER-Force と Duck
 ./scripts/docker-dev.sh --minimal -d            # シミュレータ開発用の構成
 ./scripts/docker-dev.sh real                    # 実機
 ./scripts/docker-dev.sh down
 ```
+
+## SSLログレコーダーと機体帰還の録画
+
+Crane の Docker 開発環境を通常起動すると、既定ではレコーダーのイメージを取得し、録画を自動で開始します。レコーダーを個別に起動・更新する必要はありません。`--minimal` では録画しません。
+
+### 機体帰還を録画する
+
+既定では公式ログ（`.log.gz`）だけを記録します。機体帰還も残す場合は、[設定例](../config/ssl-recorder-feedback.example.json)をリポジトリの外にコピーし、0番機の `base_address` を使用環境に合わせます。機体番号の列挙は不要です。
+
+```bash
+cp docker/config/ssl-recorder-feedback.example.json "$HOME/ssl-recorder-feedback.json"
+# base_address が使用環境と異なる場合はコピーを編集する
+export SSL_RECORDER_FEEDBACK_CONFIG="$HOME/ssl-recorder-feedback.json"
+```
+
+設定ファイルはコンテナの UID 1000 が読み取れ、保存先は同 UID が新規ファイルを作成できる権限にしてください。設定は次回の通常起動で反映されます。無効化する場合は `unset SSL_RECORDER_FEEDBACK_CONFIG` を実行し、`.env` にも指定していれば削除します。保存先は従来どおりリポジトリ直下です。`.feedback` は機体帰還、`.partial` は未完了のため、**外部に配布するのは完成した公式ログだけ**です。[ログ形式と対応付け](https://github.com/ibis-ssl/specs/blob/main/pc/match_feedback_log.md)を参照してください。
+
+配布先と版の固定方法は[録画経路の一覧](../README.md#sslログレコーダーを起動する経路)を参照してください。
 
 ## 運用上の注意
 

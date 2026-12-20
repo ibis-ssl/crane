@@ -145,7 +145,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", dest="json_stdout", help="JSON で出す"
     )
 
-    watch = sub.add_parser("watch", help="フィードバックを multicast で受ける")
+    watch = sub.add_parser("watch", help="フィードバックを購読 unicast で受ける")
     watch.add_argument("--robot", type=int, dest="robot_id", required=True)
     watch.add_argument("--interface-ip")
     watch.add_argument("--duration", type=float, help="秒。省略時は Ctrl-C まで")

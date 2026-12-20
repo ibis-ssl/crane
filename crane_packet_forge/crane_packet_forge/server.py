@@ -142,7 +142,7 @@ class ForgeState:
             stats = self.watcher.stats
             feedback = {
                 "robot_id": self.watcher.robot_id,
-                "group": self.watcher.group,
+                "group": self.watcher.cm4_host,  # 購読先 CM4（旧: multicast group）
                 "port": self.watcher.port,
                 "received": stats.received,
                 "bad_sync": stats.bad_sync,

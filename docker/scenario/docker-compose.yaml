@@ -3,7 +3,7 @@
 #   crane --12400+id mode4--> cm4-sim --12346 mode3--> simulator-cli
 #     ^                       ^                          |
 #     |                       +-- unicast feedback 127.0.0.1:50100+id --+
-#     +-- multicast feedback 224.5.20.(100+id):50100+id（cm4-sim が再配信）--+
+#     +-- unicast feedback 127.0.0.1:50900+id（crane が購読 127.0.0.1:12360+id を送り、cm4-sim が返す）--+
 #
 # 位置制御ループは cm4-sim（実機 CM4 相当）が閉じる。crane は位置指令を出すだけなので、
 # 不安定な無線経路に相当する区間が制御ループの外側に出る。
@@ -71,6 +71,7 @@ services:
     environment:
       # mode 4（位置指令）を出すのは visibility_graph だけ。rvo2 は mode 3 を出す。
       - PLANNER=${PLANNER:-visibility_graph}
+      - CRANE_TRACKER_SOURCE=port
     command: |
       bash -c "
       source /root/ibis_ws/install/setup.bash &&

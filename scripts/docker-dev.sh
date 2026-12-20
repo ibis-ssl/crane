@@ -1,13 +1,14 @@
 #!/bin/bash
 # Docker開発環境の起動スクリプト
 # Usage:
-#   ./scripts/docker-dev.sh [sim|real] [--minimal] [--robot-manager|--no-debug] [docker-compose-args...]
+#   ./scripts/docker-dev.sh [sim|real] [--minimal | --manual-tracker] [--robot-manager|--no-debug] [docker-compose-args...]
 #
 # Examples:
 #   ./scripts/docker-dev.sh                     # sim環境(ER-Force)
 #   ./scripts/docker-dev.sh --minimal           # 最小構成(シミュレータ + GCのみ)
 #   ./scripts/docker-dev.sh -d                  # sim環境(バックグラウンド)
 #   ./scripts/docker-dev.sh --robot-manager     # robot-managerあり(sim環境)
+#   ./scripts/docker-dev.sh sim --manual-tracker up -d # トラッカーはホストで別起動
 #   ./scripts/docker-dev.sh down                # 停止
 
 set -e
@@ -23,6 +24,7 @@ COMPOSE_FILE="docker/dev/docker-compose.yaml"
 MODE="sim"
 ENABLE_ROBOT_MANAGER=""
 MINIMAL=false
+MANUAL_TRACKER=false
 DOCKER_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -37,6 +39,10 @@ while [[ $# -gt 0 ]]; do
         ;;
     --minimal)
         MINIMAL=true
+        shift
+        ;;
+    --manual-tracker)
+        MANUAL_TRACKER=true
         shift
         ;;
     --no-debug)
@@ -121,7 +127,7 @@ targets_duck() {
         arg=$1
         shift
         case "$arg" in
-        "$COMPOSE_COMMAND" | -d | --detach | --no-deps) continue ;;
+        "$COMPOSE_COMMAND" | -d | --detach | --no-deps | --force-recreate) continue ;;
         -p | --project-name | --attach | --no-attach)
             (($#)) || return 0
             shift
@@ -137,16 +143,49 @@ targets_duck() {
     [[ $targeted == false ]]
 }
 
+if [[ $MANUAL_TRACKER == true ]]; then
+    if [[ $MODE != sim || $MINIMAL == true ]]; then
+        echo "--manual-tracker は sim 専用です。--minimal とは併用できません。" >&2
+        exit 2
+    fi
+
+    # サービス名や別構成を渡せると、トラッカー除外を保証できない。
+    if [[ ${DOCKER_ARGS[0]:-} == up ]]; then
+        DOCKER_ARGS=("${DOCKER_ARGS[@]:1}")
+    fi
+    if ((${#DOCKER_ARGS[@]} > 1)) || [[ -n ${DOCKER_ARGS[0]+set} && ${DOCKER_ARGS[0]} != -d && ${DOCKER_ARGS[0]} != --detach ]]; then
+        echo "使い方: ./scripts/docker-dev.sh sim --manual-tracker up [-d]" >&2
+        exit 2
+    fi
+    DOCKER_ARGS=(up "${DOCKER_ARGS[@]}")
+
+    export TRACKER_PORT=11010
+    running_services=$("${compose[@]}" ps --all --status running --status restarting --status paused --services) || exit 1
+    if grep -xEq 'duck-tracker|autoref-erforce' <<<"$running_services"; then
+        echo "既存のトラッカーを停止してから再実行してください。./scripts/docker-dev.sh sim ps --all で確認し、対象だけを docker stop <コンテナ名> で停止します。" >&2
+        exit 1
+    fi
+
+    services=$("${compose[@]}" config --services) || exit 1
+    manual_services=()
+    while IFS= read -r service; do
+        case "$service" in
+        "" | duck-tracker | autoref-erforce) ;;
+        *) manual_services+=("$service") ;;
+        esac
+    done <<<"$services"
+    if ((${#manual_services[@]} == 0)); then
+        echo "手動トラッカーモードで起動できるサービスがありません。" >&2
+        exit 1
+    fi
+    DOCKER_ARGS+=(--no-deps "${manual_services[@]}")
+fi
+
 case "$COMPOSE_COMMAND" in
 up | run | start | restart | create | pull)
-    if targets_duck; then
+    if [[ $MANUAL_TRACKER == false ]] && targets_duck; then
         if [[ $COMPOSE_COMMAND != start && $COMPOSE_COMMAND != restart && ${DUCK_TRACKER_IMAGE:-} == local && -z ${DUCK_TRACKER_REVISION:-} ]]; then
             echo "Duck をローカル版で起動するには DUCK_TRACKER_REVISION が必要です。" >&2
-            exit 1
-        fi
-        # 実機時は 11010 を複数の受信者で共有するため LAN にも送信する。これは利用者の確認であり通信の隔離ではない。
-        if [[ $MODE == real && $COMPOSE_COMMAND != create && $COMPOSE_COMMAND != pull && ${DUCK_REAL_EXCLUSIVE:-} != 1 ]]; then
-            echo "実機の Duck は専用 LAN で 224.5.23.2:11010 の他の送信元を止め、DUCK_REAL_EXCLUSIVE=1 を指定してください。" >&2
             exit 1
         fi
     fi
@@ -186,6 +225,9 @@ if [[ $MODE == "sim" ]]; then
     echo "シミュレータ: ER-Force"
 fi
 echo "最小構成 (--minimal): $MINIMAL"
+if [[ $MANUAL_TRACKER == true ]]; then
+    echo "トラッカー: 手動起動"
+fi
 echo "robot-manager: $ENABLE_ROBOT_MANAGER"
 echo "compose command: $COMPOSE_COMMAND"
 echo "Compose file: $COMPOSE_FILE"
@@ -217,9 +259,9 @@ else
 fi
 
 if [[ $MODE == "sim" ]]; then
-    export DUCK_TRACKER_PROFILE=sim DUCK_AUTOREF_PORT=11011
+    export DUCK_TRACKER_PROFILE=sim
 else
-    export VISION_PORT=10006 REFEREE_PORT=10003 TRACKER_PORT=10010 DUCK_TRACKER_PROFILE=default DUCK_AUTOREF_PORT=10010
+    export VISION_PORT=10006 REFEREE_PORT=10003 DUCK_TRACKER_PROFILE=default
 fi
 
 # 公開済みの main だけ毎回確認し、ローカル版は取得しない。
@@ -244,7 +286,7 @@ if [[ $MINIMAL == "true" ]] && [[ $COMPOSE_COMMAND == "up" ]]; then
         DOCKER_ARGS+=("ssl-game-controller" "ssl-vision-client" "web-debugger")
     fi
     services=$("${compose[@]}" config --services)
-    if grep -qx autoref-erforce <<<"$services" && { [[ $MODE == sim ]] || grep -qx duck-tracker <<<"$services"; }; then
+    if grep -qx autoref-erforce <<<"$services" && [[ $MODE == sim ]]; then
         DOCKER_ARGS+=("autoref-erforce")
     fi
     if grep -qx duck-tracker <<<"$services"; then

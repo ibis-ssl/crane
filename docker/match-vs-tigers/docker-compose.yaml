@@ -76,6 +76,8 @@ services:
   crane:
     image: ghcr.io/ibis-ssl/crane:${CRANE_TAG:-match-local}
     container_name: match_crane
+    environment:
+      CRANE_TRACKER_SOURCE: port
     network_mode: host
     volumes:
       - ./crane-rosbag:/root/crane-rosbag
@@ -108,13 +110,20 @@ services:
     restart: "no"
 
   ssl-log-recorder:
-    image: robocupssl/ssl-log-recorder:latest
+    image: ${SSL_LOG_RECORDER_IMAGE:-ghcr.io/ibis-ssl/ssl-log-recorder:latest}
+    pull_policy: ${SSL_LOG_RECORDER_PULL_POLICY:-always}
     container_name: match_log_recorder
     network_mode: host
     stop_signal: SIGINT
     stop_grace_period: 30s
     volumes:
       - ./ssl-logs:/logs:rw
+      - type: bind
+        source: ${SSL_RECORDER_FEEDBACK_CONFIG:-../config/ssl-recorder-feedback.example.json}
+        target: /recorder/feedback.json
+        read_only: true
+        bind:
+          create_host_path: false
     working_dir: /logs
     command:
       - -referee-address
@@ -124,6 +133,7 @@ services:
       - -vision-tracker-address
       - "224.5.23.2:11010"
       - -vision-legacy-enabled=false
+      - "-feedback-config=${SSL_RECORDER_FEEDBACK_CONFIG:+/recorder/feedback.json}"
     restart: "no"
 
   match-controller:

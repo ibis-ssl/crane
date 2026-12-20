@@ -38,21 +38,37 @@ limitations under the License.
   <let name="ibis_unicast_to_robot_ip" value="false" if="$(var sim)"/>
   <let name="vision_port" value="10020" if="$(var sim)"/>
   <let name="referee_port" value="11003" if="$(var sim)"/>
+  <!-- feedback は CM4 への購読 + unicast。sim は cm4_sim が同一ホストで 50100+ID を bind するため
+       crane の受信ポートを 50900+ID にずらし、購読は 127.0.0.1:(12360+ID) へ送る -->
+  <let name="feedback_port_base" value="50900" if="$(var sim)"/>
+  <let name="feedback_subscribe_host" value="127.0.0.1" if="$(var sim)"/>
+  <let name="feedback_subscribe_port_stride" value="1" if="$(var sim)"/>
 
   <!-- sim=false の場合（実機ネットワーク） -->
   <let name="ibis_unicast_to_robot_ip" value="true" unless="$(var sim)"/>
   <let name="vision_port" value="10006" unless="$(var sim)"/>
   <let name="referee_port" value="10003" unless="$(var sim)"/>
+  <let name="feedback_port_base" value="50100" unless="$(var sim)"/>
+  <let name="feedback_subscribe_host" value="" unless="$(var sim)"/>
+  <let name="feedback_subscribe_port_stride" value="0" unless="$(var sim)"/>
 
-  <!-- 共通固定設定 -->
-  <arg name="tracker_port" default="11010" description="Tracker(tracked frame)のUDPポート。実機の環境によって異なる（例: 10010）"/>
+  <!-- 共通設定 -->
+  <arg name="tracker_source" default="$(env CRANE_TRACKER_SOURCE erforce)" description="Crane が使う追跡元。既定は erforce。duck / erforce で名前を指定。port は最初の送信元に固定">
+    <choice value="port"/>
+    <choice value="duck"/>
+    <choice value="erforce"/>
+  </arg>
+  <let name="tracker_source_name" value="*"/>
+  <let name="tracker_source_name" value="duck-crane" if="$(equals $(var tracker_source) duck)"/>
+  <let name="tracker_source_name" value="ER-FORCE" if="$(equals $(var tracker_source) erforce)"/>
+  <arg name="tracker_port" default="11010" description="SSL-Tracker の受信ポート"/>
   <let name="ibis_target_address" value="127.0.0.1"/>
   <let name="ibis_target_port" value="12345"/>
   <!-- cm4_sim の機体別受信ポートの基準（機体 N は 12400 + N） -->
   <let name="ibis_sim_port_base" value="12400"/>
 
   <!-- 使用ポート情報の表示 -->
-  <log message="[crane.launch.xml] sim=$(var sim), team=$(var team), initial_color=$(var team_color) | Ports: Vision=$(var vision_port), Referee=$(var referee_port), Tracker=$(var tracker_port)"/>
+  <log message="[crane.launch.xml] sim=$(var sim), team=$(var team), initial_color=$(var team_color) | Ports: Vision=$(var vision_port), Referee=$(var referee_port), Tracker=$(var tracker_port), tracker_source=$(var tracker_source)"/>
 
   <!-- ============================================================ -->
   <!-- ロボット性能パラメータ -->
@@ -214,6 +230,9 @@ limitations under the License.
 
   <node pkg="crane_robot_receiver" exec="robot_receiver_node" output="screen" respawn="true">
     <param name="max_robot_id" value="11"/>
+    <param name="port_base" value="$(var feedback_port_base)"/>
+    <param name="subscribe_host" value="$(var feedback_subscribe_host)"/>
+    <param name="subscribe_port_stride" value="$(var feedback_subscribe_port_stride)"/>
   </node>
 
   <!-- Webデバッガー（ブラウザ http://localhost:8090 でアクセス可能） -->
@@ -230,6 +249,7 @@ limitations under the License.
     <param name="vision_port" value="$(var vision_port)"/>
     <param name="tracker_address" value="224.5.23.2"/>
     <param name="tracker_port" value="$(var tracker_port)"/>
+    <param name="tracker_source_name" value="$(var tracker_source_name)" type="str"/>
     <param name="is_emplace_positive_side" value="$(var is_emplace_positive_side)"/>
     <param name="slack.robot_max_acceleration" value="$(var slack.robot_max_acceleration)"/>
     <param name="slack.robot_max_velocity" value="$(var slack.robot_max_velocity)"/>
@@ -281,7 +301,7 @@ limitations under the License.
   <!-- 除外: /diagnostics（/diagnostics_aggで代替）, **/process_time, /parameter_events, /events/write_split -->
   <group if="$(var record)">
     <executable
-      cmd="ros2 bag record -s mcap --compression-mode file --compression-format zstd --log-level fatal --topics /world_model /control_targets /robot_commands /game_analysis /robot_feedback /referee /play_situation /robot_select_results /game_event /kick_prediction_traces /rosout /aggregated_svgs /diagnostics_agg /ping /visualizer_svgs /position_control_config /sent_robot_commands /cm4_diagnostics"
+      cmd="ros2 bag record -s mcap --compression-mode file --compression-format zstd --log-level fatal --topics /world_model /control_targets /robot_commands /game_analysis /robot_feedback /referee /play_situation /robot_select_results /game_event /kick_prediction_traces /rosout /aggregated_svgs /diagnostics_agg /ping /visualizer_svgs /position_control_config /sent_robot_commands /cm4_diagnostics /robot_status"
     />
   </group>
 
