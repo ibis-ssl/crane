@@ -59,7 +59,7 @@ read_tracker_selection() {
 ensure_tracker_transition() {
     local -a active_states=(--status running --status restarting --status paused)
     case "$COMPOSE_COMMAND" in
-    up | create | run | unpause | watch | scale) ;;
+    up | create | run) ;;
     start | restart) active_states=() ;;
     *) return 0 ;;
     esac

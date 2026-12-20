@@ -110,6 +110,13 @@ detect_compose_command() {
 }
 
 COMPOSE_COMMAND="$(detect_compose_command)"
+# これらの別入口は Compose 自身がサービスを開始／再開する。sim/real の起動準備を迂回させない。
+case "$COMPOSE_COMMAND" in
+watch | scale | unpause)
+    echo "$COMPOSE_COMMAND はこのスクリプトではサポートしません。選択済みの構成を up で起動してください。" >&2
+    exit 2
+    ;;
+esac
 
 compose=(docker compose -f "$COMPOSE_FILE")
 if [[ $MODE == "sim" ]]; then
@@ -253,7 +260,7 @@ echo ""
 HAS_SUBCOMMAND=false
 for arg in "${DOCKER_ARGS[@]}"; do
     case "$arg" in
-    up | down | build | ps | start | stop | restart | logs | config | exec | run | pull | create | kill | rm | top | watch | scale | unpause)
+    up | down | build | ps | start | stop | restart | logs | config | exec | run | pull | create | kill | rm | top)
         HAS_SUBCOMMAND=true
         break
         ;;

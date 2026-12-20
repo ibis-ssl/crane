@@ -89,6 +89,10 @@ COMPOSE_CLI=$(command -v docker)
 printf '#!/bin/sh\nexit 0\n' >stub/sudo
 cat >stub/docker <<'EOF'
 #!/usr/bin/env bash
+if [[ ${TEST_BLOCK_ALL_DOCKER:-false} == true ]]; then
+    echo 'Docker must not be called' >&2
+    exit 97
+fi
 if [[ $1 == inspect ]]; then
     printf '%s\n' "${TEST_ACTIVE_STATE:-}"
     exit 0
