@@ -22,7 +22,7 @@ for er in 0 1; do for duck in 0 1; do
         if ((er && duck)); then
             erport=11010
         fi
-        if ((er)); then rec=$erport; else erport=11019; fi
+        if ((er)); then rec=$erport; else erport=11011; fi
         bash scripts/docker-dev.sh "$mode" config --format json | sed -n '/^{/,$p' >selected.json
         jq -e --argjson er "$er" --argjson duck "$duck" --arg ep "$erport" --arg v "$vision" \
             --arg gc "224.5.23.2:$gc" --arg rec "224.5.23.2:$rec" '

@@ -197,7 +197,7 @@ for selected in duck-tracking duck-only; do
         if [[ $selected == duck-only ]]; then
             grep -qx autoref-erforce services
             resolved "$mode" autoref-erforce >private-ref
-            grep -A1 -- '--tracker-port' private-ref | grep -Fq '"11019"'
+            grep -A1 -- '--tracker-port' private-ref | grep -Fq '"11011"'
             check_tracking "$mode" none 11010
         fi
         if [[ $mode == sim ]]; then

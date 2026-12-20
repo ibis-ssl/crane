@@ -165,7 +165,7 @@ int main(int argc, char ** argv)
   const auto dest = address(10020, inet_addr(group));
   const auto geo = geometry();
   std::array<Stream, 2> streams{
-    {{receiver(11010), public_sources}, {receiver(11019), mode == "duck" ? 2 : 0}}};
+    {{receiver(11010), public_sources}, {receiver(11011), mode == "duck" ? 2 : 0}}};
   for (unsigned i = 0; i < 1800; ++i) {
     if (i % 25 == 0) send_frame(tx, dest, geo);
     send_frame(tx, dest, detection(i));
@@ -175,7 +175,7 @@ int main(int argc, char ** argv)
     if (i >= 200 && streams[0].complete() && streams[1].complete()) break;
   }
   for (size_t i = 0; i < streams.size(); ++i) {
-    std::cout << mode << " UDP " << (i ? 11019 : 11010)
+    std::cout << mode << " UDP " << (i ? 11011 : 11010)
               << " packets/blue7: Duck=" << streams[i].packets[0] << '/' << streams[i].blue7[0]
               << " ER-Force=" << streams[i].packets[1] << '/' << streams[i].blue7[1] << '\n';
   }

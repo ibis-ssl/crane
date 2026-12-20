@@ -4,7 +4,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-project=tracker-log-${GITHUB_RUN_ID:-$}-${GITHUB_RUN_ATTEMPT:-1}
+project=tracker-log-${GITHUB_RUN_ID:-$$}-${GITHUB_RUN_ATTEMPT:-1}
 lab=(docker compose -p "$project" -f "$work/lab.json")
 cleanup() {
     result=$?

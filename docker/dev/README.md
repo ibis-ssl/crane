@@ -28,7 +28,7 @@ services:
 | シミュレーション | `./scripts/docker-dev.sh sim up -d` |
 | 実機 | `./scripts/docker-dev.sh real up -d` |
 
-Duck だけを選んでも AutoRef は審判のために動き、内部追跡を Duck・GC・SSL ログの配信先に混ぜません。
+Duck だけを選んでも AutoRef は審判のために動きます。sim・real とも、AutoRef の非公開追跡は 11011、Duck の公開と SSL ログは 11010 です。
 
 ### Crane が使う追跡元（1つだけ）
 

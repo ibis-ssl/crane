@@ -13,7 +13,7 @@ x-autoref: &autoref
     - --vision-port
     - "${VISION_PORT:-10020}"
     - --tracker-port
-    - "11019"
+    - "11011"
     - --gc-port
     - "${REFEREE_PORT:-11003}"
 
