@@ -60,7 +60,7 @@ docker inspect crane-duck-tracker --format '{{.Config.Image}}'
 
 表示が `duck-tracker:<手元のコミットID>` なら、公開イメージではなくローカルビルドが選ばれています。起動スクリプトはシミュレーションのマルチキャストをホスト内に隔離します。Compose を直接起動してこの手順を飛ばさないでください。[Crane の通信・トラッカー切替手順](network.md#トラッカーの選択と録画)
 
-4. 別のターミナルで、ビルドした Crane を起動します。
+1. 別のターミナルで、ビルドした Crane を起動します。
 
 ```bash
 cd ~/ibis_ws
@@ -69,7 +69,7 @@ source install/local_setup.bash
 ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph record:=false
 ```
 
-5. `ros2 topic echo /world_model` で `delay_checkpoints` の `tracker_udp_received` と `tracker_parsed` が更新されることを確認します。**フィールドに座標が出るだけでは合格にしません。** Vision の代替表示でも座標が出るためです。終了は Crane を Ctrl+C で止め、Crane リポジトリで `./scripts/docker-dev.sh sim down`。試走中は **11010 への追跡結果の送信元を Duck 1つ**にします。
+1. `ros2 topic echo /world_model` で `delay_checkpoints` の `tracker_udp_received` と `tracker_parsed` が更新されることを確認します。**フィールドに座標が出るだけでは合格にしません。** Vision の代替表示でも座標が出るためです。終了は Crane を Ctrl+C で止め、Crane リポジトリで `./scripts/docker-dev.sh sim down`。試走中は **11010 への追跡結果の送信元を Duck 1つ**にします。
 
 ## 4. 実機に切り替える
 
