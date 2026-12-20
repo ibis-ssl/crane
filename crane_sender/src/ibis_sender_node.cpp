@@ -31,6 +31,8 @@
 #include "crane_sender/atlas_position_control.hpp"
 #include "crane_sender/latency_time.hpp"
 #include "crane_sender/robot_packet.h"
+#include "crane_sender/stale_vision_limit.hpp"
+#include "crane_sender/vision_observation.hpp"
 
 namespace crane
 {
@@ -154,7 +156,9 @@ private:
   double atlas_agility_ = 1.0;           // 機動性 0..1
   double atlas_yaw_priority_ = 0.6;      // 方位優先度 0..1
   int atlas_reversal_speed_mm_s_ = 150;  // 駆動反転許可速度の上限 0..500 mm/s
-  int atlas_lookahead_ms_ = 20;          // 並進方向の先読み 0..80 ms
+  // 最後の正常観測からの経過に応じた速度上限の引き下げ。start_ms が 0 以下で無効（既定）
+  stale_vision_limit::Config stale_vision_{};
+  int atlas_lookahead_ms_ = 20;  // 並進方向の先読み 0..80 ms
 
   struct RobotFeedbackCache
   {
@@ -196,6 +200,12 @@ public:
       this, "atlas_pad_polar.reversal_speed_mm_s", atlas_reversal_speed_mm_s_);
     crane::get_or_declare_parameter(this, "atlas_pad_polar.lookahead_ms", atlas_lookahead_ms_);
     crane::get_or_declare_parameter(this, "atlas_pad_polar.use_path", atlas_use_path_);
+    crane::get_or_declare_parameter(
+      this, "atlas_pad_polar.stale_vision_start_ms", stale_vision_.start_ms);
+    crane::get_or_declare_parameter(
+      this, "atlas_pad_polar.stale_vision_full_ms", stale_vision_.full_ms);
+    crane::get_or_declare_parameter(
+      this, "atlas_pad_polar.stale_vision_min_speed", stale_vision_.min_speed);
     if (atlas_pad_polar_mode_ != 3 && atlas_pad_polar_mode_ != 5) {
       RCLCPP_ERROR(
         get_logger(), "atlas_pad_polar.mode=%d は未対応です（3 か 5）。5 を使います",
@@ -420,6 +430,20 @@ private:
     }
     in.target_theta = command.target_theta;
     in.linear_velocity_limit = packet.linear_velocity_limit;
+    // 古い位置のまま高速に走らない。stamp が据え置かれる odom 代用中も、経過に応じて落ちる。
+    {
+      const double elapsed_ms = command.elapsed_time_ms_since_last_vision;
+      const double base_limit = in.linear_velocity_limit;
+      const double scale = stale_vision_limit::scale(elapsed_ms, base_limit, stale_vision_);
+      in.linear_velocity_limit = static_cast<float>(base_limit * scale);
+      if (stale_vision_.start_ms > 0.0) {
+        addOrUpdatePlanningFactor(
+          command, "SenderStaleVisionLimit",
+          std::format(
+            "scale={:.3f} limit={:.2f} base={:.2f} elapsed_ms={:.0f}", scale,
+            in.linear_velocity_limit, base_limit, elapsed_ms));
+      }
+    }
     in.acceleration_limit = packet.acceleration_limit;
     in.angular_velocity_limit = packet.angular_velocity_limit;
     in.yaw_valid = packet.is_vision_available;
@@ -624,6 +648,21 @@ private:
     freeifaddrs(interfaces);
   }
 
+  // Radxa へ送る観測位置。world model が odom 代用中なら最後の正常な観測、それ以外は current_pose。
+  std::pair<double, double> selectVisionObservation(const crane_msgs::msg::RobotCommand & command)
+  {
+    if (world_model) {
+      for (const auto & robot : world_model->getMsg().robot_info_ours) {
+        if (robot.id != command.robot_id) continue;
+        const bool stamp_valid = robot.vision.stamp.sec != 0 || robot.vision.stamp.nanosec != 0;
+        return vision_observation::selectObservationXY(
+          command.current_pose.x, command.current_pose.y, robot.pose.x, robot.pose.y,
+          robot.vision.pose.x, robot.vision.pose.y, stamp_valid);
+      }
+    }
+    return {command.current_pose.x, command.current_pose.y};
+  }
+
   RobotCommandV2 createRobotPacket(
     const crane_msgs::msg::RobotCommand & command, int counter,
     const std::vector<uint8_t> & available_ids)
@@ -643,8 +682,13 @@ private:
 
     packet.header = 0x00;
     packet.check_counter = counter;
-    packet.vision_global_pos[0] = command.current_pose.x;
-    packet.vision_global_pos[1] = command.current_pose.y;
+    {
+      // odom 代用中は、制御用の current_pose（odom）ではなく最後の正常な観測を送る。
+      // 経過時間は観測の時刻から計算しているので、この組で Radxa の移動量の加算が整合する。
+      auto [obs_x, obs_y] = selectVisionObservation(command);
+      packet.vision_global_pos[0] = obs_x;
+      packet.vision_global_pos[1] = obs_y;
+    }
     packet.vision_global_theta = command.current_pose.theta;
     packet.is_vision_available =
       std::count(available_ids.begin(), available_ids.end(), command.robot_id) == 1;

@@ -13,6 +13,7 @@
 #include <robocup_ssl_msgs/ssl_vision_wrapper_tracked.pb.h>
 
 #include <Eigen/Dense>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <crane_comm/unicast.hpp>
@@ -25,6 +26,8 @@
 #include <crane_msgs/msg/robot_feedback_array.hpp>
 #include <crane_msgs/msg/robot_info.hpp>
 #include <crane_msgs/msg/world_model.hpp>
+#include <crane_world_model_publisher/robot_odom_fallback.hpp>
+#include <crane_world_model_publisher/tracker_stale_detector.hpp>
 #include <crane_world_model_publisher/vision_ball_velocity_estimator.hpp>
 #include <deque>
 #include <functional>
@@ -222,6 +225,31 @@ private:
   bool has_vision_updated_;
   int feedback_stale_timeout_ms_{100};
   double robot_vision_hold_sec_{0.15};
+  // 4WS（Atlas）でビジョンが robot_vision_hold_sec_ を超えて途切れたとき、feedback の odom 位置で
+  // 利用可能のままにする上限 [s]。0 以下で無効（既定）。
+  double robot_odom_fallback_sec_{0.0};
+  // 代用開始時に、odom と最後の正常なビジョン位置の距離がこの値 [m] を超えるなら代用しない。
+  // 0 以下で検証なし（既定）。
+  double robot_odom_fallback_max_jump_m_{0.0};
+  // odom 代用中のロボット（味方のみ）。切替・復帰のログと、復帰時の位置の飛びの算出に使う。
+  struct OdomFallbackState
+  {
+    bool active = false;
+    double last_x = 0.0;
+    double last_y = 0.0;
+  };
+  std::array<OdomFallbackState, 20> odom_fallback_state_{};
+
+  // トラッカーの等速外挿の検知（味方 4WS のみ）。tracker_stale_frames_ が 0 以下で無効（既定）。
+  int tracker_stale_frames_{0};
+  // フレーム時刻の間隔がこの秒数以上空いた最初のフレームで速度が同一なら外挿とみなす。
+  // 0 以下で無効。
+  double tracker_stale_gap_sec_{0.0};
+  double tracker_stale_min_speed_{0.3};
+  std::array<TrackerStaleDetector, 20> tracker_stale_detectors_{};
+  // feedback から分かった味方の機体種別（4WS か）。processTrackedFrame は feedback を持たないため
+  // 最後に受信した値を覚えておく。未受信は 4WS でないものとして扱う。
+  std::array<bool, 20> our_robot_is_4ws_{};
 
   // エラー継続時間を算出するためのトラッキング用構造体
   struct ErrorTracker
@@ -352,6 +380,17 @@ private:
   auto loadFieldGeometryFromConfig(const std::string & config_path) -> bool;
   auto reportError(const std::string & error_message) -> void;
 
+  // ビジョンが途切れた味方 4WS ロボットの位置を feedback の odom で代用する
+  // （robot_odom_fallback_sec_ > 0 のときのみ）。
+  auto applyOdomFallback(
+    crane_msgs::msg::RobotInfo & robot, const crane_msgs::msg::RobotFeedback & feedback,
+    double feedback_age_ms, const rclcpp::Time & now) -> void;
+  // ビジョンの保持時間を超えたロボットを利用不可にする。tracker のパケットが来ない間も
+  // world_model の publish 周期で評価するために、processTrackedFrame とは別に呼ぶ。
+  auto applyVisionHold(crane_msgs::msg::RobotInfo & robot, const rclcpp::Time & now) const -> void;
+  // feedback が来なくなったとき、代用中ならログを出して代用状態を解除する。
+  auto endOdomFallbackIfActive(const crane_msgs::msg::RobotInfo & robot) -> void;
+
   auto mergeRobotInfo(
     const crane_msgs::msg::RobotInfo & vision_robot,
     const crane_msgs::msg::RobotInfo & feedback_robot) -> crane_msgs::msg::RobotInfo;
@@ -387,6 +426,11 @@ private:
   auto processTrackedFrame(const robocup_ssl_msgs::msg::TrackedFrame & tracked_frame) -> void;
   auto convertTrackedRobot(const robocup_ssl_msgs::msg::TrackedRobot & tracked_robot)
     -> crane_msgs::msg::RobotInfo;
+  // トラッカーの外挿を検知したロボットの位置・時刻を、外挿の始まりのものに据え置く
+  // （tracker_stale_frames_ > 0 の味方 4WS のみ）。
+  auto applyTrackerStaleHold(
+    crane_msgs::msg::RobotInfo & robot, const robocup_ssl_msgs::msg::TrackedFrame & tracked_frame,
+    const robocup_ssl_msgs::msg::TrackedRobot & tracked_robot, const rclcpp::Time & now) -> void;
 };
 }  // namespace crane
 

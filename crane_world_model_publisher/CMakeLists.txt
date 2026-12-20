@@ -65,6 +65,8 @@ if(BUILD_TESTING)
   ament_auto_add_gtest(test_tracker_source test/test_tracker_source.cpp)
   target_link_libraries(test_tracker_source ${PROJECT_NAME}_component)
   set_tests_properties(test_tracker_source PROPERTIES ENVIRONMENT "ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST")
+  ament_auto_add_gtest(test_robot_odom_fallback test/test_robot_odom_fallback.cpp)
+  ament_auto_add_gtest(test_tracker_stale_detector test/test_tracker_stale_detector.cpp)
 endif()
 
 ament_auto_package(USE_SCOPED_HEADER_INSTALL_DIR INSTALL_TO_SHARE config)
