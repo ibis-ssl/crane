@@ -47,6 +47,9 @@ WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
   // Tracker/legacy切替パラメータ
   config_.tracker_address = crane::get_or_declare_parameter(node, "tracker_address", "224.5.23.2");
   config_.tracker_port = crane::get_or_declare_parameter(node, "tracker_port", 10010);
+  crane::get_or_declare_parameter(node, "tracker_source_name", config_.tracker_source_name);
+  crane::get_or_declare_parameter(
+    node, "tracker_source_stale_timeout_sec", tracker_source_stale_timeout_sec_);
   use_udp_detection_ = crane::get_or_declare_parameter(node, "use_udp_detection", false);
   crane::get_or_declare_parameter(node, "feedback_stale_timeout_ms", feedback_stale_timeout_ms_);
   crane::get_or_declare_parameter(node, "robot_vision_hold_sec", robot_vision_hold_sec_);
@@ -84,8 +87,8 @@ WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
       }
     });
     RCLCPP_INFO(
-      node.get_logger(), "WorldModelDataProvider Tracker設定: %s:%d",
-      config_.tracker_address.c_str(), config_.tracker_port);
+      node.get_logger(), "WorldModelDataProvider Tracker設定: %s:%d (source_name: %s)",
+      config_.tracker_address.c_str(), config_.tracker_port, config_.tracker_source_name.c_str());
   } catch (const std::exception & ex) {
     reportError("Trackerの初期化に失敗しました: " + std::string(ex.what()));
     RCLCPP_ERROR(node.get_logger(), "Trackerの初期化に失敗しました: %s", ex.what());
@@ -320,7 +323,8 @@ auto WorldModelDataProvider::on_udp_timer() -> void
     try {
       robocup_ssl::TrackerWrapperPacket wrapper_packet;
       if (
-        wrapper_packet.ParseFromString(tracker_packet.data) && wrapper_packet.has_tracked_frame()) {
+        wrapper_packet.ParseFromString(tracker_packet.data) && wrapper_packet.has_tracked_frame() &&
+        acceptsTracker(wrapper_packet)) {
         auto tracked_frame_msg = parseTrackedFrameFromWrapper(wrapper_packet);
         latest_tracked_frame = tracked_frame_msg;
         has_tracked_frame_updated_ = true;
@@ -337,6 +341,46 @@ auto WorldModelDataProvider::on_udp_timer() -> void
 
   // 設定ファイルで初期化済みでも、Vision geometry受信後の更新を反映するため毎周期評価する
   updateGeometryIfNeeded();
+}
+
+auto WorldModelDataProvider::acceptsTracker(const robocup_ssl::TrackerWrapperPacket & packet)
+  -> bool
+{
+  const auto & uuid = packet.uuid();
+  const auto & name = packet.source_name();
+  const auto now = std::chrono::steady_clock::now();
+  if (uuid.empty()) {
+    return false;
+  }
+  // 選択中の送信元が途絶えたら固定を解く。送信元の再起動で UUID が変わっても追従するため。
+  if (
+    active_tracker_source_ && now - last_accepted_tracker_steady_ >
+                                std::chrono::duration<double>(tracker_source_stale_timeout_sec_)) {
+    RCLCPP_WARN(
+      node.get_logger(), "Tracker source %s (UUID: %s) が %.1f 秒途絶えたため、選択し直します",
+      active_tracker_source_->second.c_str(), active_tracker_source_->first.c_str(),
+      tracker_source_stale_timeout_sec_);
+    active_tracker_source_.reset();
+  }
+  if (!active_tracker_source_) {
+    if (config_.tracker_source_name != "*" && name != config_.tracker_source_name) {
+      return false;
+    }
+    active_tracker_source_.emplace(uuid, name);
+    last_accepted_tracker_steady_ = now;
+    RCLCPP_INFO(node.get_logger(), "Tracker source: %s (UUID: %s)", name.c_str(), uuid.c_str());
+    return true;
+  }
+  auto & [selected_uuid, selected_name] = *active_tracker_source_;
+  if (uuid != selected_uuid || (!selected_name.empty() && !name.empty() && name != selected_name)) {
+    return false;
+  }
+  // 公式プロトコルでは UUID が送信元の識別子で、source_name は毎パケット必須ではない。
+  if (selected_name.empty() && !name.empty()) {
+    selected_name = name;
+  }
+  last_accepted_tracker_steady_ = now;
+  return true;
 }
 
 auto WorldModelDataProvider::updateGeometryIfNeeded() -> void

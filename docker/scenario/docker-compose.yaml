@@ -71,6 +71,7 @@ services:
     environment:
       # mode 4（位置指令）を出すのは visibility_graph だけ。rvo2 は mode 3 を出す。
       - PLANNER=${PLANNER:-visibility_graph}
+      - CRANE_TRACKER_SOURCE=port
     command: |
       bash -c "
       source /root/ibis_ws/install/setup.bash &&

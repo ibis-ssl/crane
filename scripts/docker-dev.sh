@@ -159,7 +159,7 @@ if [[ $MANUAL_TRACKER == true ]]; then
     fi
     DOCKER_ARGS=(up "${DOCKER_ARGS[@]}")
 
-    export TRACKER_PORT=11010 DUCK_AUTOREF_PORT=11010
+    export TRACKER_PORT=11010
     running_services=$("${compose[@]}" ps --all --status running --status restarting --status paused --services) || exit 1
     if grep -xEq 'duck-tracker|autoref-erforce' <<<"$running_services"; then
         echo "既存のトラッカーを停止してから再実行してください。./scripts/docker-dev.sh sim ps --all で確認し、対象だけを docker stop <コンテナ名> で停止します。" >&2
@@ -186,11 +186,6 @@ up | run | start | restart | create | pull)
     if [[ $MANUAL_TRACKER == false ]] && targets_duck; then
         if [[ $COMPOSE_COMMAND != start && $COMPOSE_COMMAND != restart && ${DUCK_TRACKER_IMAGE:-} == local && -z ${DUCK_TRACKER_REVISION:-} ]]; then
             echo "Duck をローカル版で起動するには DUCK_TRACKER_REVISION が必要です。" >&2
-            exit 1
-        fi
-        # 実機時は 11010 を複数の受信者で共有するため LAN にも送信する。これは利用者の確認であり通信の隔離ではない。
-        if [[ $MODE == real && $COMPOSE_COMMAND != create && $COMPOSE_COMMAND != pull && ${DUCK_REAL_EXCLUSIVE:-} != 1 ]]; then
-            echo "実機の Duck は専用 LAN で 224.5.23.2:11010 の他の送信元を止め、DUCK_REAL_EXCLUSIVE=1 を指定してください。" >&2
             exit 1
         fi
     fi
@@ -265,11 +260,8 @@ fi
 
 if [[ $MODE == "sim" ]]; then
     export DUCK_TRACKER_PROFILE=sim
-    if [[ $MANUAL_TRACKER == false ]]; then
-        export DUCK_AUTOREF_PORT=11011
-    fi
 else
-    export VISION_PORT=10006 REFEREE_PORT=10003 TRACKER_PORT=10010 DUCK_TRACKER_PROFILE=default DUCK_AUTOREF_PORT=10010
+    export VISION_PORT=10006 REFEREE_PORT=10003 DUCK_TRACKER_PROFILE=default
 fi
 
 # 公開済みの main だけ毎回確認し、ローカル版は取得しない。
@@ -294,7 +286,7 @@ if [[ $MINIMAL == "true" ]] && [[ $COMPOSE_COMMAND == "up" ]]; then
         DOCKER_ARGS+=("ssl-game-controller" "ssl-vision-client" "web-debugger")
     fi
     services=$("${compose[@]}" config --services)
-    if grep -qx autoref-erforce <<<"$services" && { [[ $MODE == sim ]] || grep -qx duck-tracker <<<"$services"; }; then
+    if grep -qx autoref-erforce <<<"$services" && [[ $MODE == sim ]]; then
         DOCKER_ARGS+=("autoref-erforce")
     fi
     if grep -qx duck-tracker <<<"$services"; then
