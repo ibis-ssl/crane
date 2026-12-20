@@ -80,7 +80,7 @@ services:
 
 運転中の構成を変える場合は、録画の区切りで、**今のコメントのまま** `./scripts/docker-dev.sh sim down` で停止してから編集します。異なる選択の配信元・GC・SSL ログが動いていれば、新しい構成の起動は自動停止せずに中断します。別プロジェクト・別ホストの送信元は検出しません。Crane の受信元だけを変えるときは Compose の停止・編集は不要です。
 
-同じ構成でレコーダーだけを更新するときは、録画の区切りで `./scripts/docker-dev.sh sim up -d --no-deps --force-recreate ssl-log-recorder` を実行します。`--manual-tracker` は従来どおり、ホストのトラッカー用に Compose の配信元を起動しません。
+`--manual-tracker` は従来どおり、ホストのトラッカー用に Compose の配信元を起動しません。
 
 ### 併用中に Crane の追跡元だけを選ぶ
 
