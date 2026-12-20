@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace crane
 {
@@ -175,5 +177,100 @@ TEST(TestSessionArrivalTrackerTest, PassThroughTriggersByDistanceOnly)
   EXPECT_FALSE(tracker.update(0.0, 0.20, 1.5, wp, 0.1, 0.3));
   EXPECT_TRUE(tracker.update(0.05, 0.14, 1.5, wp, 0.1, 0.3));
 }
+TEST(TestSessionConfigTest, LoadsCornerAndTimeoutOptionsWithSafeDefaults)
+{
+  TempYamlFile file(R"(
+robot_id: 8
+active_scenario: s
+scenarios:
+  s:
+    defaults:
+      arrival_latency_sec: 0.125
+      passed_radius: 0.3
+      waypoint_timeout_sec: 5.0
+      lookahead_waypoints: 2
+    waypoints:
+      - position: [0.0, 0.0]
+  plain:
+    waypoints:
+      - position: [0.0, 0.0]
+)");
+  TestPlannerConfig config;
+  std::string error;
+  ASSERT_TRUE(loadTestPlannerConfigFromFile(file.path(), config, &error)) << error;
+  const auto & d = config.scenarios.at("s").defaults;
+  EXPECT_DOUBLE_EQ(d.arrival_latency_sec, 0.125);
+  EXPECT_DOUBLE_EQ(d.passed_radius, 0.3);
+  EXPECT_DOUBLE_EQ(d.waypoint_timeout_sec, 5.0);
+  EXPECT_EQ(d.lookahead_waypoints, 2);
+  // 指定しないシナリオは従来どおり（補償なし・先読みなし・タイムアウトなし）
+  const auto & p = config.scenarios.at("plain").defaults;
+  EXPECT_DOUBLE_EQ(p.arrival_latency_sec, 0.0);
+  EXPECT_DOUBLE_EQ(p.passed_radius, 0.0);
+  EXPECT_DOUBLE_EQ(p.waypoint_timeout_sec, 0.0);
+  EXPECT_EQ(p.lookahead_waypoints, 0);
+}
+
+namespace
+{
+auto makeScenario(bool loop, const std::vector<std::pair<Point, bool>> & points)
+  -> TestScenarioConfig
+{
+  TestScenarioConfig scenario;
+  scenario.loop = loop;
+  for (const auto & [pos, pass_through] : points) {
+    TestWaypoint wp;
+    wp.pos = pos;
+    wp.pass_through = pass_through;
+    scenario.waypoints.push_back(wp);
+  }
+  return scenario;
+}
+}  // namespace
+
+TEST(TestSessionLookaheadTest, CollectsFollowingWaypointsAndWrapsWhenLooping)
+{
+  const auto loop =
+    makeScenario(true, {{Point(0, 0), true}, {Point(1, 0), true}, {Point(1, 1), true}});
+  const auto ahead = collectLookaheadWaypoints(loop, 1, 2);
+  ASSERT_EQ(ahead.size(), 2U);
+  EXPECT_NEAR(ahead[0].y(), 1.0, 1e-9);  // (1,1)
+  EXPECT_NEAR(ahead[1].x(), 0.0, 1e-9);  // 先頭へ戻る (0,0)
+
+  // 先読み 0 個なら空
+  EXPECT_TRUE(collectLookaheadWaypoints(loop, 1, 0).empty());
+
+  // loop でなければ末尾で打ち切る
+  const auto once = makeScenario(false, {{Point(0, 0), true}, {Point(1, 0), true}});
+  EXPECT_EQ(collectLookaheadWaypoints(once, 0, 3).size(), 1U);
+  EXPECT_TRUE(collectLookaheadWaypoints(once, 1, 3).empty());
+}
+
+TEST(TestSessionLookaheadTest, StopsAfterNonPassThroughWaypoint)
+{
+  const auto scenario =
+    makeScenario(true, {{Point(0, 0), true}, {Point(1, 0), false}, {Point(2, 0), true}});
+  // 停止する経由点は含めるが、それより先は経路に含めない
+  const auto ahead = collectLookaheadWaypoints(scenario, 0, 3);
+  ASSERT_EQ(ahead.size(), 1U);
+  EXPECT_NEAR(ahead[0].x(), 1.0, 1e-9);
+}
+
+TEST(TestSessionPassedWaypointTest, RequiresOvershootAlongIncomingDirectionWithinRadius)
+{
+  const Point prev(0.0, 0.0);
+  const Point wp(1.0, 0.0);
+  // 無効（半径 0）
+  EXPECT_FALSE(hasPassedWaypoint(Point(1.1, 0.0), wp, prev, 0.0));
+  // 頂点の手前（まだ越えていない）
+  EXPECT_FALSE(hasPassedWaypoint(Point(0.9, 0.0), wp, prev, 0.3));
+  // 頂点を越えた（進入方向へ 0.1 m）
+  EXPECT_TRUE(hasPassedWaypoint(Point(1.1, 0.05), wp, prev, 0.3));
+  // 越えていても半径の外なら通過扱いにしない
+  EXPECT_FALSE(hasPassedWaypoint(Point(1.5, 0.0), wp, prev, 0.3));
+  // 進入方向が定まらない（前の点と同じ）
+  EXPECT_FALSE(hasPassedWaypoint(Point(1.1, 0.0), wp, wp, 0.3));
+}
+
 }  // namespace
 }  // namespace crane

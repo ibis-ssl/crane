@@ -26,7 +26,14 @@ limitations under the License.
   <arg name="sim" default="true" description="シミュレータフラグ（true: シミュレーション, false: 実機）"/>
   <arg name="atlas_pad_polar_robot_ids" default="[-1]" description="Atlas(4WS)の手動操作経路（PAD_POLAR・ベンチ試験用）で動かす機体番号の配列。例: [0]。[-1] は無効（空配列は launch から渡せない）。詳細は docs/network.md"/>
   <arg name="enable_path_packets" default="true" description="visibility_graph が経路パケット(PATH_*)を送るか。経路追従の A/B 比較でベースラインを取るとき false"/>
+  <arg name="atlas_use_path" default="true" description="Atlas で位置指令の経路頂点を追従に使うか。false なら基本指令（サブゴール＋終端速度）だけ"/>
   <arg name="position_control_config_version" default="2" description="位置制御設定パケットの版(2 か 3)。3 は全機の CM4 が対応してから"/>
+  <!-- 経路追従の角の扱い。lateral_acceleration は planner の角の速度制限と、version 3 の設定パケット
+       （CM4 の横加速度）の両方へ同じ値を渡す。lookahead_distance は version 3 で CM4 へ送る先読み距離。
+       version 2 のときは CM4 が既定値（1.3 / 0.3）で動くので、これらは planner の計画にだけ効く -->
+  <arg name="lateral_acceleration" default="1.3" description="角の通過速度を決める横加速度 [m/s^2]（planner と version 3 の設定パケット）"/>
+  <arg name="corner_tolerance" default="0.10" description="途中頂点で角を内側に切ってよい距離 [m]"/>
+  <arg name="path_lookahead_distance" default="0.30" description="CM4 が経路上で先読みする距離 [m]（version 3 の設定パケット）"/>
   <arg name="planner" default="rvo2" description="局所経路計画アルゴリズム (rvo2 または visibility_graph)"/>
   <arg name="team_color" default="YELLOW" description="Referee受信前の初期チーム色 (YELLOW または BLUE)"/>
 
@@ -51,6 +58,10 @@ limitations under the License.
   <let name="feedback_port_base" value="50100" unless="$(var sim)"/>
   <let name="feedback_subscribe_host" value="" unless="$(var sim)"/>
   <let name="feedback_subscribe_port_stride" value="0" unless="$(var sim)"/>
+  <!-- referee_port_override > 0 のとき、sim の値に関わらずレフェリーのポートを上書きする。
+       実機で Game Controller がシミュレータ用ポート(11003)に送っている場合などに使う -->
+  <arg name="referee_port_override" default="0" description="レフェリー受信ポートの上書き（0 で無効。例: 実機構成で GC が 11003 に送る場合は 11003）"/>
+  <let name="referee_port" value="$(var referee_port_override)" if="$(eval '$(var referee_port_override) > 0')"/>
 
   <!-- 共通設定 -->
   <arg name="tracker_source" default="$(env CRANE_TRACKER_SOURCE erforce)" description="Crane が使う追跡元。既定は erforce。duck / erforce で名前を指定。port は最初の送信元に固定">
@@ -144,6 +155,8 @@ limitations under the License.
     <node pkg="crane_local_planner" exec="crane_local_planner_node" output="screen">
       <param name="planner" value="$(var planner)"/>
       <param name="visibility_graph.enable_path_packets" value="$(var enable_path_packets)"/>
+      <param name="visibility_graph.lateral_acceleration" value="$(var lateral_acceleration)"/>
+      <param name="visibility_graph.corner_tolerance" value="$(var corner_tolerance)"/>
       <param name="max_vel" value="$(var max_vel)"/>
       <param name="planning_deceleration" value="$(var planning_deceleration)"/>
       <param name="planning_acceleration" value="$(var planning_acceleration)"/>
@@ -162,6 +175,8 @@ limitations under the License.
     <node pkg="crane_local_planner" exec="crane_local_planner_node" output="screen">
       <param name="planner" value="$(var planner)"/>
       <param name="visibility_graph.enable_path_packets" value="$(var enable_path_packets)"/>
+      <param name="visibility_graph.lateral_acceleration" value="$(var lateral_acceleration)"/>
+      <param name="visibility_graph.corner_tolerance" value="$(var corner_tolerance)"/>
       <param name="max_vel" value="$(var max_vel)"/>
       <param name="planning_deceleration" value="$(var planning_deceleration)"/>
       <param name="planning_acceleration" value="$(var planning_acceleration)"/>
@@ -194,6 +209,7 @@ limitations under the License.
     <param name="latency_ms" value="$(var sender_latency_ms)"/>
     <param name="kick_power_limit_straight" value="$(var sender_kick_power_limit_straight)"/>
     <param name="kick_power_limit_chip" value="1.0"/>
+    <param name="atlas_pad_polar.use_path" value="$(var atlas_use_path)"/>
     <param name="position_control.kp" value="2.0"/>
     <!-- CM4 側 PID の積分・微分ゲイン。0 = P 制御（従来の挙動）。
          現地では ros2 param set /ibis_sender position_control.ki <値> で
@@ -206,6 +222,8 @@ limitations under the License.
          path_deceleration は crane の計画減速度と同じ値を送る（deceleration とは別に管理する） -->
     <param name="position_control.config_version" value="$(var position_control_config_version)"/>
     <param name="position_control.path_deceleration" value="$(var planning_deceleration)"/>
+    <param name="position_control.lateral_acceleration" value="$(var lateral_acceleration)"/>
+    <param name="position_control.lookahead_distance" value="$(var path_lookahead_distance)"/>
     <param name="robot_acceleration.acceleration" value="$(var robot_acceleration.acceleration)"/>
     <param name="robot_acceleration.deceleration_high" value="$(var robot_acceleration.deceleration_high)"/>
     <param name="robot_acceleration.deceleration_low" value="$(var robot_acceleration.deceleration_low)"/>
@@ -298,10 +316,11 @@ limitations under the License.
 
   <!-- ROSバッグ記録（条件付き起動） -->
   <!-- 記録対象トピックを選択的に指定し、zstd圧縮を有効化（容量削減: 4.9GiB → 推定0.5〜1.0GiB） -->
-  <!-- 除外: /diagnostics（/diagnostics_aggで代替）, **/process_time, /parameter_events, /events/write_split -->
+  <!-- 除外: /diagnostics（/diagnostics_aggで代替）, **/process_time, /events/write_split -->
+  <!-- 圧縮はメッセージ単位（異常終了しても bag を読めるようにするため。終了時にまとめて圧縮する file 方式は途中で落ちると読めない） -->
   <group if="$(var record)">
     <executable
-      cmd="ros2 bag record -s mcap --compression-mode file --compression-format zstd --log-level fatal --topics /world_model /control_targets /robot_commands /game_analysis /robot_feedback /referee /play_situation /robot_select_results /game_event /kick_prediction_traces /rosout /aggregated_svgs /diagnostics_agg /ping /visualizer_svgs /position_control_config /sent_robot_commands /cm4_diagnostics /robot_status"
+      cmd="ros2 bag record -s mcap --compression-mode message --compression-format zstd --log-level fatal --topics /parameter_events /human_annotations /latency_estimation /practice_mode /world_model /control_targets /robot_commands /game_analysis /robot_feedback /referee /play_situation /robot_select_results /game_event /kick_prediction_traces /rosout /aggregated_svgs /diagnostics_agg /ping /visualizer_svgs /position_control_config /sent_robot_commands /cm4_diagnostics /robot_status"
     />
   </group>
 
