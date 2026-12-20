@@ -27,7 +27,7 @@ cp docker/config/ssl-recorder-feedback.example.json "$HOME/ssl-recorder-feedback
 export SSL_RECORDER_FEEDBACK_CONFIG="$HOME/ssl-recorder-feedback.json"
 ```
 
-設定ファイルはコンテナの UID 1000 が読み取れる権限にします。無効化は `unset SSL_RECORDER_FEEDBACK_CONFIG`（`.env` で指定した場合はその設定も削除）して再作成します。保存先は従来どおりリポジトリ直下です。`.feedback` は機体帰還、`.partial` は未完了のため、**外部に配布するのは完成した公式ログだけ**です。[ログ形式と対応付け](https://github.com/ibis-ssl/specs/blob/main/pc/match_feedback_log.md)を参照してください。
+設定ファイルはコンテナの UID 1000 が読み取れ、保存先は同 UID が新規ファイルを作成できる権限にしてください。無効化は `unset SSL_RECORDER_FEEDBACK_CONFIG`（`.env` で指定した場合はその設定も削除）して再作成します。保存先は従来どおりリポジトリ直下です。`.feedback` は機体帰還、`.partial` は未完了のため、**外部に配布するのは完成した公式ログだけ**です。[ログ形式と対応付け](https://github.com/ibis-ssl/specs/blob/main/pc/match_feedback_log.md)を参照してください。
 
 配布元は [ibis-ssl のレコーダー](https://github.com/ibis-ssl/ssl-go-tools) です。既定は `ghcr.io/ibis-ssl/ssl-log-recorder:latest`。版を固定する場合は `SSL_LOG_RECORDER_IMAGE` に同じイメージの `sha-<40桁のコミット>` タグ付き参照またはダイジェスト付き参照を設定します。初回配布前や読み取り権限がない場合は取得できません。
 

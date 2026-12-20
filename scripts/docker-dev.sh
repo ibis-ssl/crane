@@ -127,7 +127,7 @@ targets_duck() {
         arg=$1
         shift
         case "$arg" in
-        "$COMPOSE_COMMAND" | -d | --detach | --no-deps) continue ;;
+        "$COMPOSE_COMMAND" | -d | --detach | --no-deps | --force-recreate) continue ;;
         -p | --project-name | --attach | --no-attach)
             (($#)) || return 0
             shift

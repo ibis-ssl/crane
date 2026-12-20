@@ -143,10 +143,14 @@ for selected in duck-tracking duck-only; do
             ! grep -qx autoref-erforce services || exit 1
             check_tracking "$mode" none 11010
         fi
+        if [[ $mode == sim ]]; then
+            local_command sim up -d --no-deps --force-recreate ssl-log-recorder
+            grep -q '^stub: .* up -d --no-deps --force-recreate ssl-log-recorder$' out
+        fi
         if [[ $mode == real ]]; then
             # 目的: プロジェクト名やログ表示先がサービス名でも、起動対象の指定とは限らない。
             # 期待: 全体起動は専用 LAN の確認が必要。参照・停止と他サービスの明示起動は妨げない。
-            for operation in up start restart 'up --attach ssl-game-controller' \
+            for operation in up start restart 'up -d --no-deps --force-recreate duck-tracker' 'up --attach ssl-game-controller' \
                 'up --no-attach ssl-game-controller' '-p ssl-game-controller up' \
                 '--project-name ssl-game-controller up' 'up --no-deps' \
                 'up --attach=ssl-game-controller' 'up --unknown-option ssl-game-controller'; do
@@ -157,6 +161,8 @@ for selected in duck-tracking duck-only; do
                 fi
                 grep -q 'DUCK_REAL_EXCLUSIVE' out
             done
+            local_command real up -d --no-deps --force-recreate ssl-log-recorder
+            grep -q '^stub: .* up -d --no-deps --force-recreate ssl-log-recorder$' out
             local_command real up -d ssl-game-controller
             local_command real up --no-deps ssl-game-controller
             local_command real -p ssl-game-controller up ssl-vision-client

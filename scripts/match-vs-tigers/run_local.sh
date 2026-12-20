@@ -37,6 +37,8 @@ echo ""
 # 結果ディレクトリをクリア
 rm -rf "${COMPOSE_DIR}/results"
 mkdir -p "${COMPOSE_DIR}/results"
+# Docker が記録先を root 所有で新規作成してしまう前に用意する。以前の録画は消去しない。
+mkdir -p "${COMPOSE_DIR}/ssl-logs"
 echo "✓ 結果ディレクトリを作成"
 echo ""
 
