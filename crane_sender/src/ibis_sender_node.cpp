@@ -117,7 +117,7 @@ private:
   double position_control_tolerance_ = 0.01;
   double position_control_ki_ = 0.0;
   double position_control_kd_ = 0.0;
-  // 送る設定パケットの版。既定は 2。version 3 は全機の CM4 と cm4_simが
+  // 送る設定パケットの版。既定は 2。version 3 は全機の CM4 と cm4_sim（CM4_SIM_TAG）が
   // 対応してから明示的に指定する
   int position_control_config_version_ = CommConfig::POSITION_CONTROL_CONFIG_VERSION;
   // version 3 の追加項目。既定は specs の既定値。path_deceleration は crane の計画減速度と

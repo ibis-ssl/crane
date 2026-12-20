@@ -218,7 +218,7 @@ services:
   # イメージは docker/scenario/docker-compose.yaml と同じ commit SHA に固定する。
   # 詳細: framework/docs/robot-side-position-control.md
   cm4-sim:
-    image: ghcr.io/ibis-ssl/orion-cm4-sim:5bd75c01a3bdb1aeacdf6a7e76524c623d841ba6
+    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-5bd75c01a3bdb1aeacdf6a7e76524c623d841ba6}
     container_name: cm4-sim
     network_mode: host
     entrypoint: ["tini", "--"]

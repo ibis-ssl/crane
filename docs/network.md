@@ -124,7 +124,7 @@ ros2 param set /ibis_sender position_control.kp 2.5
 ros2 param get /ibis_sender position_control.kp
 ```
 
-設定パケットの形式は crane と CM4 で完全一致を要求されます。形式を変えたときは、Orion_CM4 側でイメージを発行したあと、`docker/dev/docker-compose.yaml`、`docker/scenario/docker-compose.yaml`（`.local.yaml` を含む）、`docker/match-vs-tigers/docker-compose.yaml` の イメージの commit SHA を更新します。更新しないと `cm4-sim` がゲイン設定を全数拒否します（[Docker イメージ](https://github.com/ibis-ssl/specs/blob/main/pc/simulation.md#dockerイメージ)）。
+設定パケットの形式は crane と CM4 で完全一致を要求されます。形式を変えたときは、Orion_CM4 側でイメージを発行したあと、`docker/dev/docker-compose.yaml`、`docker/scenario/docker-compose.yaml`（`.local.yaml` を含む）、`docker/match-vs-tigers/docker-compose.yaml` の `CM4_SIM_TAG` 既定値を更新します。更新しないと `cm4-sim` がゲイン設定を全数拒否します（[Docker イメージ](https://github.com/ibis-ssl/specs/blob/main/pc/simulation.md#dockerイメージ)）。
 
 ### 送った値の記録
 
@@ -148,7 +148,7 @@ ros2 bag play --rate 10 <bag>
 
 ### 位置制御設定の版
 
-設定パケットは既定で version 2（28 バイト）を送ります。`position_control.config_version` を 3 にすると、`lateral_acceleration`・`path_deceleration`・`lookahead_distance` を足した 40 バイトを送ります。**全機の CM4 と `cm4-sim` が version 3 に対応してから切り替えてください。** 非対応の CM4 は version 3 を丸ごと拒否し、kp などの更新も反映されなくなります。`cm4-sim` は （`docker/dev`・`docker/scenario`・`docker/match-vs-tigers` の compose）を version 3 対応のイメージへ更新してから切り替えます。追加項目が範囲外のときは送信せず、ログにエラーを出し、組み立てた設定を `sent=false` で記録します。`path_deceleration` は crane の計画減速度（launch の `planning_deceleration`）と同じ値を送り、`deceleration` とは別に管理します（[加減速の値の管理](https://github.com/ibis-ssl/specs/blob/main/common/motion_control.md#加減速の値の管理実装待ち)、[version 3](https://github.com/ibis-ssl/specs/blob/main/common/motion_control_packets.md#位置制御設定version-3)。実装待ちの仕様）。
+設定パケットは既定で version 2（28 バイト）を送ります。`position_control.config_version` を 3 にすると、`lateral_acceleration`・`path_deceleration`・`lookahead_distance` を足した 40 バイトを送ります。**全機の CM4 と `cm4-sim` が version 3 に対応してから切り替えてください。** 非対応の CM4 は version 3 を丸ごと拒否し、kp などの更新も反映されなくなります。`cm4-sim` は `CM4_SIM_TAG`（`docker/dev`・`docker/scenario`・`docker/match-vs-tigers` の compose）を version 3 対応のイメージへ更新してから切り替えます。追加項目が範囲外のときは送信せず、ログにエラーを出し、組み立てた設定を `sent=false` で記録します。`path_deceleration` は crane の計画減速度（launch の `planning_deceleration`）と同じ値を送り、`deceleration` とは別に管理します（[加減速の値の管理](https://github.com/ibis-ssl/specs/blob/main/common/motion_control.md#加減速の値の管理実装待ち)、[version 3](https://github.com/ibis-ssl/specs/blob/main/common/motion_control_packets.md#位置制御設定version-3)。実装待ちの仕様）。
 
 `/position_control_config` は version 3 の追加項目（`lateral_acceleration`・`path_deceleration`・`lookahead_distance`）を足したため、型の形が変わっています。この変更より前に記録した bag のこのトピックは、新しいビルドでは読み出せません。旧 bag のゲイン履歴は、記録時のブランチのビルドで読んでください。
 

@@ -28,6 +28,7 @@ help:
 	@echo "  USE_LOCAL=0           - Dockerイメージを使用（リモートモード）"
 	@echo "  CRANE_TAG=<タグ>      - 使用するDockerイメージタグ（リモートモード時、デフォルト: local-scenario）"
 	@echo "  RX_DELAY_MS/RX_JITTER_MS/RX_LOSS_RATE - crane→cm4-sim経路への劣化注入"
+	@echo "  CM4_SIM_TAG=<タグ>    - cm4-simのイメージタグ（デフォルト: composeで固定したcommit SHA）"
 	@echo ""
 	@echo "使用例:"
 	@echo "  make scenario-test-setup                                  # 初回のみ実行"
