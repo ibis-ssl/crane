@@ -23,6 +23,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
+from bag_loader import load_run
 
 DEFAULT_YAML = (
     Path(__file__).resolve().parents[1] / "crane_sessions/config/test_planner.yaml"
@@ -40,7 +41,8 @@ def load_vertices(yaml_path: Path, scenario: str = "figure_eight") -> np.ndarray
     with open(yaml_path) as f:
         cfg = yaml.safe_load(f)
     wps = cfg["scenarios"][scenario]["waypoints"]
-    return np.array([w["position"] for w in wps], dtype=float)
+    # position は [x, y] でも [x, y, theta] でもよい。頂点は x, y だけ使う
+    return np.array([w["position"][:2] for w in wps], dtype=float)
 
 
 def dist_to_polyline(
@@ -87,51 +89,8 @@ class LobeMetrics:
 
 
 def read_series(bag_path: Path, robot_id: int) -> Series:
-    import rosbag2_py
-    from rclpy.serialization import deserialize_message
-    from rosidl_runtime_py.utilities import get_message
-
-    reader = (
-        rosbag2_py.SequentialCompressionReader()
-    )  # 圧縮 bag（message / file 方式）も読める
-    reader.open(
-        rosbag2_py.StorageOptions(uri=str(bag_path), storage_id="mcap"),
-        rosbag2_py.ConverterOptions("", ""),
-    )
-    types = {t.name: t.type for t in reader.get_all_topics_and_types()}
-    for need in ("/world_model", "/sent_robot_commands"):
-        if need not in types:
-            raise SystemExit(f"{bag_path}: トピック {need} がありません")
-    wm_t = get_message(types["/world_model"])
-    rc_t = get_message(types["/sent_robot_commands"])
-
-    ts, xy, v, a = [], [], [], []
-    path_flags = []
-    while reader.has_next():
-        topic, data, _ = reader.read_next()
-        if topic == "/world_model":
-            m = deserialize_message(data, wm_t)
-            for r in m.robot_info_ours:
-                if r.id == robot_id:
-                    ts.append(m.header.stamp.sec + m.header.stamp.nanosec * 1e-9)
-                    xy.append((r.pose.x, r.pose.y))
-                    v.append((r.velocity.x, r.velocity.y))
-                    a.append((r.acceleration.x, r.acceleration.y))
-        elif topic == "/sent_robot_commands":
-            m = deserialize_message(data, rc_t)
-            for c in m.robot_commands:
-                if c.robot_id == robot_id and len(c.position_target_mode) > 0:
-                    path_flags.append(bool(c.position_target_mode[0].path_valid))
-    if not ts:
-        raise SystemExit(f"{bag_path}: robot_id={robot_id} の world_model がありません")
-    t = np.array(ts)
-    return Series(
-        t - t[0],
-        np.array(xy),
-        np.array(v),
-        np.array(a),
-        float(np.mean(path_flags)) if path_flags else 0.0,
-    )
+    d = load_run(bag_path, robot_id)
+    return Series(d.t, d.xy, d.v, d.a, d.path_ratio)
 
 
 def split_lobes(s: Series, verts: np.ndarray) -> list[tuple[int, int]]:

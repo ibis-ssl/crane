@@ -11,6 +11,7 @@
 #include <crane_sessions/test_session.hpp>
 #include <crane_utils/package.hpp>
 #include <crane_utils/time.hpp>
+#include <cstdlib>
 #include <string>
 
 namespace crane
@@ -302,7 +303,15 @@ auto TestArrivalTracker::update(
 TestSession::TestSession(WorldModelWrapper::SharedPtr & world_model, rclcpp::Node & node)
 : SessionBase("test", world_model), topics_interface(node.get_node_topics_interface())
 {
-  config_file_path = crane::resolve_package_path("crane_sessions", "test_planner.yaml").string();
+  // 環境変数 CRANE_TEST_PLANNER_CONFIG があれば、共有の test_planner.yaml の代わりに
+  // そのファイルを読む（走行ベンチ用の別設定。reload もこのファイルを読み直す）。
+  if (
+    const char * override_path = std::getenv("CRANE_TEST_PLANNER_CONFIG");
+    override_path && override_path[0] != '\0') {
+    config_file_path = override_path;
+  } else {
+    config_file_path = crane::resolve_package_path("crane_sessions", "test_planner.yaml").string();
+  }
   if (!loadConfigFromFile(config_file_path, false)) {
     RCLCPP_WARN(logger(), "設定の読込に失敗: %s", config_file_path.c_str());
   }
