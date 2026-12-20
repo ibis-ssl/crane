@@ -160,6 +160,30 @@ public:
     doReceive();
   }
 
+  // 受信と同じソケットから送る（購読のように、送信元ポートを返送先にしたいとき）。
+  // asio のソケットはスレッド安全でないので、io スレッドへ post して送る。
+  // 呼び出し側の寿命に依存しないようデータはコピーする。
+  void sendTo(const std::string & host, int port, const void * data, size_t size)
+  {
+    boost::system::error_code ec;
+    const auto address = asio::ip::address::from_string(host, ec);
+    if (ec) {
+      RCLCPP_ERROR(
+        rclcpp::get_logger("crane_comm"), "sendTo: 不正なアドレス %s: %s", host.c_str(),
+        ec.message().c_str());
+      return;
+    }
+    const auto * bytes = static_cast<const char *>(data);
+    asio::post(
+      socket_.get_executor(),
+      [this, endpoint = asio::ip::udp::endpoint(address, static_cast<uint16_t>(port)),
+       payload = std::vector<char>(bytes, bytes + size)]() {
+        boost::system::error_code send_ec;
+        socket_.send_to(asio::buffer(payload), endpoint, 0, send_ec);
+        // 経路が無い間（機体の電源断など）は失敗しうる。次の更新で再試行するので握りつぶす
+      });
+  }
+
   void stop()
   {
     running_ = false;

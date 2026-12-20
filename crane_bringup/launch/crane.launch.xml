@@ -37,11 +37,19 @@ limitations under the License.
   <let name="ibis_unicast_to_robot_ip" value="false" if="$(var sim)"/>
   <let name="vision_port" value="10020" if="$(var sim)"/>
   <let name="referee_port" value="11003" if="$(var sim)"/>
+  <!-- feedback は CM4 への購読 + unicast。sim は cm4_sim が同一ホストで 50100+ID を bind するため
+       crane の受信ポートを 50900+ID にずらし、購読は 127.0.0.1:(12360+ID) へ送る -->
+  <let name="feedback_port_base" value="50900" if="$(var sim)"/>
+  <let name="feedback_subscribe_host" value="127.0.0.1" if="$(var sim)"/>
+  <let name="feedback_subscribe_port_stride" value="1" if="$(var sim)"/>
 
   <!-- sim=false の場合（実機ネットワーク） -->
   <let name="ibis_unicast_to_robot_ip" value="true" unless="$(var sim)"/>
   <let name="vision_port" value="10006" unless="$(var sim)"/>
   <let name="referee_port" value="10003" unless="$(var sim)"/>
+  <let name="feedback_port_base" value="50100" unless="$(var sim)"/>
+  <let name="feedback_subscribe_host" value="" unless="$(var sim)"/>
+  <let name="feedback_subscribe_port_stride" value="0" unless="$(var sim)"/>
 
   <!-- 共通設定 -->
   <arg name="tracker_port" default="11010" description="SSL-Tracker のマルチキャストポート"/>
@@ -206,6 +214,9 @@ limitations under the License.
 
   <node pkg="crane_robot_receiver" exec="robot_receiver_node" output="screen" respawn="true">
     <param name="max_robot_id" value="11"/>
+    <param name="port_base" value="$(var feedback_port_base)"/>
+    <param name="subscribe_host" value="$(var feedback_subscribe_host)"/>
+    <param name="subscribe_port_stride" value="$(var feedback_subscribe_port_stride)"/>
   </node>
 
   <!-- Webデバッガー（ブラウザ http://localhost:8090 でアクセス可能） -->

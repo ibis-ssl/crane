@@ -11,14 +11,14 @@ cm4_sim がまだ無くても、crane 側の feedback 受信経路だけを検�
 
 新構成（CM4 in the loop）の検証::
 
-    # 端末1: crane を起動する（sim:=true でも multicast 受信で起動する）
+    # 端末1: crane を起動する（sim:=true は購読 unicast、受信 50900+id）
     ros2 launch crane_bringup crane.launch.xml sim:=true
     # 端末2
     python3 scenario_test/inject_feedback.py --robot-id 0
     # 端末3
     ros2 topic echo /robot_feedback --once
 
-従来構成（unicast 受け、feedback_sim_mode:=true）を試す場合は --unicast を付ける。
+既定の送信先は 127.0.0.1:50900+id（sim の crane 受信ポート）。実機構成のポートへ送るときは --port-base 50100。
 
 crane_robot_receiver は受信から 100ms より古いデータを配列に入れないので、
 --rate は既定の 125Hz のまま流し続けること。
@@ -154,12 +154,15 @@ def main() -> int:
         help="最終オクテットのオフセット (default: 100)",
     )
     parser.add_argument(
-        "--port-base", type=int, default=50100, help="ポートのベース (default: 50100)"
+        "--port-base",
+        type=int,
+        default=50900,
+        help="ポートのベース (default: 50900 = sim の crane 受信ポート基準。実機構成は 50100)",
     )
     parser.add_argument(
-        "--unicast",
+        "--multicast",
         action="store_true",
-        help="multicast ではなく 127.0.0.1 へ unicast する（feedback_sim_mode:=true 用）",
+        help="旧方式: multicast で送る。feedback は購読 unicast に移行したので crane は受信しない",
     )
     parser.add_argument(
         "--rate", type=float, default=125.0, help="送信レート Hz (default: 125)"
@@ -194,7 +197,7 @@ def main() -> int:
     robot_ids = args.robot_id if args.robot_id else [0]
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    if not args.unicast:
+    if args.multicast:
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, args.ttl)
         # 同一ホストの受信プロセスへ届かせる
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
@@ -209,13 +212,13 @@ def main() -> int:
 
     targets = []
     for rid in robot_ids:
-        if args.unicast:
+        if not args.multicast:
             addr = "127.0.0.1"
         else:
             addr = f"{args.multicast_base}.{rid + args.ip_offset}"
         targets.append((rid, addr, args.port_base + rid))
 
-    cast_kind = "unicast" if args.unicast else "multicast"
+    cast_kind = "multicast" if args.multicast else "unicast"
     for rid, addr, port in targets:
         print(f"robot {rid} -> {addr}:{port} ({cast_kind})")
     duration_text = "infinite" if args.duration == 0 else f"{args.duration:.1f} s"

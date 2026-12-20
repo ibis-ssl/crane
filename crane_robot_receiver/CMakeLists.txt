@@ -76,6 +76,13 @@ if(BUILD_TESTING)
   )
   target_include_directories(test_cm4_status_protocol PRIVATE include)
 
+  ament_add_gtest(
+    test_feedback_subscription
+    test/test_feedback_subscription.cpp
+  )
+  target_include_directories(test_feedback_subscription PRIVATE include)
+  ament_target_dependencies(test_feedback_subscription rclcpp)
+
   ament_auto_add_gtest(test_diagnostic_publisher
     test/test_diagnostic_publisher.cpp
     src/diagnostic_publisher.cpp
