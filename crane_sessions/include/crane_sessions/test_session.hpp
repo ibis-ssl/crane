@@ -46,6 +46,16 @@ struct TestDefaultsConfig
   double arrival_radius = 0.05;
   double arrival_speed_threshold = 0.1;
   double arrival_hold_sec = 0.3;
+  // 到着判定に使う位置を、速度 × この秒数だけ先へ外挿する（ビジョン遅れの補償。0 で補償なし）
+  double arrival_latency_sec = 0.0;
+  // pass_through の頂点を「越えた」とみなす最大距離 [m]。頂点から進入方向へ越え、
+  // かつこの距離以内なら通過済みにする（0 で無効）。
+  // corner_tolerance で角を内側に切ると到着半径に入らないことがあるため
+  double passed_radius = 0.0;
+  // 1 つの経由点に留まれる最大秒数。超えたら警告を出して到着扱いにする（0 で無効）
+  double waypoint_timeout_sec = 0.0;
+  // pass_through の目標に、後続の経由点を何個まで先読みとして添えるか（0 で添えない）
+  int lookahead_waypoints = 0;
 };
 
 struct TestWaypoint
@@ -98,6 +108,15 @@ COMPOSITION_PUBLIC auto resolveTestWaypoint(
 COMPOSITION_PUBLIC auto loadTestPlannerConfigFromFile(
   const std::string & path, TestPlannerConfig & out, std::string * error_out = nullptr) -> bool;
 
+// 現在の経由点の次以降の経由点（先読み頂点）を返す。loop なら末尾から先頭へ続く。
+// 停止する経由点（pass_through でない）を含めたところで打ち切る。
+COMPOSITION_PUBLIC auto collectLookaheadWaypoints(
+  const TestScenarioConfig & scenario, size_t current_index, size_t count) -> std::vector<Point>;
+
+// pass_through の頂点 wp を、prev_wp からの進入方向へ越えたか（頂点から passed_radius 以内）
+COMPOSITION_PUBLIC auto hasPassedWaypoint(
+  const Point & pos, const Point & wp, const Point & prev_wp, double passed_radius) -> bool;
+
 // 停止モード（連続滞留）と通過モードの到着判定器
 class COMPOSITION_PUBLIC TestArrivalTracker
 {
@@ -146,6 +165,7 @@ private:
   bool finished_ = false;
   std::optional<rclcpp::Time> sleep_until = std::nullopt;
   std::optional<rclcpp::Time> last_sleep_log_time_ = std::nullopt;
+  std::optional<rclcpp::Time> waypoint_started_at_ = std::nullopt;
   TestArrivalTracker arrival_tracker_;
 
   rclcpp::node_interfaces::NodeTopicsInterface::SharedPtr topics_interface = nullptr;
@@ -162,7 +182,8 @@ private:
   auto advanceWaypoint(const rclcpp::Time & now) -> void;
   static auto applyWaypointCommand(
     crane::PositionCommandWrapper & cmd, const TestScenarioConfig & scenario,
-    const TestWaypoint & wp, const ResolvedWaypoint & resolved) -> void;
+    const TestWaypoint & wp, const ResolvedWaypoint & resolved,
+    const std::vector<Point> & lookahead = {}) -> void;
 };
 
 }  // namespace crane

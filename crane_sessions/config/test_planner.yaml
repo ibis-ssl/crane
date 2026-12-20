@@ -57,6 +57,12 @@ scenarios:
   figure_eight:
     description: "8の字連続走行（|x|,|y|<=0.6、経路追従）"
     loop: true
+    # 頂点 (±0.58, 0) が膨張したペナルティエリアの回避範囲に入り、目標が 0.15 m 手前へ動かされて
+    # 到着判定（arrival_radius 0.15）に届かず停止する。8の字はペナルティエリアに入らないので回避を無効にする。
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
     defaults:
       max_velocity: 1.2
       max_acceleration: 3.0
@@ -64,6 +70,380 @@ scenarios:
       terminal_velocity: 0.6
       position_tolerance: 0.02
       arrival_radius: 0.15
+    waypoints:
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [0.35, 0.55]
+        pass_through: true
+      - position: [0.58, 0.0]
+        pass_through: true
+      - position: [0.35, -0.55]
+        pass_through: true
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [-0.35, 0.55]
+        pass_through: true
+      - position: [-0.58, 0.0]
+        pass_through: true
+      - position: [-0.35, -0.55]
+        pass_through: true
+
+  # 8の字: 加速度上限を上げる（段階 S1）
+  figure_eight_acc:
+    description: "8の字: 加速度上限を上げる（段階 S1）"
+    loop: true
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
+    defaults:
+      max_velocity: 1.2
+      max_acceleration: 4.0
+      sleep_sec: 0.0
+      terminal_velocity: 0.6
+      position_tolerance: 0.02
+      arrival_radius: 0.15
+      arrival_latency_sec: 0.0
+      passed_radius: 0.0
+      waypoint_timeout_sec: 5.0
+      lookahead_waypoints: 0
+    waypoints:
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [0.35, 0.55]
+        pass_through: true
+      - position: [0.58, 0.0]
+        pass_through: true
+      - position: [0.35, -0.55]
+        pass_through: true
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [-0.35, 0.55]
+        pass_through: true
+      - position: [-0.58, 0.0]
+        pass_through: true
+      - position: [-0.35, -0.55]
+        pass_through: true
+
+  # 8の字: S1 + 到着判定をビジョン遅れで補償し、頂点を越えたら通過扱い（段階 S2）
+  figure_eight_comp:
+    description: "8の字: S1 + 到着判定をビジョン遅れで補償し、頂点を越えたら通過扱い（段階 S2）"
+    loop: true
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
+    defaults:
+      max_velocity: 1.2
+      max_acceleration: 4.0
+      sleep_sec: 0.0
+      terminal_velocity: 0.6
+      position_tolerance: 0.02
+      arrival_radius: 0.15
+      arrival_latency_sec: 0.125
+      passed_radius: 0.3
+      waypoint_timeout_sec: 5.0
+      lookahead_waypoints: 0
+    waypoints:
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [0.35, 0.55]
+        pass_through: true
+      - position: [0.58, 0.0]
+        pass_through: true
+      - position: [0.35, -0.55]
+        pass_through: true
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [-0.35, 0.55]
+        pass_through: true
+      - position: [-0.58, 0.0]
+        pass_through: true
+      - position: [-0.35, -0.55]
+        pass_through: true
+
+  # 8の字: S2 + 先の頂点 2 個を経路として渡す（段階 S3。軌道追従でのみ効く）
+  figure_eight_preview:
+    description: "8の字: S2 + 先の頂点 2 個を経路として渡す（段階 S3。軌道追従でのみ効く）"
+    loop: true
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
+    defaults:
+      max_velocity: 1.2
+      max_acceleration: 4.0
+      sleep_sec: 0.0
+      terminal_velocity: 0.6
+      position_tolerance: 0.02
+      arrival_radius: 0.15
+      arrival_latency_sec: 0.125
+      passed_radius: 0.3
+      waypoint_timeout_sec: 5.0
+      lookahead_waypoints: 2
+    waypoints:
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [0.35, 0.55]
+        pass_through: true
+      - position: [0.58, 0.0]
+        pass_through: true
+      - position: [0.35, -0.55]
+        pass_through: true
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [-0.35, 0.55]
+        pass_through: true
+      - position: [-0.58, 0.0]
+        pass_through: true
+      - position: [-0.35, -0.55]
+        pass_through: true
+
+  # 大きい8の字（x2.5、最大3 m/s）: 基準（到着補償なし）
+  fast_base:
+    description: "大きい8の字（x2.5、最大3 m/s）: 基準（到着補償なし）"
+    loop: true
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
+    defaults:
+      max_velocity: 3.0
+      max_acceleration: 4.0
+      sleep_sec: 0.0
+      terminal_velocity: 1.5
+      position_tolerance: 0.02
+      arrival_radius: 0.3
+      arrival_latency_sec: 0.0
+      passed_radius: 0.0
+      waypoint_timeout_sec: 5.0
+      lookahead_waypoints: 0
+    waypoints:
+      - position: [0.000, 0.000]
+        pass_through: true
+      - position: [0.875, 1.375]
+        pass_through: true
+      - position: [1.450, 0.000]
+        pass_through: true
+      - position: [0.875, -1.375]
+        pass_through: true
+      - position: [0.000, 0.000]
+        pass_through: true
+      - position: [-0.875, 1.375]
+        pass_through: true
+      - position: [-1.450, 0.000]
+        pass_through: true
+      - position: [-0.875, -1.375]
+        pass_through: true
+
+  # 大きい8の字（x2.5、最大3 m/s）: 到着補償あり
+  fast_comp:
+    description: "大きい8の字（x2.5、最大3 m/s）: 到着補償あり"
+    loop: true
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
+    defaults:
+      max_velocity: 3.0
+      max_acceleration: 4.0
+      sleep_sec: 0.0
+      terminal_velocity: 1.5
+      position_tolerance: 0.02
+      arrival_radius: 0.3
+      arrival_latency_sec: 0.125
+      passed_radius: 0.6
+      waypoint_timeout_sec: 5.0
+      lookahead_waypoints: 0
+    waypoints:
+      - position: [0.000, 0.000]
+        pass_through: true
+      - position: [0.875, 1.375]
+        pass_through: true
+      - position: [1.450, 0.000]
+        pass_through: true
+      - position: [0.875, -1.375]
+        pass_through: true
+      - position: [0.000, 0.000]
+        pass_through: true
+      - position: [-0.875, 1.375]
+        pass_through: true
+      - position: [-1.450, 0.000]
+        pass_through: true
+      - position: [-0.875, -1.375]
+        pass_through: true
+
+  # 大きい8の字（x2.5、最大3 m/s）: 到着補償+先読み2頂点
+  fast_preview:
+    description: "大きい8の字（x2.5、最大3 m/s）: 到着補償+先読み2頂点"
+    loop: true
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
+    defaults:
+      max_velocity: 3.0
+      max_acceleration: 4.0
+      sleep_sec: 0.0
+      terminal_velocity: 1.5
+      position_tolerance: 0.02
+      arrival_radius: 0.3
+      arrival_latency_sec: 0.125
+      passed_radius: 0.6
+      waypoint_timeout_sec: 5.0
+      lookahead_waypoints: 2
+    waypoints:
+      - position: [0.000, 0.000]
+        pass_through: true
+      - position: [0.875, 1.375]
+        pass_through: true
+      - position: [1.450, 0.000]
+        pass_through: true
+      - position: [0.875, -1.375]
+        pass_through: true
+      - position: [0.000, 0.000]
+        pass_through: true
+      - position: [-0.875, 1.375]
+        pass_through: true
+      - position: [-1.450, 0.000]
+        pass_through: true
+      - position: [-0.875, -1.375]
+        pass_through: true
+
+  # Atlas(0番機) 8の字: 点追従相当（先読みなし。sender は目標点だけで速度変換）
+  figure_eight_atlas:
+    description: "Atlas(0番機) 8の字: 点追従相当（先読みなし。sender は目標点だけで速度変換）"
+    robot_id: 0
+    loop: true
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
+    defaults:
+      max_velocity: 1.0
+      max_acceleration: 3.0
+      sleep_sec: 0.0
+      terminal_velocity: 0.5
+      position_tolerance: 0.02
+      arrival_radius: 0.15
+      arrival_latency_sec: 0.125
+      passed_radius: 0.3
+      waypoint_timeout_sec: 5.0
+      lookahead_waypoints: 0
+    waypoints:
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [0.35, 0.55]
+        pass_through: true
+      - position: [0.58, 0.0]
+        pass_through: true
+      - position: [0.35, -0.55]
+        pass_through: true
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [-0.35, 0.55]
+        pass_through: true
+      - position: [-0.58, 0.0]
+        pass_through: true
+      - position: [-0.35, -0.55]
+        pass_through: true
+
+  # Atlas(0番機) 8の字: 先の頂点 2 個を経路として渡す（sender が経路追従）
+  figure_eight_atlas_preview:
+    description: "Atlas(0番機) 8の字: 先の頂点 2 個を経路として渡す（sender が経路追従）"
+    robot_id: 0
+    loop: true
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
+    defaults:
+      max_velocity: 1.0
+      max_acceleration: 3.0
+      sleep_sec: 0.0
+      terminal_velocity: 0.5
+      position_tolerance: 0.02
+      arrival_radius: 0.15
+      arrival_latency_sec: 0.125
+      passed_radius: 0.3
+      waypoint_timeout_sec: 5.0
+      lookahead_waypoints: 2
+    waypoints:
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [0.35, 0.55]
+        pass_through: true
+      - position: [0.58, 0.0]
+        pass_through: true
+      - position: [0.35, -0.55]
+        pass_through: true
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [-0.35, 0.55]
+        pass_through: true
+      - position: [-0.58, 0.0]
+        pass_through: true
+      - position: [-0.35, -0.55]
+        pass_through: true
+
+  # Atlas(0番機) 8の字・高速(2.0 m/s, 5 m/s^2): 先読みなし（点追従相当）
+  figure_eight_atlas_fast:
+    description: "Atlas(0番機) 8の字・高速(2.0 m/s, 5 m/s^2): 先読みなし（点追従相当）"
+    robot_id: 0
+    loop: true
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
+    defaults:
+      max_velocity: 2.0
+      max_acceleration: 5.0
+      sleep_sec: 0.0
+      terminal_velocity: 1.0
+      position_tolerance: 0.02
+      arrival_radius: 0.15
+      arrival_latency_sec: 0.125
+      passed_radius: 0.3
+      waypoint_timeout_sec: 5.0
+      lookahead_waypoints: 0
+    waypoints:
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [0.35, 0.55]
+        pass_through: true
+      - position: [0.58, 0.0]
+        pass_through: true
+      - position: [0.35, -0.55]
+        pass_through: true
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [-0.35, 0.55]
+        pass_through: true
+      - position: [-0.58, 0.0]
+        pass_through: true
+      - position: [-0.35, -0.55]
+        pass_through: true
+
+  # Atlas(0番機) 8の字・高速(2.0 m/s, 5 m/s^2): 先の頂点2個を経路として渡す（経路追従）
+  figure_eight_atlas_fast_preview:
+    description: "Atlas(0番機) 8の字・高速(2.0 m/s, 5 m/s^2): 先の頂点2個を経路として渡す（経路追従）"
+    robot_id: 0
+    loop: true
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
+    defaults:
+      max_velocity: 2.0
+      max_acceleration: 5.0
+      sleep_sec: 0.0
+      terminal_velocity: 1.0
+      position_tolerance: 0.02
+      arrival_radius: 0.15
+      arrival_latency_sec: 0.125
+      passed_radius: 0.3
+      waypoint_timeout_sec: 5.0
+      lookahead_waypoints: 2
     waypoints:
       - position: [0.0, 0.0]
         pass_through: true

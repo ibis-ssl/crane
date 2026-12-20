@@ -48,6 +48,18 @@ auto parseDefaults(const YAML::Node & node, TestDefaultsConfig & defaults) -> vo
   if (node["arrival_hold_sec"]) {
     defaults.arrival_hold_sec = node["arrival_hold_sec"].as<double>();
   }
+  if (node["arrival_latency_sec"]) {
+    defaults.arrival_latency_sec = node["arrival_latency_sec"].as<double>();
+  }
+  if (node["passed_radius"]) {
+    defaults.passed_radius = node["passed_radius"].as<double>();
+  }
+  if (node["waypoint_timeout_sec"]) {
+    defaults.waypoint_timeout_sec = node["waypoint_timeout_sec"].as<double>();
+  }
+  if (node["lookahead_waypoints"]) {
+    defaults.lookahead_waypoints = std::max(0, node["lookahead_waypoints"].as<int>());
+  }
 }
 
 auto parseAvoidance(const YAML::Node & node, TestAvoidanceConfig & avoidance) -> void
@@ -133,6 +145,48 @@ auto resolveTestWaypoint(const TestScenarioConfig & scenario, const TestWaypoint
   resolved.arrival_radius = std::max(0.0, wp.arrival_radius.value_or(d.arrival_radius));
   resolved.pass_through = wp.pass_through.value_or(resolved.dwell_sec <= 0.0);
   return resolved;
+}
+
+auto collectLookaheadWaypoints(
+  const TestScenarioConfig & scenario, size_t current_index, size_t count) -> std::vector<Point>
+{
+  std::vector<Point> result;
+  const size_t n = scenario.waypoints.size();
+  if (count == 0 || n < 2 || current_index >= n) {
+    return result;
+  }
+  size_t index = current_index;
+  for (size_t k = 0; k < count; ++k) {
+    if (index + 1 >= n) {
+      if (!scenario.loop) {
+        break;
+      }
+      index = 0;
+    } else {
+      ++index;
+    }
+    const auto & wp = scenario.waypoints.at(index);
+    result.push_back(wp.pos);
+    if (!resolveTestWaypoint(scenario, wp).pass_through) {
+      break;  // 停止する経由点より先は経路に含めない
+    }
+  }
+  return result;
+}
+
+auto hasPassedWaypoint(
+  const Point & pos, const Point & wp, const Point & prev_wp, double passed_radius) -> bool
+{
+  if (passed_radius <= 0.0) {
+    return false;
+  }
+  const Vector2 incoming = wp - prev_wp;
+  const double incoming_norm = incoming.norm();
+  if (incoming_norm < 1e-6) {
+    return false;
+  }
+  const Vector2 offset = pos - wp;
+  return offset.norm() < passed_radius && offset.dot(incoming / incoming_norm) > 0.0;
 }
 
 auto loadTestPlannerConfigFromFile(
@@ -264,6 +318,7 @@ auto TestSession::resetProgress() -> void
   sleep_until.reset();
   last_sleep_log_time_.reset();
   arrival_tracker_.reset();
+  waypoint_started_at_.reset();
 }
 
 auto TestSession::selectScenario(const std::string & name) -> bool
@@ -344,12 +399,13 @@ auto TestSession::advanceWaypoint(const rclcpp::Time &) -> void
     current_index = next_index;
   }
   arrival_tracker_.reset();
+  waypoint_started_at_.reset();
   logCurrentWaypoint("Next");
 }
 
 auto TestSession::applyWaypointCommand(
   crane::PositionCommandWrapper & cmd, const TestScenarioConfig & scenario, const TestWaypoint & wp,
-  const ResolvedWaypoint & resolved) -> void
+  const ResolvedWaypoint & resolved, const std::vector<Point> & lookahead) -> void
 {
   auto & msg = cmd.getEditableMsg();
   msg.local_planner_config.disable_collision_avoidance =
@@ -367,6 +423,19 @@ auto TestSession::applyWaypointCommand(
     .setMaxAcceleration("TestSession::applyWaypointCommand", resolved.max_acceleration)
     .setTerminalVelocity(resolved.terminal_velocity)
     .setTargetPosition(wp.pos, resolved.position_tolerance);
+  // 先読み頂点は入力側の path_vertex_x/y（path_valid=false）に載せる。planner が経路の延長に使う。
+  // msg の形を変えないのは、既存の bag を読めるままにするため
+  if (!msg.position_target_mode.empty()) {
+    auto & pm = msg.position_target_mode.front();
+    pm.path_valid = false;
+    pm.path_vertex_x.clear();
+    pm.path_vertex_y.clear();
+    pm.path_vertex_tolerance.clear();
+    for (const auto & p : lookahead) {
+      pm.path_vertex_x.push_back(static_cast<float>(p.x()));
+      pm.path_vertex_y.push_back(static_cast<float>(p.y()));
+    }
+  }
   if (wp.theta.has_value()) {
     cmd.setTargetTheta(*wp.theta);
   }
@@ -396,6 +465,14 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
   if (!command || command->getMsg().robot_id != robot_id.id) {
     command =
       std::make_shared<crane::PositionCommandWrapper>("test_tactic", robot_id.id, world_model);
+  }
+
+  // 先読み頂点は毎周期作り直す。stopHere() の指令に古い先読みが残らないようにする
+  if (!command->getMsg().position_target_mode.empty()) {
+    auto & pm = command->getEditableMsg().position_target_mode.front();
+    pm.path_vertex_x.clear();
+    pm.path_vertex_y.clear();
+    pm.path_vertex_tolerance.clear();
   }
 
   // 有効なシナリオ・経由点が無い場合、または非ループ完了時は安全に停止維持
@@ -442,17 +519,54 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
     }
   }
 
+  const auto & defaults = active_scenario_->defaults;
+  const auto lookaheadFor = [&](size_t index, const ResolvedWaypoint & r) {
+    return r.pass_through
+             ? collectLookaheadWaypoints(
+                 *active_scenario_, index, static_cast<size_t>(defaults.lookahead_waypoints))
+             : std::vector<Point>{};
+  };
+
   const auto & wp = active_scenario_->waypoints.at(current_index);
   const auto resolved = resolveTestWaypoint(*active_scenario_, wp);
-  applyWaypointCommand(*command, *active_scenario_, wp, resolved);
+  applyWaypointCommand(
+    *command, *active_scenario_, wp, resolved, lookaheadFor(current_index, resolved));
 
-  const double distance = command->getTargetDistance();
+  // 到着判定は、ビジョンの遅れぶんだけ先へ外挿した位置で行う
+  const Point robot_pos = robot->pose.pos;
+  const Point judged_pos(
+    robot_pos.x() + robot->vel.linear.x() * defaults.arrival_latency_sec,
+    robot_pos.y() + robot->vel.linear.y() * defaults.arrival_latency_sec);
+  const double distance = (wp.pos - judged_pos).norm();
   const double current_speed = robot->vel.linear.norm();
+
+  // pass_through の頂点を越えた場合も通過済みにする（角を内側に切って到着半径に入らない場合）
+  const size_t prev_index =
+    current_index == 0 ? active_scenario_->waypoints.size() - 1 : current_index - 1;
+  const bool passed =
+    resolved.pass_through &&
+    hasPassedWaypoint(
+      judged_pos, wp.pos, active_scenario_->waypoints.at(prev_index).pos, defaults.passed_radius);
+
+  if (!waypoint_started_at_.has_value()) {
+    waypoint_started_at_ = now;
+  }
+  const bool timed_out =
+    defaults.waypoint_timeout_sec > 0.0 &&
+    crane::getElapsedSec(*waypoint_started_at_, now) > defaults.waypoint_timeout_sec;
+  if (timed_out) {
+    RCLCPP_WARN(
+      logger(),
+      "waypoint[%zu] が %.1f 秒以内に到着判定されませんでした。到着扱いで次へ進みます"
+      " (dist=%.3f m, speed=%.2f m/s)",
+      current_index, defaults.waypoint_timeout_sec, distance, current_speed);
+  }
+
   if (
     arrival_tracker_.update(
-      now.seconds(), distance, current_speed, resolved,
-      active_scenario_->defaults.arrival_speed_threshold,
-      active_scenario_->defaults.arrival_hold_sec)) {
+      now.seconds(), distance, current_speed, resolved, defaults.arrival_speed_threshold,
+      defaults.arrival_hold_sec) ||
+    passed || timed_out) {
     if (resolved.pass_through) {
       RCLCPP_INFO(
         logger(), "Passed waypoint[%zu] (dist=%.3f m, speed=%.2f m/s)", current_index, distance,
@@ -463,7 +577,9 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
       } else {
         const auto & next_wp = active_scenario_->waypoints.at(current_index);
         const auto next_resolved = resolveTestWaypoint(*active_scenario_, next_wp);
-        applyWaypointCommand(*command, *active_scenario_, next_wp, next_resolved);
+        applyWaypointCommand(
+          *command, *active_scenario_, next_wp, next_resolved,
+          lookaheadFor(current_index, next_resolved));
       }
     } else {
       RCLCPP_INFO(
