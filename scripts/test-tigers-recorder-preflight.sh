@@ -34,20 +34,20 @@ for scenario in missing-local pull-fails local-present registry-present; do
     rc=0
     bash "$work/scripts/match-vs-tigers/run_local.sh" >"$work/output" 2>&1 || rc=$?
     case "$scenario" in
-        pull-fails | missing-local)
-            [[ $rc == 1 ]]
-            ! grep -Eq '^compose (down|up)' "$calls" || exit 1
-            grep -qx 'existing result' "$work/docker/match-vs-tigers/results/keep"
-            if [[ $scenario == missing-local ]]; then
-                grep -Fxq "image inspect $expected_image" "$calls"
-                grep -Fq "$expected_image" "$work/output"
-            fi
-            ;;
-        local-present | registry-present)
-            [[ $rc == 43 ]]
-            printf '%s\n' 'compose pull ssl-log-recorder' 'compose config --images ssl-log-recorder' \
-                "image inspect $expected_image" 'compose down -v' 'compose up -d' | diff - "$calls"
-            ;;
+    pull-fails | missing-local)
+        [[ $rc == 1 ]]
+        ! grep -Eq '^compose (down|up)' "$calls" || exit 1
+        grep -qx 'existing result' "$work/docker/match-vs-tigers/results/keep"
+        if [[ $scenario == missing-local ]]; then
+            grep -Fxq "image inspect $expected_image" "$calls"
+            grep -Fq "$expected_image" "$work/output"
+        fi
+        ;;
+    local-present | registry-present)
+        [[ $rc == 43 ]]
+        printf '%s\n' 'compose pull ssl-log-recorder' 'compose config --images ssl-log-recorder' \
+            "image inspect $expected_image" 'compose down -v' 'compose up -d' | diff - "$calls"
+        ;;
     esac
     grep -qx 'existing log' "$work/docker/match-vs-tigers/ssl-logs/keep"
 done
