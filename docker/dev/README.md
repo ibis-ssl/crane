@@ -9,7 +9,28 @@
 ./scripts/docker-dev.sh down
 ```
 
-起動するトラッカーは [Compose](docker-compose.yaml) の `services:` 先頭で選びます。`*erforce-tracking` と `*duck-tracking` は独立した行です。両方のコメントを外せば同時起動します。コマンドは上のままです。Crane の受信元の指定は[トラッカーの選択と録画](../../docs/network.md#トラッカーの選択と録画)を参照してください。
+## 起動するトラッカー（複数選択）
+
+[Compose](docker-compose.yaml) の `services:` 先頭で、使う行のコメントだけを外します。**両方を起動するとき**は次の状態です。
+
+```yaml
+services:
+  <<:
+    - *erforce-tracking
+    - *duck-tracking
+    - *standard-consumers  # GC と SSL ログ。外さない。
+```
+
+```bash
+./scripts/docker-dev.sh sim config --services  # autoref-erforce と duck-tracker が表示される
+./scripts/docker-dev.sh sim up -d
+```
+
+片方だけ起動したければ、不要な行の先頭に `#` を付けます。起動コマンドは変わりません。
+
+### Crane が使う追跡元（1つだけ）
+
+上記の併用中、`ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=duck` なら Duck、`tracker_source:=erforce` なら ER-Force を使います。GC と SSL ログはどちらの場合も ER-Force です。[配信先と実機の手順](../../docs/network.md#トラッカーの選択と録画)
 
 ## SSLログレコーダーの更新と機体帰還の録画
 
