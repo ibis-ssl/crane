@@ -27,6 +27,7 @@
 #include <crane_msgs/msg/robot_info.hpp>
 #include <crane_msgs/msg/world_model.hpp>
 #include <crane_world_model_publisher/robot_odom_fallback.hpp>
+#include <crane_world_model_publisher/tracker_frame_gate.hpp>
 #include <crane_world_model_publisher/tracker_stale_detector.hpp>
 #include <crane_world_model_publisher/vision_ball_velocity_estimator.hpp>
 #include <deque>
@@ -247,6 +248,8 @@ private:
   double tracker_stale_gap_sec_{0.0};
   double tracker_stale_min_speed_{0.3};
   std::array<TrackerStaleDetector, 20> tracker_stale_detectors_{};
+  // 遅れて届いた古いトラッカーフレームの棄却（既定は無効）。
+  TrackerFrameGate tracker_frame_gate_{};
   // feedback から分かった味方の機体種別（4WS か）。processTrackedFrame は feedback を持たないため
   // 最後に受信した値を覚えておく。未受信は 4WS でないものとして扱う。
   std::array<bool, 20> our_robot_is_4ws_{};
@@ -423,7 +426,10 @@ private:
   }
 
   // TrackedFrame処理関連メソッド
-  auto processTrackedFrame(const robocup_ssl_msgs::msg::TrackedFrame & tracked_frame) -> void;
+  // recv_steady: パケットの UDP 受信時刻。タイマー周期での遅延を遅れの評価に含めないために使う。
+  auto processTrackedFrame(
+    const robocup_ssl_msgs::msg::TrackedFrame & tracked_frame,
+    std::chrono::steady_clock::time_point recv_steady) -> void;
   auto convertTrackedRobot(const robocup_ssl_msgs::msg::TrackedRobot & tracked_robot)
     -> crane_msgs::msg::RobotInfo;
   // トラッカーの外挿を検知したロボットの位置・時刻を、外挿の始まりのものに据え置く

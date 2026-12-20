@@ -67,6 +67,18 @@ WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
         .min_speed = tracker_stale_min_speed_});
   }
 
+  const double tracker_max_frame_age_sec =
+    crane::get_or_declare_parameter(node, "tracker_max_frame_age_sec", 0.0);
+  const double tracker_resume_gap_sec =
+    crane::get_or_declare_parameter(node, "tracker_resume_gap_sec", 0.0);
+  const int tracker_resume_hold_frames =
+    crane::get_or_declare_parameter(node, "tracker_resume_hold_frames", 0);
+  tracker_frame_gate_.setConfig(
+    TrackerFrameGateConfig{
+      .max_frame_age_sec = tracker_max_frame_age_sec,
+      .resume_gap_sec = tracker_resume_gap_sec,
+      .resume_hold_frames = tracker_resume_hold_frames});
+
   // Initialize UDP receivers
 
   // AsyncUdpReceiver初期化（Vision UDP）
@@ -342,7 +354,7 @@ auto WorldModelDataProvider::on_udp_timer() -> void
         latest_tracked_frame = tracked_frame_msg;
         has_tracked_frame_updated_ = true;
         last_tracker_recv_time_ = node.get_clock()->now();
-        processTrackedFrame(tracked_frame_msg);
+        processTrackedFrame(tracked_frame_msg, tracker_packet.recv_time);
         last_tracker_udp_recv_steady_ = tracker_packet.recv_time;
         last_tracker_parsed_steady_ = std::chrono::steady_clock::now();
         has_tracker_delay_checkpoint_ = true;
@@ -1053,9 +1065,73 @@ auto WorldModelDataProvider::reportError(const std::string & error_message) -> v
 }
 
 auto WorldModelDataProvider::processTrackedFrame(
-  const robocup_ssl_msgs::msg::TrackedFrame & tracked_frame) -> void
+  const robocup_ssl_msgs::msg::TrackedFrame & tracked_frame,
+  std::chrono::steady_clock::time_point recv_steady) -> void
 {
   auto now = node.get_clock()->now();
+
+  // 遅れて届いた古いフレーム・再開直後のフレームは、フレーム全体を捨てる。
+  // 受信時刻は UDP 受信時の wall clock（ROS 時計は sim time のことがあるため使わない）。
+  TrackerFrameDecision gate_decision;
+  {
+    const auto queue_delay = std::chrono::steady_clock::now() - recv_steady;
+    const auto recv_wall = std::chrono::system_clock::now() - queue_delay;
+    TrackerFrameSample sample;
+    sample.has_frame_id = tracked_frame.frame_number != 0 || tracked_frame.timestamp != 0.0;
+    sample.frame_number = tracked_frame.frame_number;
+    sample.frame_timestamp = tracked_frame.timestamp;
+    sample.recv_time_ns =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(recv_wall.time_since_epoch()).count();
+    gate_decision = tracker_frame_gate_.update(sample);
+  }
+  if (gate_decision.has_age && gate_decision.age_sec < -1.0) {
+    RCLCPP_WARN_THROTTLE(
+      node.get_logger(), *node.get_clock(), 5000,
+      "トラッカーのフレーム時刻が受信時刻より %.2f "
+      "秒未来です。送信元との時計のずれを確認してください"
+      "（遅れによる棄却は負の遅れを棄却しない）",
+      -gate_decision.age_sec);
+  }
+  if (gate_decision.reject) {
+    // 棄却: 位置は最後に採用したものを据え置く。stamp が進まないので、下の保持判定で
+    // robot_vision_hold_sec_ を超えれば利用不可になり、odom 代用につながる。
+    // tracker_stale_detectors_ のフレーム番号追跡も更新しない（古いフレームで状態を汚さない）。
+    if (!gate_decision.duplicate) {
+      const int our_idx = (our_team_color_ == TeamColor::BLUE) ? 0 : 1;
+      const auto our_team =
+        (our_idx == 0) ? robocup_ssl_msgs::msg::Team::BLUE : robocup_ssl_msgs::msg::Team::YELLOW;
+      std::string pos_text = "味方なし";
+      for (const auto & r : tracked_frame.robots) {
+        if (r.robot_id.team.value == our_team) {
+          char buf[96];
+          std::snprintf(
+            buf, sizeof(buf), "ロボット%d (%.3f, %.3f)", r.robot_id.id, r.pos.x, r.pos.y);
+          pos_text = buf;
+          break;
+        }
+      }
+      RCLCPP_WARN_THROTTLE(
+        node.get_logger(), *node.get_clock(), 1000,
+        "古いトラッカーフレームを棄却: 理由=%s、フレーム番号 %u、遅れ %.3f s、直前の受信から %.3f "
+        "s、"
+        "ロボット数 %zu、%s",
+        gate_decision.reason == TrackerFrameReject::TOO_OLD ? "遅れ過大" : "再開直後",
+        tracked_frame.frame_number, gate_decision.age_sec, gate_decision.gap_sec,
+        tracked_frame.robots.size(), pos_text.c_str());
+    }
+    integrateBallInfo();  // ボールの検出タイムアウト判定だけは進める
+    for (auto & team_robots : robot_info_) {
+      for (auto & robot : team_robots) {
+        if (!robot.available_vision) continue;
+        const double age = (now - rclcpp::Time(robot.vision.stamp)).seconds();
+        if (age < 0.0 || age > robot_vision_hold_sec_) {
+          robot.available_vision = false;
+          robot.available_tracker = false;
+        }
+      }
+    }
+    return;
+  }
 
   // ボール情報の処理
   if (!tracked_frame.balls.empty()) {

@@ -36,6 +36,9 @@ limitations under the License.
   <arg name="atlas_pad_polar_stale_vision_full_ms" default="300.0" description="観測からの経過がこの値 [ms] 以上で、速度上限を atlas_pad_polar_stale_vision_min_speed まで下げる（start との間は線形）"/>
   <arg name="atlas_pad_polar_stale_vision_min_speed" default="0.3" description="古いビジョンでの速度上限の下限 [m/s]。0 にすると Main の停止要求から待機に落ちるおそれがあるため、緩やかな値にする"/>
   <arg name="tracker_stale_frames" default="0" description="Atlas(4WS) でトラッカーの速度が同一値のまま続いたフレーム数がこの値以上のとき、トラッカーの等速外挿とみなして位置を採用しない（外挿の始まりの位置とビジョン時刻を据え置く）。0 で無効"/>
+  <arg name="tracker_max_frame_age_sec" default="0.0" description="トラッカーのフレーム時刻（unix 秒）に対して受信が この秒数 より遅れたフレームを、フレーム全体で棄却する（ER-Force の停止後に届く古い位置の対策）。目安 0.3〜0.5。0.0 で無効。別マシンのトラッカーで時計がずれていると誤棄却するため、同一ホストまたは時刻同期した環境で使う"/>
+  <arg name="tracker_resume_gap_sec" default="0.0" description="トラッカーのパケットが直前からこの秒数以上途絶えたら再開とみなし、最初の tracker_resume_hold_frames 個の新規フレームを棄却する。目安 0.5。0.0 で無効"/>
+  <arg name="tracker_resume_hold_frames" default="0" description="トラッカーの再開直後に棄却する新規フレーム数（再開の最初のフレームを含む）。目安 3〜5。0 で無効（tracker_resume_gap_sec と両方が有効なときだけ働く）"/>
   <arg name="tracker_stale_min_speed" default="0.3" description="トラッカー外挿の検知を適用する最小速度 [m/s]。これ以下（停止中）では速度が同一でも外挿とみなさない"/>
   <!-- 経路追従の角の扱い。lateral_acceleration は planner の角の速度制限と、version 3 の設定パケット
        （CM4 の横加速度）の両方へ同じ値を渡す。lookahead_distance は version 3 で CM4 へ送る先読み距離。
@@ -295,6 +298,9 @@ limitations under the License.
     <param name="tracker_stale_frames" value="$(var tracker_stale_frames)"/>
     <param name="tracker_stale_gap_sec" value="$(var tracker_stale_gap_sec)"/>
     <param name="tracker_stale_min_speed" value="$(var tracker_stale_min_speed)"/>
+    <param name="tracker_max_frame_age_sec" value="$(var tracker_max_frame_age_sec)"/>
+    <param name="tracker_resume_gap_sec" value="$(var tracker_resume_gap_sec)"/>
+    <param name="tracker_resume_hold_frames" value="$(var tracker_resume_hold_frames)"/>
   </node>
 
   <!-- プレイ選択（試合状況に応じた戦略切り替え） -->
