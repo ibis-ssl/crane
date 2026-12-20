@@ -9,7 +9,7 @@
 #   - 各サービスはnetwork_mode: hostで動作し、SSL Vision/Refereeマルチキャストを
 #     ホストのネットワークスタックにそのまま使用する（Dockerブリッジ隔離ではない）
 #   - そのためWi-Fi/LANへのマルチキャスト漏洩を防ぐホスト隔離設定を起動前に適用する
-#   - craneもDocker内で実行されます（ホストで実行する場合はdocker-compose.local.yamlを使用）
+#   - craneもDocker内で実行されます
 
 set -e
 
@@ -27,9 +27,12 @@ CRANE_TAG="${CRANE_TAG:-latest}"
 echo "使用するcraneイメージ: ghcr.io/ibis-ssl/crane:${CRANE_TAG}"
 echo ""
 
+cd "${COMPOSE_DIR}"
+export CRANE_TAG
+docker compose pull ssl-log-recorder
+
 # 既存のコンテナをクリーンアップ
 echo "既存のコンテナをクリーンアップ中..."
-cd "${COMPOSE_DIR}"
 docker compose down -v 2>/dev/null || true
 echo "✓ クリーンアップ完了"
 echo ""
@@ -48,7 +51,6 @@ echo ""
 
 # Docker Composeサービスを起動
 echo "Docker Composeサービスを起動中..."
-export CRANE_TAG
 docker compose up -d
 
 echo "✓ サービスを起動しました"

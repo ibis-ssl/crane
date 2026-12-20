@@ -24,14 +24,18 @@ resolved() {
 }
 # Composeで展開した引数と読取専用マウントを対にして検証する。実機通信は不要。
 check_recorder_inputs() {
-    local file=$1 input arg source image custom
+    local file=$1 mode=${2:-} input arg source image custom
+    local -a render=(docker compose --env-file /dev/null -f "$file")
+    if [[ -n $mode ]]; then
+        render=(bash scripts/docker-dev.sh "$mode")
+    fi
     for input in "" "$work/field feedback.json"; do
         arg="-feedback-config=${input:+/recorder/feedback.json}"
         source=${input:-$(realpath "$(dirname "$file")/../config/ssl-recorder-feedback.example.json")}
         custom=${input:+ghcr.io/ibis-ssl/ssl-log-recorder:sha-0000000000000000000000000000000000000000}
         image=${custom:-ghcr.io/ibis-ssl/ssl-log-recorder:latest}
         SSL_RECORDER_FEEDBACK_CONFIG="$input" SSL_LOG_RECORDER_IMAGE="$custom" \
-            docker compose --env-file /dev/null -f "$file" config --format json ssl-log-recorder |
+            "${render[@]}" config --format json ssl-log-recorder |
             jq -e --arg arg "$arg" --arg source "$source" --arg image "$image" '
                 .services["ssl-log-recorder"] |
                 .image == $image and .network_mode == "host" and .working_dir == "/logs" and
@@ -56,8 +60,8 @@ check_tracking() {
 for mode in sim real; do
     bash scripts/docker-dev.sh "$mode" config --services >services
     ! grep -qx duck-tracker services || exit 1
+    check_recorder_inputs "$compose" "$mode"
 done
-check_recorder_inputs "$compose"
 check_tracking sim 11010 11010
 check_tracking real 10010 11010
 
@@ -85,6 +89,19 @@ local_command real config --services
 local_command real --minimal up
 grep -q '^stub: .* up ssl-game-controller ssl-vision-client web-debugger$' out
 local_command real -p ssl-game-controller up
+check_recording_modes() {
+    local mode started
+    local_command sim --manual-tracker up -d
+    started=$(grep '^stub: .* up ' out)
+    [[ " $started " == *' ssl-log-recorder '* ]]
+    [[ " $started " != *' duck-tracker '* && " $started " != *' autoref-erforce '* ]]
+    for mode in sim real; do
+        PATH="$work/stub:$PATH" DUCK_REAL_EXCLUSIVE=1 bash scripts/docker-dev.sh "$mode" --minimal up >out 2>&1
+        started=$(grep '^stub: .* up ' out)
+        [[ " $started " != *' ssl-log-recorder '* ]]
+    done
+}
+check_recording_modes
 grep -q '^stub: .* -p ssl-game-controller up$' out
 select_duck() {
     sed -e 's/^  <<: \*erforce-tracking$/  # <<: *erforce-tracking/' \
@@ -135,8 +152,9 @@ grep -q 'pull_policy: missing' fixed
 # 期待: 併用時だけ ER-Force を追加し、実機はどちらも専用 LAN 確認前に止まる。
 for selected in duck-tracking duck-only; do
     select_duck "$selected"
-    check_recorder_inputs "$compose"
+    check_recording_modes
     for mode in sim real; do
+        check_recorder_inputs "$compose" "$mode"
         bash scripts/docker-dev.sh "$mode" config --services >services
         [[ $(grep -cx duck-tracker services) == 1 ]]
         if [[ $selected == duck-only ]]; then
@@ -183,4 +201,9 @@ for selected in duck-tracking duck-only; do
     done
 done
 check_recorder_inputs "$root/docker/match-vs-tigers/docker-compose.yaml"
-echo 'dev Compose のトラッカー選択とSSLログレコーダーの設定: OK'
+for scenario in docker-compose.yaml docker-compose.local.yaml; do
+    CRANE_TAG=config-test "$COMPOSE_CLI" compose --env-file /dev/null --profile "*" \
+        -f "$root/docker/scenario/$scenario" config --services >services
+    ! grep -qx ssl-log-recorder services || exit 1
+done
+echo 'SSLログ: 通常の録画14構成、手動トラッカー3構成、録画しない8構成を確認'
