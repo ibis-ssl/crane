@@ -1,0 +1,93 @@
+name: Verify published SSL recorder
+on:
+  push:
+    branches: [ci/verify-recorder-01e0225a]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  pull-and-record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      IMAGE: ghcr.io/ibis-ssl/ssl-log-recorder
+      RECORDER_REVISION: 01e0225ab57e210ff1a842d2db6ca2bacab64bbb
+    steps:
+      - name: Check unauthenticated access without changing permissions
+        run: |
+          credentials=$(mktemp -d)
+          trap 'rm -rf -- "$credentials"' EXIT
+          if docker --config "$credentials" pull "$IMAGE:sha-$RECORDER_REVISION"; then
+            echo 'Anonymous GHCR pull: available'
+          else
+            echo 'Anonymous GHCR pull: unavailable'
+          fi
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Pull latest and immutable tag using the Crane token, and verify one final pair
+        run: |
+          set -euo pipefail
+          fixed="$IMAGE:sha-$RECORDER_REVISION"
+          docker pull "$fixed"
+          docker pull "$IMAGE:latest"
+          fixed_digest=$(docker image inspect -f '{{index .RepoDigests 0}}' "$fixed")
+          latest_digest=$(docker image inspect -f '{{index .RepoDigests 0}}' "$IMAGE:latest")
+          test "$fixed_digest" = "$latest_digest"
+          test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$fixed")" = "$RECORDER_REVISION"
+          printf 'Latest and fixed digest: %s\n' "$fixed_digest"
+          work=$(mktemp -d)
+          pid=
+          container=
+          cleanup() {
+            if [[ -n $pid ]]; then kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true; fi
+            if [[ -n $container ]]; then docker rm -f "$container" >/dev/null || true; fi
+            rm -rf -- "$work"
+          }
+          trap cleanup EXIT
+          container=$(docker create --pull=never --network none "$fixed_digest")
+          docker cp "$container:/app" "$work/recorder"
+          chmod u+x "$work/recorder"
+          "$work/recorder" -vision-address=127.0.0.1:25291 -feedback-address=127.0.0.1:25292 \
+            -vision-legacy-enabled=false -vision-tracker-enabled=false -referee-enabled=false \
+            -output-dir="$work" >"$work/recorder.out" 2>&1 &
+          pid=$!
+          for ((n=0; n<100; n++)); do
+            if grep -q 'Listening on vision (' "$work/recorder.out" && grep -q 'Listening on feedback (' "$work/recorder.out"; then break; fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 0.05
+          done
+          grep -q 'Listening on vision (' "$work/recorder.out" || { cat "$work/recorder.out"; exit 1; }
+          grep -q 'Listening on feedback (' "$work/recorder.out" || { cat "$work/recorder.out"; exit 1; }
+          printf 'Crane_recorder_official_loopback' >/dev/udp/127.0.0.1/25291
+          printf 'Crane_recorder_feedback_loopback' >/dev/udp/127.0.0.1/25292
+          for ((n=0; n<100; n++)); do
+            if grep -Eq 'feedback: +1' "$work/recorder.out" && grep -Eq 'vision: +1' "$work/recorder.out"; then break; fi
+            sleep 0.05
+          done
+          grep -Eq 'feedback: +1' "$work/recorder.out" || { cat "$work/recorder.out"; exit 1; }
+          grep -Eq 'vision: +1' "$work/recorder.out" || { cat "$work/recorder.out"; exit 1; }
+          kill -INT "$pid"
+          for ((n=0; n<100; n++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.05; done
+          ! kill -0 "$pid" 2>/dev/null || exit 1
+          wait "$pid"
+          pid=
+          shopt -s nullglob
+          official=("$work/"*.log.gz)
+          feedback=("$work/"*.feedback)
+          partial=("$work/"*.partial)
+          [[ ${#official[@]} == 1 && ${#feedback[@]} == 1 && ${#partial[@]} == 0 ]]
+          [[ ${official[0]%.log.gz} == "${feedback[0]%.feedback}" ]]
+          gzip -dc "${official[0]}" >"$work/official"
+          cmp <(head -c 16 "$work/official") <(printf 'SSL_LOG_FILE\000\000\000\001')
+          cmp <(head -c 12 "${feedback[0]}") <(printf 'IBISFBLG\000\000\000\001')
+          cmp <(tail -c 5 "${feedback[0]}") <(printf '\177\000\000\000\000')
+          grep -aqF 'Crane_recorder_official_loopback' "$work/official"
+          grep -aqF 'Crane_recorder_feedback_loopback' "${feedback[0]}"
+          ! grep -aqF 'Crane_recorder_feedback_loopback' "$work/official" || exit 1
+          ! grep -aqF 'Crane_recorder_official_loopback' "${feedback[0]}" || exit 1
+          echo 'One complete paired recording: official v1 and feedback v1, both exact markers, no cross-stream or partial data.'
