@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: ibis-ssl/ssl-go-tools
-          ref: 11a1b0b980337fc991899cdba67eefa178f15139
+          ref: master
           path: recorder-source
           persist-credentials: false
       - name: Build the recorder locally without publishing
