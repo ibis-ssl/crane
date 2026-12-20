@@ -107,8 +107,10 @@ robocup_ssl::SSL_WrapperPacket detection(unsigned seq)
 void send_frame(int fd, const sockaddr_in & dest, const robocup_ssl::SSL_WrapperPacket & p)
 {
   const auto bytes = p.SerializeAsString();
-  checked(sendto(fd, bytes.data(), bytes.size(), 0, reinterpret_cast<const sockaddr *>(&dest),
-                 sizeof(dest)), "send Vision");
+  checked(
+    sendto(
+      fd, bytes.data(), bytes.size(), 0, reinterpret_cast<const sockaddr *>(&dest), sizeof(dest)),
+    "send Vision");
 }
 
 struct Stream
@@ -152,7 +154,8 @@ int main()
     if (i % 25 == 0) send_frame(tx, dest, geo);
     send_frame(tx, dest, detection(i));
     std::this_thread::sleep_for(20ms);
-    for (auto & stream : streams) if (!stream.read_available()) return 1;
+    for (auto & stream : streams)
+      if (!stream.read_available()) return 1;
     if (i >= 200 && streams[0].robot_frames >= 10 && streams[1].robot_frames >= 10) break;
   }
   bool ok = true;
