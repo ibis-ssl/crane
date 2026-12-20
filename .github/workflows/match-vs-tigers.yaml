@@ -170,7 +170,6 @@ jobs:
           chmod 777 docker/match-vs-tigers/crane-rosbag
           docker compose -f docker/match-vs-tigers/docker-compose.yaml up -d
         env:
-          SSL_LOG_RECORDER_IMAGE: ${{ vars.SSL_LOG_RECORDER_IMAGE }}
           CRANE_TAG: ${{ env.CRANE_TAG }}
           HALF_DURATION: ${{ env.HALF_DURATION }}
           MATCH_MAX_DURATION: ${{ env.MATCH_MAX_DURATION }}

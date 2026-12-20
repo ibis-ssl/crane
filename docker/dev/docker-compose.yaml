@@ -27,8 +27,8 @@ x-erforce-tracking: &erforce-tracking
     network_mode: host
 
   ssl-log-recorder:
-    image: ${SSL_LOG_RECORDER_IMAGE:-ghcr.io/ibis-ssl/ssl-log-recorder:latest}
-    pull_policy: ${SSL_LOG_RECORDER_PULL_POLICY:-always}
+    image: ghcr.io/ibis-ssl/ssl-log-recorder:latest
+    pull_policy: always
     container_name: crane-ssl-log-recorder
     network_mode: host
     restart: "no"

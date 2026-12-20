@@ -220,8 +220,6 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Prepare SSL log recorder
-        env:
-          SSL_LOG_RECORDER_IMAGE: ${{ vars.SSL_LOG_RECORDER_IMAGE }}
         run: bash scripts/scenario_test/prepare_recorder.sh "$RUNNER_TEMP/ssl-log-recorder"
 
       - name: Start Docker Compose services

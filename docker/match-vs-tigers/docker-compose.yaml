@@ -110,8 +110,8 @@ services:
     restart: "no"
 
   ssl-log-recorder:
-    image: ${SSL_LOG_RECORDER_IMAGE:-ghcr.io/ibis-ssl/ssl-log-recorder:latest}
-    pull_policy: ${SSL_LOG_RECORDER_PULL_POLICY:-always}
+    image: ghcr.io/ibis-ssl/ssl-log-recorder:latest
+    pull_policy: always
     container_name: match_log_recorder
     network_mode: host
     stop_signal: SIGINT
