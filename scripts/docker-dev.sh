@@ -205,11 +205,6 @@ up | run | start | restart | create | pull)
             echo "Duck をローカル版で起動するには DUCK_TRACKER_REVISION が必要です。" >&2
             exit 1
         fi
-        # 実機時は 11010 を複数の受信者で共有するため LAN にも送信する。これは利用者の確認であり通信の隔離ではない。
-        if [[ $MODE == real && $COMPOSE_COMMAND != create && $COMPOSE_COMMAND != pull && ${DUCK_REAL_EXCLUSIVE:-} != 1 ]]; then
-            echo "実機の Duck は専用 LAN の 224.5.23.2:11010 に、選択したトラッカー以外の送信元がないことを確認して DUCK_REAL_EXCLUSIVE=1 を指定してください。" >&2
-            exit 1
-        fi
     fi
     ;;
 esac

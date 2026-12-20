@@ -15,7 +15,7 @@ cp "$root/$compose" "$compose"
 cp "$root/scripts/docker-dev.sh" "$root/scripts/dev-tracker-selection.sh" scripts/
 unset DOCKER_CONTEXT DUCK_TRACKER_IMAGE DUCK_TRACKER_REVISION COMPOSE_PROFILES
 unset CRANE_TRACKER_LAYOUT CRANE_ERFORCE_PORT CRANE_SSL_TRACKER_PORT
-unset TRACKER_PORT VISION_PORT REFEREE_PORT DUCK_REAL_EXCLUSIVE
+unset TRACKER_PORT VISION_PORT REFEREE_PORT
 unset SSL_LOG_RECORDER_IMAGE SSL_RECORDER_FEEDBACK_CONFIG SSL_LOG_RECORDER_PULL_POLICY
 export DOCKER_HOST="unix://$work/no-daemon.sock"
 
@@ -118,7 +118,7 @@ local_command() {
 local_command sim up
 grep -q '^stub: .* up$' out
 local_command real config --services
-# 目的: 従来の実機起動にも誤って専用 LAN の確認を要求しない。
+# 目的: 実機側の既定・最小構成の起動計画も確認する。
 local_command real --minimal up
 grep -q '^stub: .* up ssl-game-controller ssl-vision-client web-debugger$' out
 local_command real -p ssl-game-controller up
@@ -130,7 +130,7 @@ check_recording_modes() {
     [[ " $started " == *' ssl-log-recorder '* ]]
     [[ " $started " != *' duck-tracker '* && " $started " != *' autoref-erforce '* ]]
     for mode in sim real; do
-        PATH="$work/stub:$PATH" DUCK_REAL_EXCLUSIVE=1 bash scripts/docker-dev.sh "$mode" --minimal up >out 2>&1
+        PATH="$work/stub:$PATH" bash scripts/docker-dev.sh "$mode" --minimal up >out 2>&1
         started=$(grep '^stub: .* up ' out)
         [[ " $started " != *' ssl-log-recorder '* ]]
     done
@@ -186,7 +186,7 @@ grep -Fq "image: $digest" fixed
 grep -q 'pull_policy: missing' fixed
 
 # 目的: Duck 単独でも自動審判を維持し、GC・SSL ログは Duck を購読する。
-# 期待: 併用時だけ ER-Force の追跡結果を公開し、実機は専用 LAN 確認前に止まる。
+# 期待: 併用時だけ ER-Force の追跡結果を公開し、実機でも追加の環境変数なしで起動できる。
 for selected in duck-tracking duck-only; do
     select_duck "$selected"
     check_recording_modes
@@ -205,18 +205,11 @@ for selected in duck-tracking duck-only; do
             grep -q '^stub: .* up -d --no-deps --force-recreate ssl-log-recorder$' out
         fi
         if [[ $mode == real ]]; then
-            # 目的: プロジェクト名やログ表示先がサービス名でも、起動対象の指定とは限らない。
-            # 期待: 全体起動は専用 LAN の確認が必要。参照・停止と他サービスの明示起動は妨げない。
-            for operation in up start restart 'up -d --no-deps --force-recreate duck-tracker' 'up --attach ssl-game-controller' \
-                'up --no-attach ssl-game-controller' '-p ssl-game-controller up' \
-                '--project-name ssl-game-controller up' 'up --no-deps' \
-                'up --attach=ssl-game-controller' 'up --unknown-option ssl-game-controller'; do
+            # ネットワーク設定と Docker 起動はスタブ。実機起動の引数・サービス計画だけを照合する。
+            for operation in 'up -d' 'up -d --no-deps --force-recreate duck-tracker' 'up --attach ssl-game-controller'; do
                 read -r -a args <<<"$operation"
-                if PATH="$work/stub:$PATH" bash scripts/docker-dev.sh real "${args[@]}" >out 2>&1; then
-                    echo "実機の Duck 起動が専用 LAN の確認なしに通りました: $operation" >&2
-                    exit 1
-                fi
-                grep -q 'DUCK_REAL_EXCLUSIVE' out
+                PATH="$work/stub:$PATH" bash scripts/docker-dev.sh real "${args[@]}" >out 2>&1
+                grep -F 'stub: ' out | grep -Fq " $operation"
             done
             local_command real up -d --no-deps --force-recreate ssl-log-recorder
             grep -q '^stub: .* up -d --no-deps --force-recreate ssl-log-recorder$' out
@@ -230,7 +223,7 @@ for selected in duck-tracking duck-only; do
             PATH="$work/stub:$PATH" bash scripts/docker-dev.sh sim up --attach ssl-game-controller >out 2>&1
             grep -q '^stub: .* up --attach ssl-game-controller$' out
         fi
-        PATH="$work/stub:$PATH" DUCK_REAL_EXCLUSIVE=1 bash scripts/docker-dev.sh "$mode" --minimal up >out 2>&1
+        PATH="$work/stub:$PATH" bash scripts/docker-dev.sh "$mode" --minimal up >out 2>&1
         grep -q '^stub: .* duck-tracker' out
         grep -q '^stub: .* autoref-erforce' out
     done

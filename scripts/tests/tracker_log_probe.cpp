@@ -1,6 +1,7 @@
 // gzip 展開済みの公式 SSL_LOG_FILE v1 を読み、記録された追跡元を照合する。
 #include <array>
 #include <cstdint>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <set>
@@ -24,7 +25,7 @@ struct Counts
 
 int main(int argc, char ** argv)
 {
-  if (argc != 2) return 2;
+  if (argc != 2 && argc != 3) return 2;
   const std::string mode = argv[1];
   std::set<std::string> expected;
   if (mode == "duck" || mode == "both") expected.insert("duck-crane");
@@ -57,6 +58,10 @@ int main(int argc, char ** argv)
     entry.uuids.insert(p.uuid());
     for (const auto & r : p.tracked_frame().robots()) {
       if (r.robot_id().team() == robocup_ssl::BLUE && r.robot_id().id() == 7) {
+        if (argc == 3 && entry.blue7 == 0) {
+          std::ofstream sample(std::string(argv[2]) + "/" + p.source_name() + ".packet", std::ios::binary);
+          if (!sample.write(bytes.data(), bytes.size())) return 1;
+        }
         ++entry.blue7;
         break;
       }

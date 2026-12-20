@@ -26,8 +26,7 @@ services:
 | 起動先 | 実行するコマンド（1つだけ） |
 |---|---|
 | シミュレーション | `./scripts/docker-dev.sh sim up -d` |
-| 実機：Duck を選択した場合（併用を含む） | `DUCK_REAL_EXCLUSIVE=1 ./scripts/docker-dev.sh real up -d` |
-| 実機：Duck を選択していない場合 | `./scripts/docker-dev.sh real up -d` |
+| 実機 | `./scripts/docker-dev.sh real up -d` |
 
 Duck だけを選んでも AutoRef は審判のために動き、内部追跡を Duck・GC・SSL ログの配信先に混ぜません。
 

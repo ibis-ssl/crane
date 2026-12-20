@@ -72,10 +72,42 @@ run_layout() {
     logs=("$work/$mode"/*.log.gz)
     partial=("$work/$mode"/*.partial)
     [[ ${#logs[@]} == 1 && ${#partial[@]} == 0 ]]
-    gzip -dc -- "${logs[0]}" | "$work/tracker_log_probe" "$mode"
+    if [[ $mode == both ]]; then
+        gzip -dc -- "${logs[0]}" | "$work/tracker_log_probe" both "$work"
+    else
+        gzip -dc -- "${logs[0]}" | "$work/tracker_log_probe" "$mode"
+    fi
     "${lab[@]}" down --remove-orphans --timeout 5
     echo "$mode: 実GC登録・TCP10007接続・完成した単一の公式ログを確認"
 }
+# 実ログから取り出した両方の配信元のパケットで、上流GC自体の先着・途絶時の挙動を分けて確認する。
+check_gc_order() {
+    local first=$1 second=$2 gc pid first_uuid
+    local -a inside switched
+    "${lab[@]}" up -d ssl-game-controller
+    gc=$("${lab[@]}" ps -q ssl-game-controller)
+    pid=$(docker inspect -f '{{.State.Pid}}' "$gc")
+    [[ $pid -gt 1 ]]
+    inside=(sudo nsenter --target "$pid" --net --)
+    "${inside[@]}" ip route replace 224.0.0.0/4 dev eth0
+    # 先着だけ、両方、先着を止めて残りだけの順で同じ11010へ再生する。
+    "${inside[@]}" bash -c '
+        send() { cat "$1.packet" >/dev/udp/224.5.23.2/11010; }
+        for _ in {1..45}; do send "$1"; sleep .05; done
+        for _ in {1..25}; do send "$1"; send "$2"; sleep .05; done
+        for _ in {1..55}; do send "$2"; sleep .05; done
+    ' bash "$work/$first" "$work/$second"
+    "${lab[@]}" logs --no-color ssl-game-controller >order.log
+    grep -E 'Switched tracker source|Tracker source .* timed out' order.log
+    mapfile -t switched < <(sed -nE 's/.*Switched tracker source to [^ ]+ \(([^()]*)\).*/\1/p' order.log)
+    [[ ${#switched[@]} == 2 && ${switched[0]} == "$first" && ${switched[1]} == "$second" ]]
+    first_uuid=$(awk -v n="($first)" '$NF == n && /Switched tracker source/{print $(NF-1); exit}' order.log)
+    grep -Fq "Tracker source $first_uuid timed out" order.log
+    "${lab[@]}" down --remove-orphans --timeout 5
+    echo "上流GC（実パケット）: 先着 $first を採用、途絶後のみ $second へ切替"
+}
 run_layout both 1 1
+check_gc_order duck-crane ER-FORCE
+check_gc_order ER-FORCE duck-crane
 run_layout duck 0 1
 run_layout erforce 1 0
