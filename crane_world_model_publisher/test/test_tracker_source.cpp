@@ -39,8 +39,10 @@ TEST_P(TrackerSourceTest, AcceptsOnlyTheSelectedFramesOnLoopback)
 
   rclcpp::NodeOptions options;
   std::vector<rclcpp::Parameter> params{
-    {"vision_address", "127.0.0.1"}, {"vision_port", 0},
-    {"tracker_address", "127.0.0.1"}, {"tracker_port", static_cast<int>(endpoint.port())},
+    {"vision_address", "127.0.0.1"},
+    {"vision_port", 0},
+    {"tracker_address", "127.0.0.1"},
+    {"tracker_port", static_cast<int>(endpoint.port())},
     {"robot_vision_hold_sec", 10.0}};
   // 空文字の試験ではパラメータ自体を渡さず、従来の起動を再現する。
   if (!selected.empty()) {
