@@ -19,6 +19,9 @@ namespace
 {
 auto logger() -> rclcpp::Logger { return rclcpp::get_logger("TestSession"); }
 
+// 通常の走行指令の回転の上限 [rad/s]。crane_robot_skills の SkillBase と同じ値。
+constexpr double kDefaultOmegaLimit = 10.0;
+
 auto parseDefaults(const YAML::Node & node, TestDefaultsConfig & defaults) -> void
 {
   if (!node || !node.IsMap()) {
@@ -422,7 +425,10 @@ auto TestSession::applyWaypointCommand(
     .setMaxVelocity("TestSession::applyWaypointCommand", resolved.max_velocity)
     .setMaxAcceleration("TestSession::applyWaypointCommand", resolved.max_acceleration)
     .setTerminalVelocity(resolved.terminal_velocity)
-    .setTargetPosition(wp.pos, resolved.position_tolerance);
+    .setTargetPosition(wp.pos, resolved.position_tolerance)
+    // command は周期をまたいで使い回される。stopHere() が setOmegaLimit(0) するので、戻さないと
+    // 最初の停止以降は回転の上限が 0 のままになり、向きの保持が効かず走行のたびに向きがずれていく
+    .setOmegaLimit(kDefaultOmegaLimit);
   // 先読み頂点は入力側の path_vertex_x/y（path_valid=false）に載せる。planner が経路の延長に使う。
   // msg の形を変えないのは、既存の bag を読めるままにするため
   if (!msg.position_target_mode.empty()) {

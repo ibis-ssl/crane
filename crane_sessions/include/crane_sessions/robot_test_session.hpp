@@ -7,10 +7,12 @@
 #ifndef CRANE_SESSIONS__ROBOT_TEST_SESSION_HPP_
 #define CRANE_SESSIONS__ROBOT_TEST_SESSION_HPP_
 
+#include <array>
 #include <crane_geometry/boost_geometry.hpp>
 #include <crane_msg_wrappers/position_command_wrapper.hpp>
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
 #include <crane_msgs/msg/robot_command.hpp>
+#include <crane_msgs/msg/robot_commands.hpp>
 #include <crane_sessions/session_base.hpp>
 #include <memory>
 #include <mutex>
@@ -47,7 +49,17 @@ public:
     const std::vector<RobotIdentifier> & robots) override;
 
 private:
+  // 自分以外（実機同定の速度指令など）が /robot_commands へ同じ機体の指令を出している間は、
+  // この秒数だけ「その場で停止」などの自分の指令を出さず、指令を譲る。
+  static constexpr double EXTERNAL_COMMAND_HOLD_SEC = 0.5;
+
+  auto hasRecentExternalCommand(uint8_t robot_id) const -> bool;
+
   rclcpp::node_interfaces::NodeTopicsInterface::SharedPtr topics_interface_;
+  rclcpp::Clock::SharedPtr clock_;
+  rclcpp::Subscription<crane_msgs::msg::RobotCommands>::SharedPtr commands_sub_;
+  mutable std::mutex external_mutex_;
+  std::array<rclcpp::Time, 20> last_external_command_time_;
   rclcpp::Subscription<crane_msgs::msg::RobotCommand>::SharedPtr target_sub_;
 
   mutable std::mutex target_mutex_;
