@@ -49,7 +49,7 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 ## トラッカーの選択と録画
 
 トラッカーは共通の `./scripts/docker-dev.sh` で起動・停止します。
-切り替えは **down → 設定変更 → up** の順です。ROS の停止だけでは Compose のサービスは停止しません。
+**起動するサービスの組み合わせ**を変えるときは **down → 設定変更 → up** の順です。ROS の停止だけでは Compose のサービスは停止しません。併用で **Crane が使う追跡元だけ**を変えるときは Compose を止めません。
 
 1. `./scripts/docker-dev.sh sim down` で現在の構成を停止します。
 2. [開発用 Compose](../docker/dev/docker-compose.yaml) の `services:` 直下で、次の 3 行のうち 1 行だけを有効にします。
@@ -60,13 +60,33 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
    # <<: *duck-tracking
    ```
 
-3. `./scripts/docker-dev.sh sim up -d` で起動します。トラッカー選択用の ROS 引数もホストの .NET も不要です。
+3. `./scripts/docker-dev.sh sim up -d` で起動します。併用は `*duck-tracking` を選びます。ホストに .NET は不要です。
 
-| 選択 | Crane の追跡元（sim） | GC・SSL ログの追跡元（sim） | ER-Force 自動審判 |
+| 起動構成 | Crane の既定の追跡元（sim） | GC・SSL ログの追跡元（sim） | ER-Force 自動審判 |
 |---|---|---|---|
 | `erforce-tracking`（既定） | ER-Force 11010 | ER-Force 11010 | あり |
 | `duck-only` | Duck 11010 | Duck 11010 | なし |
 | `duck-tracking`（併用） | Duck 11010 | ER-Force 11011 | あり |
+
+### 併用中に Crane の追跡元だけを選ぶ
+
+`*duck-tracking` では Duck と ER-Force が同じ Vision を受け取り、別のポートに結果を配信します。Crane を起動するときに、次の **どちらか一方**を実行します。切り替えるときは Crane だけを終了してもう一方で起動します。
+
+```bash
+ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=duck
+# または
+ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=erforce
+```
+
+| `tracker_source` | sim の受信ポート | real の受信ポート | 受け付ける `source_name` |
+|---|---:|---:|---|
+| `duck` | 11010 | 11010 | `duck-crane` |
+| `erforce` | 11011 | 10010 | `ER-FORCE` |
+| `port`（省略時） | 11010 | 11010 | 不問。従来の番号指定・名前のない送信元にも対応 |
+
+`tracker_port:=番号` は上表のポートを上書きします。たとえば ER-Force 単独の sim で名前も確認するには `tracker_source:=erforce tracker_port:=11010` です。名前指定時は別名・名前なしのパケットを捨て、選択元が止まっても他方に乗り換えません。同じ名前の送信元が複数ある場合は別ポートに分けてください。
+
+この引数で変わるのは Crane の `/world_model` が使う入力だけです。併用時の Game Controller と SSL ログは引き続き ER-Force、Vision Client の既定表示は 11010（Duck）です。ER-Force の自動審判の判定や ROS の録画有無は変わりません。
 
 シミュレーションの Vision は `224.5.23.2:10020` です。受信は `/world_model` の `delay_checkpoints` で
 `tracker_udp_received` と `tracker_parsed` の更新を確認します。座標だけでは Vision による代替表示と区別できません。
@@ -85,12 +105,12 @@ Compose の `ssl-log-recorder` は別の SSL ログです。`--minimal` では S
 ### 実機のネットワーク
 
 [実機へ切り替える](#実機へ切り替える)手順で `sim` を `real`、`sim:=true` を `sim:=false` に変更します。
-Vision は 10006、Crane の受信先はシミュレーションと同じ `224.5.23.2:11010` です。
+Vision は 10006、Crane の既定の受信先はシミュレーションと同じ `224.5.23.2:11010` です。併用時に ER-Force を選んだ場合だけ、上表の 10010 を受信します。
 
 - 既定では Crane と GC は従来どおり 11010 の外部配信を受けます。ローカルの ER-Force と SSL ログは 10010 です。
 - Duck 単独・併用では Duck が 11010 へマルチキャストします。単独なら GC と SSL ログも 11010、併用なら ER-Force・GC・SSL ログは 10010 です。
 
-**11010 の送信元は必ず 1 つ**にします。専用 LAN で既存の配信を停止したことを確認してから、
+**使用する各ポートの送信元は必ず 1 つ**にします。専用 LAN で 11010（併用では 10010 も）に他の配信がないことを確認してから、
 `DUCK_REAL_EXCLUSIVE=1 ./scripts/docker-dev.sh real up -d` で Duck を含む構成を起動します。
 この指定は利用者の確認を示すだけで、既存の送信元を検出・停止したり、通信を隔離したりはしません。
 

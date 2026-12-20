@@ -47,6 +47,7 @@ WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
   // Tracker/legacy切替パラメータ
   config_.tracker_address = crane::get_or_declare_parameter(node, "tracker_address", "224.5.23.2");
   config_.tracker_port = crane::get_or_declare_parameter(node, "tracker_port", 10010);
+  crane::get_or_declare_parameter(node, "tracker_source_name", config_.tracker_source_name);
   use_udp_detection_ = crane::get_or_declare_parameter(node, "use_udp_detection", false);
   crane::get_or_declare_parameter(node, "feedback_stale_timeout_ms", feedback_stale_timeout_ms_);
   crane::get_or_declare_parameter(node, "robot_vision_hold_sec", robot_vision_hold_sec_);
@@ -84,8 +85,8 @@ WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
       }
     });
     RCLCPP_INFO(
-      node.get_logger(), "WorldModelDataProvider Tracker設定: %s:%d",
-      config_.tracker_address.c_str(), config_.tracker_port);
+      node.get_logger(), "WorldModelDataProvider Tracker設定: %s:%d (source_name: %s)",
+      config_.tracker_address.c_str(), config_.tracker_port, config_.tracker_source_name.c_str());
   } catch (const std::exception & ex) {
     reportError("Trackerの初期化に失敗しました: " + std::string(ex.what()));
     RCLCPP_ERROR(node.get_logger(), "Trackerの初期化に失敗しました: %s", ex.what());
@@ -320,7 +321,9 @@ auto WorldModelDataProvider::on_udp_timer() -> void
     try {
       robocup_ssl::TrackerWrapperPacket wrapper_packet;
       if (
-        wrapper_packet.ParseFromString(tracker_packet.data) && wrapper_packet.has_tracked_frame()) {
+        wrapper_packet.ParseFromString(tracker_packet.data) && wrapper_packet.has_tracked_frame() &&
+        (config_.tracker_source_name == "*" ||
+         wrapper_packet.source_name() == config_.tracker_source_name)) {
         auto tracked_frame_msg = parseTrackedFrameFromWrapper(wrapper_packet);
         latest_tracked_frame = tracked_frame_msg;
         has_tracked_frame_updated_ = true;

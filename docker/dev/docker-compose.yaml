@@ -1,4 +1,4 @@
-# Crane は常に 11010 を受信する。切り替えは下の services の先頭で行う。
+# 起動するトラッカーは services で選ぶ。併用時の Crane の受信元は tracker_source で選ぶ。
 x-erforce-tracking: &erforce-tracking
   autoref-erforce: &autoref
     image: roboticserlangen/autoref:2025.1.0

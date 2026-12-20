@@ -78,6 +78,7 @@ struct ProcessorConfig
   double confidence_threshold;
   std::string tracker_address;
   int tracker_port;
+  std::string tracker_source_name{"*"};
 
   ProcessorConfig()
   : vision_address("224.5.23.2"),
