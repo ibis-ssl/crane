@@ -55,9 +55,6 @@ else
     MODE_NAME="リモート（イメージ）"
 fi
 
-# ログレコーダーのパス
-LOG_RECORDER="${REPO_ROOT}/ssl-log-recorder"
-
 echo "=== シナリオテストの実行 ==="
 echo "モード: ${MODE_NAME}"
 echo "テスト: ${TEST_NAME}"
@@ -84,13 +81,11 @@ fi
 # shellcheck source=/dev/null
 source "${VENV_DIR}/bin/activate"
 
-# ssl-log-recorderをダウンロード（ログ記録用）
-if [ ! -f "${LOG_RECORDER}" ]; then
-    echo "ssl-log-recorderをダウンロード中..."
-    curl -L https://github.com/RoboCup-SSL/ssl-go-tools/releases/download/v1.5.2/ssl-log-recorder_v1.5.2_linux_amd64 -o "${LOG_RECORDER}"
-    chmod +x "${LOG_RECORDER}"
-    echo "ダウンロード完了"
-fi
+# RCST がホストの録画プロセスを SIGINT で終了し、公式ログをテスト名に改名する。
+RECORDER_DIR="$(mktemp -d "${VENV_DIR}/recorder.XXXXXXXX")"
+LOG_RECORDER="${RECORDER_DIR}/ssl-log-recorder"
+trap 'rm -f -- "$LOG_RECORDER"; rmdir -- "$RECORDER_DIR"' EXIT
+bash "${SCRIPT_DIR}/prepare_recorder.sh" "${LOG_RECORDER}"
 
 # 念のため前回の残存コンテナを停止・削除。
 # cm4-sim が 12400+id を bind したまま残ると今回の構成と衝突する。
