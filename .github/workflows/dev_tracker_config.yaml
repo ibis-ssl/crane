@@ -1,0 +1,19 @@
+name: Dev tracker Compose configuration
+on:
+  pull_request:
+    paths:
+      - 'docker/dev/**'
+      - 'scripts/docker-dev.sh'
+      - 'scripts/*tracker*.sh'
+      - '.github/workflows/dev_tracker_config.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tracker-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Resolve tracker profiles without starting any containers
+        run: bash scripts/test-dev-tracker.sh

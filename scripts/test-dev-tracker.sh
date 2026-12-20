@@ -10,7 +10,8 @@ cd "$work"
 mkdir -p docker/dev scripts
 compose=docker/dev/docker-compose.yaml
 cp "$root/$compose" "$compose"
-cp "$root/scripts/docker-dev.sh" scripts/
+cp "$root/docker/dev/compose.tracker-selection.yaml" "$root/docker/dev/tracker-publishers.yaml" docker/dev/
+cp "$root/scripts/docker-dev.sh" "$root/scripts/dev-tracker-selection.sh" scripts/
 unset DOCKER_CONTEXT DUCK_TRACKER_IMAGE DUCK_TRACKER_REVISION COMPOSE_PROFILES
 unset TRACKER_PORT VISION_PORT REFEREE_PORT DUCK_REAL_EXCLUSIVE
 export DOCKER_HOST="unix://$work/no-daemon.sock"
@@ -47,6 +48,12 @@ COMPOSE_CLI=$(command -v docker)
 printf '#!/bin/sh\nexit 0\n' >stub/sudo
 cat >stub/docker <<'EOF'
 #!/usr/bin/env bash
+if [[ ${1:-} == inspect ]]; then
+    echo "${TEST_ACTIVE_STATE:-}"; exit 0
+fi
+if [[ " $* " == *" ps "*" -q "* ]]; then
+    echo "${TEST_ACTIVE_IDS:-}"; exit 0
+fi
 if [[ " $* " == *" config --services "* ]]; then
     exec "$COMPOSE_CLI" "$@"
 fi
@@ -153,4 +160,72 @@ for selected in duck-tracking duck-only; do
         fi
     done
 done
+# 追加の明示選択はネイティブ Compose プロファイル。古いアンカーの選択と独立する。
+cp "$root/$compose" "$compose"
+for mode in sim real; do
+    if [[ $mode == sim ]]; then vision=10020; erport=11011; else vision=10006; erport=10010; fi
+    for layout in duck erforce both reverse repeated; do
+        case "$layout" in
+        duck) args=(--tracker duck); aux=11010 ;;
+        erforce) args=(--tracker erforce); aux=$erport ;;
+        both) args=(--tracker duck --tracker erforce); aux=$erport ;;
+        reverse) args=(--tracker erforce --tracker duck); aux=$erport ;;
+        repeated) args=(--tracker duck --tracker duck); aux=11010 ;;
+        esac
+        named() { bash scripts/docker-dev.sh "$mode" "${args[@]}" "$@"; }
+        selected_service() { named config "$1" | sed -n '/^services:$/,/^[^ ]/p'; }
+        named config --services >services
+        if [[ $layout == erforce ]]; then
+            ! grep -qx duck-tracker services || exit 1
+        else
+            [[ $(grep -cx duck-tracker services) == 1 ]]
+            selected_service duck-tracker >duck
+            grep -q 'Publish__Port: "11010"' duck
+            grep -q "VisionReceiver__Port: \"$vision\"" duck
+            grep -q 'Tracker__SourceName: duck-crane' duck
+        fi
+        if [[ $layout == duck || $layout == repeated ]]; then
+            ! grep -qx autoref-erforce services || exit 1
+        else
+            [[ $(grep -cx autoref-erforce services) == 1 ]]
+            selected_service autoref-erforce >er
+            grep -A1 -- '--tracker-port' er | grep -Fq "\"$erport\""
+            grep -A1 -- '--vision-port' er | grep -Fq "\"$vision\""
+            [[ $erport != 11010 ]]
+        fi
+        selected_service ssl-game-controller >controller
+        selected_service ssl-log-recorder >recorder
+        grep -A1 -- '-trackerAddress' controller | grep -Fq "224.5.23.2:$aux"
+        grep -A1 -- '-vision-tracker-address' recorder | grep -Fq "224.5.23.2:$aux"
+        grep -qx ssl-vision-client services
+        printf 'profile %-8s %-7s: Vision %s, GC/SSL %s OK\n' "$mode" "$layout" "$vision" "$aux"
+    done
+done
+for args in '--tracker typo' '--tracker' '--manual-tracker --tracker duck' '--tracker duck --profile tracker-erforce'; do
+    read -r -a bad <<<"$args"
+    if bash scripts/docker-dev.sh sim "${bad[@]}" config --services >out 2>&1; then exit 1; fi
+done
+COMPOSE_PROFILES=tracker-duck,tracker-erforce bash scripts/docker-dev.sh sim config --services >services
+grep -qx duck-tracker services
+grep -qx autoref-erforce services
+if COMPOSE_PROFILES=tracker-duck bash scripts/docker-dev.sh sim --tracker erforce config --services >out 2>&1; then exit 1; fi
+
+# 稼働中の別構成（録画中のレコーダーを含む）は勝手に停止・再作成しない。
+for state in 'autoref-erforce|' 'duck-tracker|sim:duck' 'ssl-log-recorder|sim:duck'; do
+    if TEST_ACTIVE_IDS=running TEST_ACTIVE_STATE="$state" PATH="$work/stub:$PATH" \
+        bash scripts/docker-dev.sh sim --tracker duck --tracker erforce up -d >out 2>&1; then exit 1; fi
+    grep -q '自動停止はしません' out
+    ! grep -q '^stub: .* up' out || exit 1
+done
+if TEST_ACTIVE_IDS=running TEST_ACTIVE_STATE='duck-tracker|sim:duck' PATH="$work/stub:$PATH" \
+    bash scripts/docker-dev.sh sim up -d >out 2>&1; then exit 1; fi
+grep -q '自動停止はしません' out
+TEST_ACTIVE_IDS=running TEST_ACTIVE_STATE='autoref-erforce|sim:duck:erforce' PATH="$work/stub:$PATH" \
+    bash scripts/docker-dev.sh sim --tracker erforce --tracker duck up -d >out
+grep -q '^stub: .* up -d$' out
+if PATH="$work/stub:$PATH" bash scripts/docker-dev.sh sim --tracker duck up autoref-erforce >out 2>&1; then exit 1; fi
+if PATH="$work/stub:$PATH" bash scripts/docker-dev.sh real --tracker duck up -d >out 2>&1; then exit 1; fi
+grep -q 'DUCK_REAL_EXCLUSIVE' out
+PATH="$work/stub:$PATH" bash scripts/docker-dev.sh real --tracker erforce --minimal up >out
+grep -q '^stub: .* autoref-erforce' out
 echo 'dev Compose のトラッカー選択: OK'

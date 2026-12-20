@@ -101,6 +101,12 @@ jobs:
           DEBIAN_FRONTEND=noninteractive rosdep install -yqq --from-paths . dependency_ws --ignore-src --rosdistro ${{ matrix.rosdistro }}
         shell: bash
 
+      - name: Resolve Crane tracker selection with ROS launch
+        run: |
+          source /opt/ros/${{ matrix.rosdistro }}/setup.bash
+          bash scripts/test-dev-tracker-launch.sh
+        shell: bash
+
       - name: Build
         run: |
           . /opt/ros/${{ matrix.rosdistro }}/setup.sh

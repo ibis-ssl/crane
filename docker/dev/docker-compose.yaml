@@ -1,15 +1,8 @@
-# 起動するトラッカーは services で選ぶ。併用時の Crane の受信元は tracker_source で選ぶ。
+# トラッカーの起動数は Docker Compose の tracker-* プロファイルで選べる（scripts/docker-dev.sh --tracker）。
+# プロファイルを明示しない場合は services の従来構成を使用する。Crane 側は常に tracker_source で一つを選ぶ。
 x-erforce-tracking: &erforce-tracking
   autoref-erforce: &autoref
-    image: roboticserlangen/autoref:2025.1.0
-    command:
-      - --vision-port
-      - "${VISION_PORT:-10020}"
-      - --tracker-port
-      - "${TRACKER_PORT:-11010}"
-      - --gc-port
-      - "${REFEREE_PORT:-11003}"
-    network_mode: host
+    extends: {file: tracker-publishers.yaml, service: autoref-erforce}
 
   ssl-game-controller: &gc
     image: robocupssl/ssl-game-controller:latest
@@ -17,7 +10,7 @@ x-erforce-tracking: &erforce-tracking
       - -visionAddress
       - 224.5.23.2:${VISION_PORT:-10020}
       - -trackerAddress
-      - 224.5.23.2:11010 # not yet overridable by autoRefs
+      - 224.5.23.2:${CRANE_AUX_TRACKER_PORT:-11010} # 従来構成の GC は 11010
       - -publishAddress
       - 224.5.23.1:11003
       - -address
@@ -42,24 +35,13 @@ x-erforce-tracking: &erforce-tracking
       - -vision-address
       - "224.5.23.2:${VISION_PORT:-10020}"
       - -vision-tracker-address
-      - "224.5.23.2:${TRACKER_PORT:-11010}"
+      - "224.5.23.2:${CRANE_AUX_TRACKER_PORT:-${TRACKER_PORT:-11010}}"
       - -vision-legacy-enabled=false
 
 # 併用時、審判と SSL ログには ER-Force の追跡結果を渡す。
 x-duck-tracking: &duck-tracking
   duck-tracker: &duck
-    image: ${DUCK_TRACKER_IMAGE:-ghcr.io/ibis-ssl/duck-tracker:main}
-    pull_policy: ${DUCK_TRACKER_PULL_POLICY:-always}
-    container_name: crane-duck-tracker
-    network_mode: host
-    environment:
-      VisionReceiver__Port: "${VISION_PORT:-10020}"
-      Tracker__SourceName: duck-crane
-      Tracker__ActiveProfileName: ${DUCK_TRACKER_PROFILE:-sim}
-      Tracker__Profiles__sim__Publish__MulticastAddress: 224.5.23.2
-      Tracker__Profiles__sim__Publish__Port: "11010"
-      Tracker__Profiles__default__Publish__MulticastAddress: 224.5.23.2
-      Tracker__Profiles__default__Publish__Port: "11010"
+    extends: {file: tracker-publishers.yaml, service: duck-tracker}
 
   autoref-erforce:
     <<: *autoref
@@ -77,7 +59,7 @@ x-duck-tracking: &duck-tracking
       - -visionAddress
       - 224.5.23.2:${VISION_PORT:-10020}
       - -trackerAddress
-      - 224.5.23.2:${DUCK_AUTOREF_PORT:-11011}
+      - 224.5.23.2:${CRANE_AUX_TRACKER_PORT:-${DUCK_AUTOREF_PORT:-11011}}
       - -publishAddress
       - 224.5.23.1:11003
       - -address
@@ -91,7 +73,7 @@ x-duck-tracking: &duck-tracking
       - -vision-address
       - "224.5.23.2:${VISION_PORT:-10020}"
       - -vision-tracker-address
-      - "224.5.23.2:${DUCK_AUTOREF_PORT:-11011}"
+      - "224.5.23.2:${CRANE_AUX_TRACKER_PORT:-${DUCK_AUTOREF_PORT:-11011}}"
       - -vision-legacy-enabled=false
 
 # Duck 単独では ER-Force の自動審判は起動しない。
@@ -106,7 +88,7 @@ x-duck-only: &duck-only
       - -vision-address
       - "224.5.23.2:${VISION_PORT:-10020}"
       - -vision-tracker-address
-      - "224.5.23.2:11010"
+      - "224.5.23.2:${CRANE_AUX_TRACKER_PORT:-11010}"
       - -vision-legacy-enabled=false
 
 services:

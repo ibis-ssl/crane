@@ -48,29 +48,33 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 
 ## トラッカーの選択と録画
 
-トラッカーは共通の `./scripts/docker-dev.sh` で起動・停止します。
-**起動するサービスの組み合わせ**を変えるときは **down → 設定変更 → up** の順です。ROS の停止だけでは Compose のサービスは停止しません。併用で **Crane が使う追跡元だけ**を変えるときは Compose を止めません。
+**Compose で起動する配信元は複数選択、Crane が使う配信元は一つ**です。ホストに .NET は不要です。
 
-1. `./scripts/docker-dev.sh sim down` で現在の構成を停止します。
-2. [開発用 Compose](../docker/dev/docker-compose.yaml) の `services:` 直下で、次の 3 行のうち 1 行だけを有効にします。
+### Compose で配信元を選ぶ
 
-   ```yaml
-   <<: *erforce-tracking
-   # <<: *duck-only
-   # <<: *duck-tracking
-   ```
+| 起動したい配信元 | コマンド（シミュレーション） | GC・SSL ログの追跡元 |
+|---|---|---|
+| Duck | `./scripts/docker-dev.sh sim --tracker duck up -d` | Duck |
+| ER-Force | `./scripts/docker-dev.sh sim --tracker erforce up -d` | ER-Force |
+| Duck と ER-Force | `./scripts/docker-dev.sh sim --tracker duck --tracker erforce up -d` | ER-Force |
 
-3. `./scripts/docker-dev.sh sim up -d` で起動します。併用は `*duck-tracking` を選びます。ホストに .NET は不要です。
+`--tracker` は Docker Compose の独立した `tracker-duck` / `tracker-erforce` プロファイルを有効にします。順序は問いません。たとえば次のように、Compose の設定を先に選んでおくこともできます。
 
-| 起動構成 | Crane の既定の追跡元（sim） | GC・SSL ログの追跡元（sim） | ER-Force 自動審判 |
-|---|---|---|---|
-| `erforce-tracking`（既定） | ER-Force 11010 | ER-Force 11010 | あり |
-| `duck-only` | Duck 11010 | Duck 11010 | なし |
-| `duck-tracking`（併用） | Duck 11010 | ER-Force 11011 | あり |
+```bash
+export COMPOSE_PROFILES=tracker-duck,tracker-erforce
+./scripts/docker-dev.sh sim config --services   # 起動せず、両方が含まれることを確認
+./scripts/docker-dev.sh sim up -d
+```
+
+Duck は sim/real ともに 11010、明示選択した ER-Force は sim 11011・real 10010 に配信します。両方に同じ Vision が届きます。Duck 単独では ER-Force の自動審判は起動しません。Vision Client はどの通常構成でも起動し、既定の追跡ポートは 11010 です。ER-Force だけを明示選択した場合は Vision Client の追跡ポートを上記の ER-Force 側に合わせます。
+
+配信元の集合や sim/real を変更する前は、今の構成で録画を終了して `down` します。異なる構成のサービスが稼働中ならスクリプトは起動を中止し、自動停止・二重配信はしません。別のホスト・プロジェクト・手動起動の送信元は、このチェックの対象外です。**Crane がどちらを使うかだけを変える場合は Compose を止めません。**
+
+`--tracker` も該当する `COMPOSE_PROFILES` も指定しない場合は、[従来の Compose 構成](../docker/dev/docker-compose.yaml) のままです。既定の ER-Force 単独 sim では 11010 を使います。`--manual-tracker` は配信元を別途起動するモードなので、明示選択とは併用しません。
 
 ### 併用中に Crane の追跡元だけを選ぶ
 
-`*duck-tracking` では Duck と ER-Force が同じ Vision を受け取り、別のポートに結果を配信します。Crane を起動するときに、次の **どちらか一方**を実行します。切り替えるときは Crane だけを終了してもう一方で起動します。
+併用構成では Duck と ER-Force が同じ Vision を受け取り、別のポートに結果を配信します。Crane を起動するときに、次の **どちらか一方**を実行します。切り替えるときは Crane だけを終了してもう一方で起動します。
 
 ```bash
 ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=duck
@@ -84,7 +88,7 @@ ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=erforce
 | `erforce` | 11011 | 10010 | `ER-FORCE` |
 | `port`（省略時） | 11010 | 11010 | 不問。従来の番号指定・名前のない送信元にも対応 |
 
-`tracker_port:=番号` は上表のポートを上書きします。たとえば ER-Force 単独の sim で名前も確認するには `tracker_source:=erforce tracker_port:=11010` です。名前指定時は別名・名前なしのパケットを捨て、選択元が止まっても他方に乗り換えません。同じ名前の送信元が複数ある場合は別ポートに分けてください。
+`tracker_port:=番号` は上表のポートを上書きします。たとえば `--tracker` なしの従来の ER-Force 単独 sim で名前も確認するには `tracker_source:=erforce tracker_port:=11010` です。名前指定時は別名・名前なしのパケットを捨て、選択元が止まっても他方に乗り換えません。同じ名前の送信元が複数ある場合は別ポートに分けてください。
 
 この引数で変わるのは Crane の `/world_model` が使う入力だけです。併用時の Game Controller と SSL ログは引き続き ER-Force、Vision Client の既定表示は 11010（Duck）です。ER-Force の自動審判の判定や ROS の録画有無は変わりません。
 
