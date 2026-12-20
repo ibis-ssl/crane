@@ -42,7 +42,10 @@ read_tracker_selection() {
     case "$role" in
     public) er=true ;;
     internal) ;;
-    *) echo "AutoRefの配信設定をComposeから特定できません。" >&2; return 1 ;;
+    *)
+        echo "AutoRefの配信設定をComposeから特定できません。" >&2
+        return 1
+        ;;
     esac
     if grep -Fxq duck-tracker <<<"$services"; then duck=true; fi
 
