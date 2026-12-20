@@ -288,11 +288,14 @@ TEST(AtlasDriveStatusTest, MatchesRegardlessOfArrivalOrderAndEnforcesFreshnessAn
   auto eval = matcher.evaluate(msTime(1050));
   EXPECT_TRUE(eval.valid);
   EXPECT_FALSE(eval.ai_drive_allowed);
+  EXPECT_EQ(1, eval.state);  // 手動準備完了の生値が取れる
 
   // 2. 重複周期番号(10)や逆順(9)では期限が延長されない
   matcher.onFeedback(protocol::MachineType::Atlas, 10, 42, msTime(1080));
   matcher.onDriveStatus(ds::decodePacket(pkt1, msTime(1080)));
-  EXPECT_FALSE(matcher.evaluate(msTime(1102)).valid);  // 1002 + 100ms で期限切れ
+  eval = matcher.evaluate(msTime(1102));
+  EXPECT_FALSE(eval.valid);  // 1002 + 100ms で期限切れ
+  EXPECT_EQ(0, eval.state);  // 無効なときは 0（valid と併せて読む）
 
   // 3. 期限切れ後は新しい通知 → 共通帰還の逆順到着でも再照合できる（0x80 = AI 駆動許可）
   auto pkt2 = makeDriveStatusPacket(255, ds::DRIVE_STATUS_STATE_AI_ALLOWED, 50);
@@ -301,6 +304,7 @@ TEST(AtlasDriveStatusTest, MatchesRegardlessOfArrivalOrderAndEnforcesFreshnessAn
   eval = matcher.evaluate(msTime(1250));
   EXPECT_TRUE(eval.valid);
   EXPECT_TRUE(eval.ai_drive_allowed);
+  EXPECT_EQ(ds::DRIVE_STATUS_STATE_AI_ALLOWED, eval.state);
 
   // 4. 255 -> 0 の wrap-around（diff = 1）は進みとして受理される
   matcher.onFeedback(protocol::MachineType::Atlas, 0, 51, msTime(1260));
@@ -309,10 +313,41 @@ TEST(AtlasDriveStatusTest, MatchesRegardlessOfArrivalOrderAndEnforcesFreshnessAn
   eval = matcher.evaluate(msTime(1320));
   EXPECT_TRUE(eval.valid);
   EXPECT_FALSE(eval.ai_drive_allowed);
+  EXPECT_EQ(0, eval.state);  // 有効な「待機」。valid=true と併せて初めて待機と読める
 
   // 5. Orion 帰還を受信すると未対応機種として不明に戻る
   matcher.onFeedback(protocol::MachineType::Orion, 1, 52, msTime(1330));
   eval = matcher.evaluate(msTime(1335));
   EXPECT_FALSE(eval.valid);
   EXPECT_FALSE(eval.ai_drive_allowed);
+  EXPECT_EQ(0, eval.state);
+}
+
+// 現行の Atlas は位置・オドメトリ速度が常に NaN（specs/common/feedback_packet.md）。
+// それを理由に帰還を捨てると、機体種別と駆動状態が /robot_feedback に出ない
+TEST(RobotFeedbackAggregationTest, AtlasWithNanOdomButFiniteYawIsUsable)
+{
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  crane::robot_receiver::RobotFeedback p;
+  p.machine_type = protocol::MachineType::Atlas;
+  p.yaw_angle = 90.0f;
+  p.odom = {nan, nan};
+  p.odom_speed = {nan, nan};
+  EXPECT_TRUE(protocol::isUsableAtlasFeedback(protocol::MachineType::Atlas, p));
+
+  // 集約しても位置は NaN のまま
+  const std::vector<crane::robot_receiver::RobotFeedback> packets{p, p};
+  const auto result = crane::robot_receiver::aggregateFeedback(packets);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_TRUE(std::isnan(result->odom[0]));
+  EXPECT_FLOAT_EQ(90.0f, result->yaw_angle);
+}
+
+TEST(RobotFeedbackAggregationTest, AtlasWithNanYawIsNotUsableButOrionAlwaysIs)
+{
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  crane::robot_receiver::RobotFeedback p;
+  p.yaw_angle = nan;
+  EXPECT_FALSE(protocol::isUsableAtlasFeedback(protocol::MachineType::Atlas, p));
+  EXPECT_TRUE(protocol::isUsableAtlasFeedback(protocol::MachineType::Orion, p));
 }

@@ -122,3 +122,17 @@ uint8[] steering_motor_temperatures
 # 未受信・期限切れ・Orion 等の未対応機種では false / false。
 bool drive_status_valid
 bool ai_drive_allowed
+
+# 駆動状態の生値 （ drive_status_valid = true のときだけ意味を持つ。 false のときは 0 ）。
+# 値は specs common/drive_status.md の byte 6 。 0 は有効な「待機」でもあるので valid と併せて読む。
+# Atlas の PAD_POLAR 経路 （手動操作） では、 1 = 準備完了、 2 = 操作中 を見て停止付き/非停止を切り替える。
+uint8 DRIVE_STATE_STANDBY=0
+uint8 DRIVE_STATE_MANUAL_READY=1
+uint8 DRIVE_STATE_MANUAL_ACTIVE=2
+uint8 DRIVE_STATE_CALIBRATING=3
+uint8 DRIVE_STATE_MOTOR_FAULT=4
+uint8 DRIVE_STATE_BOOTING=5
+uint8 DRIVE_STATE_BOOT_FAILED=6
+uint8 DRIVE_STATE_OTHER_SOURCE=7
+uint8 DRIVE_STATE_AI_ALLOWED=128
+uint8 drive_state

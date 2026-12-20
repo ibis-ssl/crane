@@ -84,6 +84,21 @@ inline void PolarVelocityModeArgs_serialize(const PolarVelocityModeArgs * args, 
   forward(&data[2], &data[3], args->target_global_velocity_theta, 32.767);
 }
 
+// Atlas 極座標 A1（specs common/control_modes.md「Atlas極座標 A1」）。
+// byte 24..27 は mode 3 と同じ速度・方向。byte 28..31 は形式 'A' '1'・機動性・方位優先度、
+// byte 32..43 は操舵の基準角・方式・反転許可速度・先読みで、MODE_ARGS_SIZE（8 バイト）を超える。
+// 超える部分は RobotCommandSerializedV2_serialize が mode 5 のときだけ書く。
+typedef struct
+{
+  PolarVelocityModeArgs polar;     // 必ず先頭（mode 3 と同じ byte 24..27）
+  uint8_t agility;                 // 機動性 0..255 = 0..1
+  uint8_t yaw_priority;            // 方位優先度 0..255 = 0..1
+  uint16_t steering_angle_raw[4];  // G0..G3 の絶対操舵角。32767 + mrad（時計回り正）。65535 は無効
+  uint8_t steering_method;         // 0: Main が候補選択、1: SBC が基準角を計算、2・3: 個別角指定
+  uint16_t reversal_speed_limit_mm_s;  // 駆動反転許可速度の上限 0..500 mm/s
+  uint8_t lookahead_ms;                // 並進方向の先読み 0..80 ms
+} FourWheelSteeringA1Args;
+
 typedef struct
 {
   float terminal_velocity_x;
@@ -102,9 +117,13 @@ inline void PositionTargetModeArgs_serialize(const PositionTargetModeArgs * args
   forward(&data[2], &data[3], args->terminal_velocity_y, 32.767);
 }
 
+// FOUR_WHEEL_STEERING_TARGET_MODE は Atlas（4WS）専用で、PAD_POLAR=1 の極座標 A1 だけを扱う
+// （specs common/control_modes.md）。各輪の通信試験形式（PAD_POLAR=0）は対象外。
+// gen_layout.py は enum の中のコメントを取り除かないので、コメントは enum の外に置く。
 typedef enum {
   POLAR_VELOCITY_TARGET_MODE = 3,
   POSITION_TARGET_WITH_TERMINAL_VELOCITY_MODE = 4,
+  FOUR_WHEEL_STEERING_TARGET_MODE = 5,
 } ControlMode;
 
 typedef struct
@@ -120,6 +139,10 @@ typedef struct
   float dribble_power;
   bool enable_chip;
   bool stop_emergency;
+  // Atlas（4WS）のネットワーク手動操作（FLAGS bit 5、specs common/control_packet.md
+  // 「Atlasの極座標手動操作」）。Mode 3 のときだけ true にする。Orion と通常の AI 走行では false。
+  // true の指令では is_vision_available / stop_emergency 以外のフラグ、キック、ドリブルを使わない。
+  bool pad_polar;
   float acceleration_limit;
   float linear_velocity_limit;
   float angular_velocity_limit;
@@ -130,6 +153,7 @@ typedef struct
   union {
     PolarVelocityModeArgs polar_velocity;
     PositionTargetModeArgs position_target;
+    FourWheelSteeringA1Args four_wheel_steering_a1;
   } mode_args;
 
   float target_global_pos[2];
@@ -196,6 +220,19 @@ enum Address {
   RESERVED_63 = 63,
 };
 
+// Mode 5 A1 の byte 位置（指令本体、specs common/control_modes.md）。
+// gen_layout.py が読む enum には入れない。
+constexpr size_t A1_FORMAT_0 = 28;  // 'A'
+constexpr size_t A1_FORMAT_1 = 29;  // '1'
+constexpr size_t A1_AGILITY = 30;
+constexpr size_t A1_YAW_PRIORITY = 31;
+constexpr size_t A1_STEERING_ANGLE_0 = 32;  // 各 2 バイト・上位先行、G0..G3 で 32..39
+constexpr size_t A1_STEERING_METHOD = 40;
+constexpr size_t A1_REVERSAL_SPEED_HIGH = 41;
+constexpr size_t A1_REVERSAL_SPEED_LOW = 42;
+constexpr size_t A1_LOOKAHEAD_MS = 43;
+constexpr size_t A1_REWIND_REQUEST = 44;  // 上位からは 0
+
 enum FlagAddress {
   IS_VISION_AVAILABLE = 0,
   ENABLE_CHIP = 1,
@@ -244,6 +281,7 @@ inline void RobotCommandSerializedV2_serialize(
   flags |= (command->is_vision_available << IS_VISION_AVAILABLE);
   flags |= (command->enable_chip << ENABLE_CHIP);
   flags |= (command->stop_emergency << STOP_EMERGENCY);
+  flags |= (command->pad_polar << PAD_POLAR);
   flags |= (command->path_valid << PATH_VALID);
   flags |= (command->sequence_valid << SEQUENCE_VALID);
   serialized->data[FLAGS] = flags;
@@ -256,6 +294,10 @@ inline void RobotCommandSerializedV2_serialize(
     case POSITION_TARGET_WITH_TERMINAL_VELOCITY_MODE:
       PositionTargetModeArgs_serialize(
         &command->mode_args.position_target, &serialized->data[CONTROL_MODE_ARGS]);
+      break;
+    case FOUR_WHEEL_STEERING_TARGET_MODE:
+      PolarVelocityModeArgs_serialize(
+        &command->mode_args.four_wheel_steering_a1.polar, &serialized->data[CONTROL_MODE_ARGS]);
       break;
   }
   forward(
@@ -298,6 +340,26 @@ inline void RobotCommandSerializedV2_serialize(
       serialized->data[i] = 0;
     }
   }
+  if (command->control_mode == FOUR_WHEEL_STEERING_TARGET_MODE) {
+    // mode 5 A1 は byte 28..60 を mode 3・4 とは別の意味で使う。上のゼロ埋めと
+    // target_global_pos の書き込みを上書きし、予約は 0 にする。
+    const FourWheelSteeringA1Args & a1 = command->mode_args.four_wheel_steering_a1;
+    for (size_t i = A1_FORMAT_0; i < TX_SEQUENCE_HIGH; ++i) {
+      serialized->data[i] = 0;
+    }
+    serialized->data[A1_FORMAT_0] = 'A';
+    serialized->data[A1_FORMAT_1] = '1';
+    serialized->data[A1_AGILITY] = a1.agility;
+    serialized->data[A1_YAW_PRIORITY] = a1.yaw_priority;
+    for (size_t i = 0; i < 4; ++i) {
+      serialized->data[A1_STEERING_ANGLE_0 + 2 * i] = (a1.steering_angle_raw[i] >> 8) & 0xFF;
+      serialized->data[A1_STEERING_ANGLE_0 + 2 * i + 1] = a1.steering_angle_raw[i] & 0xFF;
+    }
+    serialized->data[A1_STEERING_METHOD] = a1.steering_method;
+    serialized->data[A1_REVERSAL_SPEED_HIGH] = (a1.reversal_speed_limit_mm_s >> 8) & 0xFF;
+    serialized->data[A1_REVERSAL_SPEED_LOW] = a1.reversal_speed_limit_mm_s & 0xFF;
+    serialized->data[A1_LOOKAHEAD_MS] = a1.lookahead_ms;
+  }
   // 連番は uint16 の生値（上位バイトが先）。無効時は 0。byte 63 は予約で 0。
   const uint16_t tx_sequence = command->sequence_valid ? command->tx_sequence : 0;
   serialized->data[TX_SEQUENCE_HIGH] = (tx_sequence >> 8) & 0xFF;
@@ -338,6 +400,7 @@ inline RobotCommandV2 RobotCommandSerializedV2_deserialize(
   command.is_vision_available = (flags >> IS_VISION_AVAILABLE) & 0x01;
   command.enable_chip = (flags >> ENABLE_CHIP) & 0x01;
   command.stop_emergency = (flags >> STOP_EMERGENCY) & 0x01;
+  command.pad_polar = (flags >> PAD_POLAR) & 0x01;
   command.path_valid = (flags >> PATH_VALID) & 0x01;
   command.sequence_valid = (flags >> SEQUENCE_VALID) & 0x01;
   command.control_mode = (ControlMode)serialized->data[CONTROL_MODE];
@@ -350,6 +413,22 @@ inline RobotCommandV2 RobotCommandSerializedV2_deserialize(
       PositionTargetModeArgs_init(
         &command.mode_args.position_target, &serialized->data[CONTROL_MODE_ARGS]);
       break;
+    case FOUR_WHEEL_STEERING_TARGET_MODE: {
+      FourWheelSteeringA1Args & a1 = command.mode_args.four_wheel_steering_a1;
+      PolarVelocityModeArgs_init(&a1.polar, &serialized->data[CONTROL_MODE_ARGS]);
+      a1.agility = serialized->data[A1_AGILITY];
+      a1.yaw_priority = serialized->data[A1_YAW_PRIORITY];
+      for (size_t i = 0; i < 4; ++i) {
+        a1.steering_angle_raw[i] = static_cast<uint16_t>(
+          (serialized->data[A1_STEERING_ANGLE_0 + 2 * i] << 8) |
+          serialized->data[A1_STEERING_ANGLE_0 + 2 * i + 1]);
+      }
+      a1.steering_method = serialized->data[A1_STEERING_METHOD];
+      a1.reversal_speed_limit_mm_s = static_cast<uint16_t>(
+        (serialized->data[A1_REVERSAL_SPEED_HIGH] << 8) | serialized->data[A1_REVERSAL_SPEED_LOW]);
+      a1.lookahead_ms = serialized->data[A1_LOOKAHEAD_MS];
+      break;
+    }
   }
   command.target_global_pos[0] = convertTwoByteToFloat(
     serialized->data[TARGET_GLOBAL_POS_X_HIGH], serialized->data[TARGET_GLOBAL_POS_X_LOW], 32.767);
@@ -357,6 +436,12 @@ inline RobotCommandV2 RobotCommandSerializedV2_deserialize(
     serialized->data[TARGET_GLOBAL_POS_Y_HIGH], serialized->data[TARGET_GLOBAL_POS_Y_LOW], 32.767);
   command.terminal_velocity = convertTwoByteToFloat(
     serialized->data[TERMINAL_VELOCITY_HIGH], serialized->data[TERMINAL_VELOCITY_LOW], 32.767);
+  if (command.control_mode == FOUR_WHEEL_STEERING_TARGET_MODE) {
+    // byte 32..37 は A1 の基準角と方式で、位置目標・終端速度ではない
+    command.target_global_pos[0] = 0.0f;
+    command.target_global_pos[1] = 0.0f;
+    command.terminal_velocity = 0.0f;
+  }
   if (command.path_valid) {
     command.path_vertex_count = serialized->data[PATH_HEADER] & 0x07;
     command.path_generation = (serialized->data[PATH_HEADER] >> 3) & 0x1F;
