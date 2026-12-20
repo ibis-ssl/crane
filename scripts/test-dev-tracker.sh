@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 目的: dev Compose のコメントだけで Crane に追跡結果を送るサービスが切り替わることを調べる。
-# 期待: Duck は既定で無効。Duck 単独なら自動審判なし、併用なら審判と SSL ログは ER-Force 側に分ける。
+# 目的: Compose のコメントで Duck だけを追加・除外できることを確認する。
+# 期待: 既定では ER-Force と Duck が起動し、同じ宛先を使う。
 # docker compose config のみを使い、コンテナも実機通信も起動しない。
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,7 +11,7 @@ mkdir -p docker/dev docker/config scripts
 cp "$root/docker/config/ssl-recorder-feedback.example.json" docker/config/
 cp "$root/docker/config/ssl-recorder-feedback.example.json" "$work/field feedback.json"
 compose=docker/dev/docker-compose.yaml
-cp "$root/$compose" "$compose"
+sed 's/^    - \*duck-tracking/    # - *duck-tracking/' "$root/$compose" >"$compose"
 cp "$root/scripts/docker-dev.sh" scripts/
 unset DOCKER_CONTEXT DUCK_TRACKER_IMAGE DUCK_TRACKER_REVISION COMPOSE_PROFILES
 unset TRACKER_PORT VISION_PORT REFEREE_PORT
@@ -80,6 +80,7 @@ done
 check_tracking sim 11010 11010
 check_tracking real 11010 11010
 
+# Duck をコメントアウトした構成では、未指定の local 設定があっても従来どおり操作できる。
 # local の版未指定で未選択の起動や停止まで拒否しない。実際に起動はしない。
 # サービス名だけ本物の Compose で解決し、ネットワーク設定と操作コマンドは記録だけにする。
 mkdir stub
@@ -118,7 +119,7 @@ check_recording_modes() {
     done
 }
 check_recording_modes
-sed 's/^    # - \*duck-tracking/    - *duck-tracking/' "$root/$compose" >"$compose"
+cp "$root/$compose" "$compose"
 check_tracking sim 11010 11010
 check_tracking real 11010 11010
 local_command sim down

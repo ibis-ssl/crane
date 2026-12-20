@@ -1,4 +1,4 @@
-# ER-Force は従来どおり起動。Duck の追加だけ services 先頭で切り替える。
+# ER-Force は従来どおり起動。Duck の起動だけ services 先頭で切り替える。
 x-erforce-tracking: &erforce-tracking
   autoref-erforce:
     image: roboticserlangen/autoref:2025.1.0
@@ -72,7 +72,7 @@ x-duck-tracking: &duck-tracking
 services:
   <<:
     - *erforce-tracking
-    # - *duck-tracking  # コメントを外すと Duck を追加
+    - *duck-tracking  # ER-Force のみ使うときはこの行をコメントアウト
 
   web-debugger:
     build:

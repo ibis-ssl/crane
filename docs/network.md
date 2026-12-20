@@ -48,22 +48,22 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 
 ## トラッカーの選択と録画
 
-通常起動では、従来どおり ER-Force が自動審判と追跡を行います。Duck を追加する場合だけ、[開発用 Compose](../docker/dev/docker-compose.yaml) の `services:` 直下で Duck の行のコメントを外します。
+通常起動では ER-Force が自動審判と追跡を行い、Duck も起動します。ER-Force だけを起動する場合は、[開発用 Compose](../docker/dev/docker-compose.yaml) の Duck 行をコメントアウトします。
 
 ```yaml
 <<:
   - *erforce-tracking
-  # - *duck-tracking  # コメントを外すと Duck を追加
+  - *duck-tracking
 ```
 
 停止中に設定を変更し、いつもの `./scripts/docker-dev.sh sim up -d` または `./scripts/docker-dev.sh real up -d` で起動します。2つの追跡結果は同じ宛先 `224.5.23.2:11010` に流れ、通常構成の SSL ログには両方が記録されます。
 
-Crane が使う追跡元は起動時に選びます。両方を起動したときは必ずどちらかを指定してください。
+Crane の既定は Duck です。ER-Force を使う場合だけ `tracker_source:=erforce` を指定します。
 
 | 使う追跡元 | Crane の起動引数 |
 |---|---|
 | ER-Force | `tracker_source:=erforce` |
-| Duck | `tracker_source:=duck` |
+| Duck（既定） | 指定不要、または `tracker_source:=duck` |
 
 ポートを変える場合は Compose の `TRACKER_PORT` と Crane の `tracker_port` に同じ値を指定します。Crane の受信は `/world_model` の `tracker_udp_received` と `tracker_parsed` の更新、配信元は Crane の起動ログで確認できます。
 

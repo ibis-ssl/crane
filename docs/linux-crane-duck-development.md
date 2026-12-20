@@ -68,14 +68,14 @@ dotnet run --project Tracker/Tracker.RuntimeHost -c Release --no-launch-profile 
 cd ~/ibis_ws
 source /opt/ros/jazzy/setup.bash
 source install/local_setup.bash
-ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph record:=false
+ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph record:=false tracker_source:=port
 ```
 
 別のターミナルで同じ ROS 環境を読み込み、`ros2 topic echo /world_model` を実行します。`delay_checkpoints` の `tracker_udp_received` と `tracker_parsed` が更新されれば、Crane が Duck の追跡結果を受け取っています。フィールドに座標が出るだけでは Vision の代替表示と区別できません。更新されない場合は、Duck の起動ログと `sim` プロファイル、`sim ps` で表示される周辺サービスを先に確認します。
 
 終了時は Crane、Duck の順に Ctrl+C で止め、Crane のリポジトリで `./scripts/docker-dev.sh sim down` を実行します。
 
-通常の Docker 起動に Duck を追加する場合だけ、[開発用 Compose](../docker/dev/docker-compose.yaml) の Duck 行のコメントを外します。ER-Force の起動は変わりません。受信元は[トラッカーの選択と録画](network.md#トラッカーの選択と録画)を参照してください。手動モードではこの編集は不要です。
+通常の Docker 起動では ER-Force に加えて Duck も起動します。ER-Force だけを起動する場合は、[開発用 Compose](../docker/dev/docker-compose.yaml) の Duck 行をコメントアウトします。手動モードではこの編集は不要です。
 
 ## 4. 実機に切り替える
 
@@ -91,7 +91,7 @@ ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph r
 
 ### Crane が受け取るトラッカーを指定する
 
-Compose で Duck を追加した場合は、Crane の起動引数 `tracker_source:=duck` または `tracker_source:=erforce` で受信元を選びます。ポートの指定方法は[トラッカーの選択と録画](network.md#トラッカーの選択と録画)を参照してください。
+Crane は既定で Compose の Duck を選びます。ER-Force の追跡を使うときは `tracker_source:=erforce` を指定します。手動起動の Duck をこの手順どおり1台だけ配信する場合は、下の例の `tracker_source:=port` を使います。詳細は[トラッカーの選択と録画](network.md#トラッカーの選択と録画)を参照してください。
 
 実機でソース版の Duck を使う場合は、専用 LAN で配信してよいことを確認します。Vision と Referee は上の表の実機設定を使います。Duck の既定の出力ポートは `10010` なので、`Tracker__Profiles__default__Publish__Port` で `11010` を指定します。
 
@@ -110,7 +110,7 @@ Tracker__Profiles__default__Publish__Port=11010 \
 cd ~/ibis_ws
 source /opt/ros/jazzy/setup.bash
 source install/local_setup.bash
-ros2 launch crane_bringup crane.launch.xml sim:=false planner:=visibility_graph record:=false
+ros2 launch crane_bringup crane.launch.xml sim:=false planner:=visibility_graph record:=false tracker_source:=port
 ```
 
 `/world_model` と `/diagnostics_agg` で Vision・Referee・Tracker の受信、機体フィードバックを確認します。受信が揃うまでは走行を始めません。シミュレーションに戻るときは `HALT` で Crane とローカルの Duck を止め、実機 LAN から切り離して手順3を実行します。
