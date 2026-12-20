@@ -1,0 +1,4 @@
+{
+  "transport": "subscribe_sim",
+  "base_address": "127.0.0.1:12360"
+}

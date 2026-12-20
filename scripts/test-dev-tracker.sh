@@ -8,13 +8,18 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 mkdir -p docker/dev docker/config scripts
-cp "$root/docker/config/ssl-recorder-feedback.example.json" docker/config/
+cp "$root/docker/config/ssl-recorder-feedback."{sim,real}.json docker/config/
 cp "$root/docker/config/ssl-recorder-feedback.example.json" "$work/field feedback.json"
+jq -e '.transport == "subscribe_sim" and .base_address == "127.0.0.1:12360"' \
+    docker/config/ssl-recorder-feedback.sim.json >/dev/null
+jq -e '.transport == "subscribe" and .base_address == "192.168.20.100:12360"' \
+    docker/config/ssl-recorder-feedback.real.json >/dev/null
 compose=docker/dev/docker-compose.yaml
 sed 's/^    - \*duck-tracking/    # - *duck-tracking/' "$root/$compose" >"$compose"
 cp "$root/scripts/docker-dev.sh" scripts/
 unset DOCKER_CONTEXT DUCK_TRACKER_IMAGE DUCK_TRACKER_REVISION COMPOSE_PROFILES
 unset TRACKER_PORT VISION_PORT REFEREE_PORT
+unset CRANE_RECORDER_MODE SSL_LOG_RECORDER_FEEDBACK_ENABLED
 unset SSL_LOG_RECORDER_IMAGE SSL_RECORDER_FEEDBACK_CONFIG SSL_LOG_RECORDER_PULL_POLICY
 export DOCKER_HOST="unix://$work/no-daemon.sock"
 
@@ -30,8 +35,8 @@ check_recorder_inputs() {
         render=(bash scripts/docker-dev.sh "$mode")
     fi
     for input in "" "$work/field feedback.json"; do
-        arg="-feedback-config=${input:+/recorder/feedback.json}"
-        source=${input:-$(realpath "$(dirname "$file")/../config/ssl-recorder-feedback.example.json")}
+        arg="-feedback-config=/recorder/feedback.json"
+        source=${input:-$(realpath "$(dirname "$file")/../config/ssl-recorder-feedback.${mode:-sim}.json")}
         custom=${input:+ghcr.io/ibis-ssl/ssl-log-recorder:sha-0000000000000000000000000000000000000000}
         image=${custom:-ghcr.io/ibis-ssl/ssl-log-recorder:latest}
         if ! SSL_RECORDER_FEEDBACK_CONFIG="$input" SSL_LOG_RECORDER_IMAGE="$custom" \
@@ -40,17 +45,19 @@ check_recorder_inputs() {
             jq -es --arg arg "$arg" --arg source "$source" --arg image "$image" '
                 length == 1 and (.[0].services["ssl-log-recorder"] |
                     .image == $image and .pull_policy == "always" and .network_mode == "host" and .working_dir == "/logs" and
+                    .environment.SSL_LOG_RECORDER_FEEDBACK_ENABLED == "true" and
                     (.command | index($arg) != null) and
                     any(.volumes[]; .target == "/recorder/feedback.json" and .source == $source and
                         .type == "bind" and .read_only and (.bind.create_host_path != true)))' >/dev/null; then
-            echo "SSLレコーダーの構成が不正: ${mode:-TIGERs}, feedback=$([[ -n $input ]] && echo on || echo off)" >&2
+            echo "SSLレコーダーの構成が不正: ${mode:-TIGERs}, config=${input:-default}" >&2
             return 1
         fi
     done
-    SSL_LOG_RECORDER_IMAGE=crane-test-recorder:local SSL_LOG_RECORDER_PULL_POLICY=never \
+    SSL_LOG_RECORDER_FEEDBACK_ENABLED=false SSL_LOG_RECORDER_IMAGE=crane-test-recorder:local SSL_LOG_RECORDER_PULL_POLICY=never \
         "${render[@]}" config --format json ssl-log-recorder |
         sed -n '/^{/,$p' |
         jq -es 'length == 1 and (.[0].services["ssl-log-recorder"] |
+            .environment.SSL_LOG_RECORDER_FEEDBACK_ENABLED == "false" and
             .image == "crane-test-recorder:local" and .pull_policy == "never")' >/dev/null
     image="ghcr.io/ibis-ssl/ssl-log-recorder@sha256:$(printf '%064d' 0)"
     SSL_LOG_RECORDER_IMAGE="$image" \

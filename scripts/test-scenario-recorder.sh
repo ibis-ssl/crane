@@ -14,6 +14,8 @@ trap cleanup EXIT
 
 cd "$work"
 bash "$root/scripts/scenario_test/prepare_recorder.sh" "$work/ssl-log-recorder" "$@"
+# シナリオの保存・改名対象は公式ログのみ。実機への購読も行わない。
+export SSL_LOG_RECORDER_FEEDBACK_ENABLED=false
 port=$((20000 + RANDOM % 30000))
 "$work/ssl-log-recorder" -vision-address="127.0.0.1:$port" \
     -vision-legacy-enabled=false -vision-tracker-enabled=false -referee-enabled=false >recorder.out 2>&1 &

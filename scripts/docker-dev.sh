@@ -107,6 +107,7 @@ detect_compose_command() {
 
 COMPOSE_COMMAND="$(detect_compose_command)"
 
+export CRANE_RECORDER_MODE="$MODE"
 compose=(docker compose -f "$COMPOSE_FILE")
 if [[ $MODE == "sim" ]]; then
     compose+=(--profile sim-erforce)

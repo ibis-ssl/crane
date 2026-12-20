@@ -148,6 +148,8 @@ echo "=== テストを実行中 ==="
 
 cd "${REPO_ROOT}"
 
+# シナリオの保存・改名対象は公式ログのみ。実機への購読も行わない。
+export SSL_LOG_RECORDER_FEEDBACK_ENABLED=false
 # pytestコマンドの構築（常にログ記録を有効化）
 PYTEST_ARGS=(
     "--vision_port=${VISION_PORT}"
