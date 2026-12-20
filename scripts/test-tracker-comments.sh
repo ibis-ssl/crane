@@ -71,9 +71,7 @@ if wrapped sim up --scale autoref-erforce=2; then exit 1; fi
 grep -q '複数個' out
 export TEST_ACTIVE_STATE='ssl-log-recorder|sim:erforce'
 wrapped sim up --watch
-grep -q ' up --watchgrep -q ' up -d --no-deps --force-recreate ssl-log-recorder$' out
-echo 'コメント選択: 通常起動8構成・生Compose4構成、録画中の切替拒否と同一構成の明示更新を確認'
- out
+grep -Fq ' up --watch' out
 wrapped sim up -d --no-deps --force-recreate ssl-log-recorder
 grep -q ' up -d --no-deps --force-recreate ssl-log-recorder$' out
 echo 'コメント選択: 通常起動8構成・生Compose4構成、録画中の切替拒否と同一構成の明示更新を確認'
