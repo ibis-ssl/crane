@@ -341,7 +341,8 @@ auto WorldModelDataProvider::on_udp_timer() -> void
   updateGeometryIfNeeded();
 }
 
-auto WorldModelDataProvider::acceptsTracker(const robocup_ssl::TrackerWrapperPacket & packet) -> bool
+auto WorldModelDataProvider::acceptsTracker(const robocup_ssl::TrackerWrapperPacket & packet)
+  -> bool
 {
   const auto & uuid = packet.uuid();
   const auto & name = packet.source_name();

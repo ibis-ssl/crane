@@ -35,8 +35,10 @@ int main(int argc, char ** argv)
   auto read_header = [&]() {
     return static_cast<bool>(std::cin.read(reinterpret_cast<char *>(header.data()), header.size()));
   };
-  if (!read_header() || std::string(reinterpret_cast<char *>(header.data()), 12) != "SSL_LOG_FILE" ||
-      u32(header.data() + 12) != 1) return 1;
+  if (
+    !read_header() || std::string(reinterpret_cast<char *>(header.data()), 12) != "SSL_LOG_FILE" ||
+    u32(header.data() + 12) != 1)
+    return 1;
   std::map<std::string, Counts> tracked;
   while (read_header()) {
     const uint32_t type = u32(header.data() + 8);

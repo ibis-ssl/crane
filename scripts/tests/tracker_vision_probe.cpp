@@ -129,7 +129,9 @@ struct Stream
       checked(n, "receive tracked");
       robocup_ssl::TrackerWrapperPacket p;
       if (!p.ParseFromArray(buf.data(), static_cast<int>(n))) return false;
-      const int index = p.source_name() == "duck-crane" ? 0 : p.source_name() == "ER-FORCE" ? 1 : -1;
+      const int index = p.source_name() == "duck-crane" ? 0
+                        : p.source_name() == "ER-FORCE" ? 1
+                                                        : -1;
       if (index < 0 || !(allowed & (1 << index)) || p.uuid().empty()) {
         std::cerr << "unexpected source: " << p.source_name() << " allowed=" << allowed << '\n';
         return false;
@@ -162,7 +164,8 @@ int main(int argc, char ** argv)
   const int tx = checked(socket(AF_INET, SOCK_DGRAM, 0), "sender");
   const auto dest = address(10020, inet_addr(group));
   const auto geo = geometry();
-  std::array<Stream, 2> streams{{{receiver(11010), public_sources}, {receiver(11019), mode == "duck" ? 2 : 0}}};
+  std::array<Stream, 2> streams{
+    {{receiver(11010), public_sources}, {receiver(11019), mode == "duck" ? 2 : 0}}};
   for (unsigned i = 0; i < 1800; ++i) {
     if (i % 25 == 0) send_frame(tx, dest, geo);
     send_frame(tx, dest, detection(i));
@@ -172,8 +175,8 @@ int main(int argc, char ** argv)
     if (i >= 200 && streams[0].complete() && streams[1].complete()) break;
   }
   for (size_t i = 0; i < streams.size(); ++i) {
-    std::cout << mode << " UDP " << (i ? 11019 : 11010) << " packets/blue7: Duck="
-              << streams[i].packets[0] << '/' << streams[i].blue7[0]
+    std::cout << mode << " UDP " << (i ? 11019 : 11010)
+              << " packets/blue7: Duck=" << streams[i].packets[0] << '/' << streams[i].blue7[0]
               << " ER-Force=" << streams[i].packets[1] << '/' << streams[i].blue7[1] << '\n';
   }
   return streams[0].complete() && streams[1].complete() ? 0 : 1;
