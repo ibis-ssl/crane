@@ -122,7 +122,7 @@ compose=(docker compose -f "$COMPOSE_FILE")
 if [[ $MODE == "sim" ]]; then
     compose+=(--profile sim-erforce)
     export TRACKER_PORT=11011 DUCK_TRACKER_PROFILE=sim
-    export CRANE_VISION_CLIENT_CONFIG=./ssl-vision-client-config.json
+    export CRANE_VISION_CLIENT_CONFIG=./ssl-vision-client-config.sim.json
 else
     export TRACKER_PORT=11010 DUCK_TRACKER_PROFILE=default VISION_PORT=10006 REFEREE_PORT=10003
     export CRANE_VISION_CLIENT_CONFIG=./ssl-vision-client-config.real.json

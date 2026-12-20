@@ -192,7 +192,7 @@ services:
       - -address
       - :8082
     volumes:
-      - ${CRANE_VISION_CLIENT_CONFIG:-./ssl-vision-client-config.json}:/config.json:rw
+      - ${CRANE_VISION_CLIENT_CONFIG:-./ssl-vision-client-config.sim.json}:/config.json:rw
     network_mode: host
 
   ssl-status-board:
@@ -231,7 +231,7 @@ services:
   #
   # 位置制御ループは cm4-sim が閉じる。crane 本体は dev では docker ではなく
   # ホスト上で起動するので、あわせて次のように起動すること:
-  #   ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph
+  #   ros2 launch crane_bringup crane_dev.launch.xml sim:=true planner:=visibility_graph
   #
   # feedback は購読 unicast（specs/common/feedback_subscription.md）。crane は
   # sim:=true のとき cm4-sim の購読ポート 127.0.0.1:(12360+id) へ購読を送り、

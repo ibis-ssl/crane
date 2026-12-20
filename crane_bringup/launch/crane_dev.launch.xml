@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<!-- dev Compose の公開追跡ポートを共通の Crane 起動に接続する。 -->
+<launch>
+  <arg name="sim" default="true" description="true: シミュレーション、false: 実機"/>
+  <let name="dev_tracker_port" value="11010"/>
+  <let name="dev_tracker_port" value="11011" if="$(var sim)"/>
+  <arg name="tracker_port" default="$(var dev_tracker_port)" description="開発環境で受信する追跡ポート"/>
+  <include file="$(find-pkg-share crane_bringup)/launch/crane.launch.xml">
+    <arg name="tracker_port" value="$(var tracker_port)"/>
+  </include>
+</launch>

@@ -12,7 +12,7 @@ cp "$root/docker/config/ssl-recorder-feedback.example.json" docker/config/
 cp "$root/docker/config/ssl-recorder-feedback.example.json" "$work/field feedback.json"
 compose=docker/dev/docker-compose.yaml
 cp "$root/$compose" "$compose"
-cp "$root"/docker/dev/ssl-vision-client-config*.json docker/dev/
+cp "$root"/docker/dev/ssl-vision-client-config.{sim,real}.json docker/dev/
 cp "$root/scripts/docker-dev.sh" "$root/scripts/dev-tracker-selection.sh" scripts/
 unset DOCKER_CONTEXT DUCK_TRACKER_IMAGE DUCK_TRACKER_REVISION COMPOSE_PROFILES
 unset CRANE_TRACKER_LAYOUT CRANE_VISION_CLIENT_CONFIG
@@ -166,8 +166,7 @@ for mode in sim real; do
     grep -qx autoref-erforce services
     [[ $(grep -cx duck-tracker services) == 1 ]]
     resolved "$mode" duck-tracker >"resolved_${mode}"
-    public=11011
-    if [[ $mode == real ]]; then public=11010; fi
+    public=11011; if [[ $mode == real ]]; then public=11010; fi
     grep -Fq "Publish__Port: \"$public\"" "resolved_${mode}"
     grep -q 'image: ghcr.io/ibis-ssl/duck-tracker:main' "resolved_${mode}"
     grep -q 'pull_policy: always' "resolved_${mode}"
@@ -201,8 +200,7 @@ for selected in duck-tracking duck-only; do
             grep -qx autoref-erforce services
             resolved "$mode" autoref-erforce >private-ref
             grep -A1 -- '--tracker-port' private-ref | grep -Fq '"11019"'
-            public=11011
-            if [[ $mode == real ]]; then public=11010; fi
+            public=11011; if [[ $mode == real ]]; then public=11010; fi
             check_tracking "$mode" none "$public"
         fi
         if [[ $mode == sim ]]; then

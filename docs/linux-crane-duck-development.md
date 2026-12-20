@@ -69,14 +69,14 @@ Tracker__Profiles__sim__Publish__Port=11011 \
 cd ~/ibis_ws
 source /opt/ros/jazzy/setup.bash
 source install/local_setup.bash
-ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph record:=false
+ros2 launch crane_bringup crane_dev.launch.xml sim:=true planner:=visibility_graph record:=false
 ```
 
 別のターミナルで同じ ROS 環境を読み込み、`ros2 topic echo /world_model` を実行します。`delay_checkpoints` の `tracker_udp_received` と `tracker_parsed` が更新されれば、Crane が Duck の追跡結果を受け取っています。フィールドに座標が出るだけでは Vision の代替表示と区別できません。更新されない場合は、Duck の起動ログと `sim` プロファイル、`sim ps` で表示される周辺サービスを先に確認します。
 
 終了時は Crane、Duck の順に Ctrl+C で止め、Crane のリポジトリで `./scripts/docker-dev.sh sim down` を実行します。
 
-通常の Docker 起動で ER-Force と Duck を切り替える場合は、[`docker/dev/docker-compose.yaml` の `services` 先頭](../docker/dev/docker-compose.yaml)で、起動したいトラッカーの行だけコメントを外します。両方を有効にもできます。通常の Docker 構成は Duck 単独を選んでも自動審判を止めません。[選択肢と配信先](network.md)を参照してください。手動モードでは、ホストの Duck を起動するためにこの切り替えは不要です。
+通常の Docker 起動で ER-Force と Duck を切り替える場合は、[`docker/dev/docker-compose.yaml` の `services` 先頭](../docker/dev/docker-compose.yaml)で、起動したいトラッカーの行だけコメントを外します。両方を有効にもできます。Duck だけをトラッカーとして選んだ場合も、通常の Docker 構成では ER-Force が自動審判のために起動します。[選択肢と配信先](network.md)を参照してください。手動モードでは、ホストの Duck を起動するためにこの切り替えは不要です。
 
 ## 4. 実機に切り替える
 
@@ -111,7 +111,7 @@ Tracker__Profiles__default__Publish__Port=11010 \
 cd ~/ibis_ws
 source /opt/ros/jazzy/setup.bash
 source install/local_setup.bash
-ros2 launch crane_bringup crane.launch.xml sim:=false planner:=visibility_graph record:=false
+ros2 launch crane_bringup crane_dev.launch.xml sim:=false planner:=visibility_graph record:=false
 ```
 
 `/world_model` と `/diagnostics_agg` で Vision・Referee・Tracker の受信、機体フィードバックを確認します。受信が揃うまでは走行を始めません。シミュレーションに戻るときは `HALT` で Crane とローカルの Duck を止め、実機 LAN から切り離して手順3を実行します。

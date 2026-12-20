@@ -1,8 +1,1 @@
-{
-  "visionPort": 10020,
-  "trackedPort": 11011,
-  "refereePort": 11003,
-  "simAddress": "127.0.0.1",
-  "autoBallPlacementEnabled": true,
-  "autoCenterAfterGoalEnabled": true
-}
+../ssl-vision-client-config.json

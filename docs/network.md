@@ -35,7 +35,7 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 
 | 通信 | 設定・実装 |
 |---|---|
-| Vision / Referee / Tracker、送信先の起動設定 | [crane.launch.xml](https://github.com/ibis-ssl/crane/blob/develop/crane_bringup/launch/crane.launch.xml) |
+| Vision / Referee / Tracker、送信先の起動設定 | [開発環境](../crane_bringup/launch/crane_dev.launch.xml)／[共通設定](../crane_bringup/launch/crane.launch.xml) |
 | ロボットへの送信形式・宛先 | [ibis_sender_node.cpp](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/src/ibis_sender_node.cpp) |
 | ロボットのフィードバック受信 | [crane_robot_receiver](https://github.com/ibis-ssl/crane/tree/develop/crane_robot_receiver) |
 | Docker側のサービス接続 | [開発環境のCompose](https://github.com/ibis-ssl/crane/blob/develop/docker/dev/docker-compose.yaml) |
@@ -78,7 +78,7 @@ services:
 
 併用時は、Duck と ER-Force が同じ生 Vision を受け、両方とも `224.5.23.2` の同じポート（**sim: 11011、real: 11010**）に追跡結果を配信します。Crane、Game Controller、SSL レコーダー、Vision Client は起動モードに応じてこのポートを受信します。パケット内の `uuid` と `source_name` で配信元を判別できます。SSL レコーダーはパケットを選別せず、**両方の結果を1つの公式ログにそのまま記録**します。
 
-通常構成では **Duck だけを選んでも ER-Force AutoRef は1台動きます**。反則判定は Game Controller に送ります。ER-Force の行が無効な場合（Duck だけ、またはどちらも選ばない場合）は、sim・real ともに AutoRef の非公開追跡だけを `11019` に送ります。AutoRef 自体の計算は止めず、選んでいない出力を公開ポートに混ぜないためです。表は `docker-dev.sh` を使った場合の値です。実機とシミュレーションでネットワークの設定も切り替えるため、生の `docker compose up` で代用しません。
+**Duck だけをトラッカーとして選んだ場合も、ER-Force は自動審判のために起動します。**反則判定は Game Controller に送ります。ER-Force の行が無効な場合（Duck だけ、またはどちらも選ばない場合）は、sim・real ともに AutoRef の非公開追跡だけを `11019` に送ります。AutoRef 自体の計算は止めず、選んでいない出力を公開ポートに混ぜないためです。表は `docker-dev.sh` を使った場合の値です。実機とシミュレーションでネットワークの設定も切り替えるため、生の `docker compose up` で代用しません。
 
 運転中の構成を変える場合は、録画の区切りで、**今のコメントのまま** `./scripts/docker-dev.sh sim down` で停止してから編集します。異なる選択の配信元・GC・SSL ログが動いていれば、新しい構成の起動は自動停止せずに中断します。別プロジェクト・別ホストの送信元は検出しません。Crane の受信元だけを変えるときは Compose の停止・編集は不要です。
 
@@ -90,12 +90,12 @@ services:
 
 ### 併用中に Crane の追跡元だけを選ぶ
 
-Crane は共通ポート上の名前から、世界モデルに使う追跡元を一つ選びます。次の **どちらか一方**を実行してください（実機は `sim:=false`）。切り替えるときは Crane だけを再起動します。
+開発環境の起動ファイル `crane_dev.launch.xml` がモードに合うポートを指定します。Crane はそのポート上の名前から、世界モデルに使う追跡元を一つ選びます。次の **どちらか一方**を実行してください（実機は `sim:=false`）。切り替えるときは Crane だけを再起動します。
 
 ```bash
-ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=duck
+ros2 launch crane_bringup crane_dev.launch.xml sim:=true tracker_source:=duck
 # または
-ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=erforce
+ros2 launch crane_bringup crane_dev.launch.xml sim:=true tracker_source:=erforce
 ```
 
 | `tracker_source` | sim の受信ポート | real の受信ポート | 受け付ける `source_name` |
@@ -121,7 +121,7 @@ ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=erforce
 どの構成でも、Crane の起動時に `record:=true`（既定）または `record:=false` で切り替えます。
 
 ```bash
-ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph record:=false
+ros2 launch crane_bringup crane_dev.launch.xml sim:=true planner:=visibility_graph record:=false
 ```
 
 録画すると、起動したディレクトリの `rosbag2_…/` に `/world_model` などを含む `*.mcap.zstd` ができます。
@@ -130,7 +130,7 @@ Compose の `ssl-log-recorder` は別の SSL ログです。`--minimal` では S
 ### 実機のネットワーク
 
 [実機へ切り替える](#実機へ切り替える)手順で `sim` を `real`、`sim:=true` を `sim:=false` に変更します。
-実機では Vision を 10006、追跡結果を `224.5.23.2:11010` で受けます。Duck、ER-Force、または両方のどれを選んでも、この公開先は変わりません。Vision Client の接続設定は sim と real で別々に保存されます。
+実機では Vision を 10006、追跡結果を `224.5.23.2:11010` で受けます。Duck、ER-Force、または両方のどれを選んでも、この公開先は変わりません。Vision Client の設定は `docker/dev/ssl-vision-client-config.sim.json` と `ssl-vision-client-config.real.json` に分けて保存します。既存の共有設定をカスタマイズしていた場合は、必要な値だけを使うモードのファイルへ移してください。
 
 **専用 LAN で、11010 に起動対象以外のトラッカーが配信していないことを確認してから**、
 `./scripts/docker-dev.sh real up -d` で起動します。起動スクリプトは LAN 上の他の配信元を検出・停止しません。AutoRef は sim では 11003、real では 10003 の審判パケットの送信元へ TCP 10007 で接続します。非公開追跡の 11019 は別ポートであり、実機 LAN への送出自体を止めるものではありません。
@@ -162,11 +162,11 @@ Compose の `ssl-log-recorder` は別の SSL ログです。`--minimal` では S
 ```bash
 # シミュレーション（sim-erforce プロファイルで erforce-sim と cm4-sim が起動する）
 ./scripts/docker-dev.sh
-ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph
+ros2 launch crane_bringup crane_dev.launch.xml sim:=true planner:=visibility_graph
 
 # 実機
 ./scripts/docker-dev.sh real
-ros2 launch crane_bringup crane.launch.xml sim:=false planner:=visibility_graph
+ros2 launch crane_bringup crane_dev.launch.xml sim:=false planner:=visibility_graph
 ```
 
 `cm4-sim` が使う unicast のフィードバックポートは、観測のためでも別プロセスで bind しないでください。配送が片方に偏り、位置制御が効かなくなります。観測は再配信先の multicast で行います（理由は [シミュレーションの注意点](https://github.com/ibis-ssl/specs/blob/main/pc/simulation.md#ポート)）。

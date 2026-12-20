@@ -19,7 +19,7 @@ cd "$work"
 mkdir -p docker/dev docker/config scripts gen
 cp "$root/scripts/docker-dev.sh" "$root/scripts/dev-tracker-selection.sh" scripts/
 cp "$root/docker/config/ssl-recorder-feedback.example.json" docker/config/
-cp "$root"/docker/dev/ssl-vision-client-config*.json docker/dev/
+cp "$root"/docker/dev/ssl-vision-client-config.{sim,real}.json docker/dev/
 proto="$root/consai_ros2/robocup_ssl_msgs/proto"
 for unit in ssl_vision_wrapper ssl_vision_geometry ssl_vision_detection ssl_vision_wrapper_tracked \
     ssl_vision_detection_tracked ssl_gc_common ssl_gc_geometry; do
