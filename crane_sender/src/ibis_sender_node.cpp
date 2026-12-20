@@ -31,6 +31,7 @@
 #include "crane_sender/atlas_position_control.hpp"
 #include "crane_sender/latency_time.hpp"
 #include "crane_sender/robot_packet.h"
+#include "crane_sender/stale_vision_limit.hpp"
 #include "crane_sender/vision_observation.hpp"
 
 namespace crane
@@ -155,7 +156,9 @@ private:
   double atlas_agility_ = 1.0;           // 機動性 0..1
   double atlas_yaw_priority_ = 0.6;      // 方位優先度 0..1
   int atlas_reversal_speed_mm_s_ = 150;  // 駆動反転許可速度の上限 0..500 mm/s
-  int atlas_lookahead_ms_ = 20;          // 並進方向の先読み 0..80 ms
+  // 最後の正常観測からの経過に応じた速度上限の引き下げ。start_ms が 0 以下で無効（既定）
+  stale_vision_limit::Config stale_vision_{};
+  int atlas_lookahead_ms_ = 20;  // 並進方向の先読み 0..80 ms
 
   struct RobotFeedbackCache
   {
@@ -197,6 +200,12 @@ public:
       this, "atlas_pad_polar.reversal_speed_mm_s", atlas_reversal_speed_mm_s_);
     crane::get_or_declare_parameter(this, "atlas_pad_polar.lookahead_ms", atlas_lookahead_ms_);
     crane::get_or_declare_parameter(this, "atlas_pad_polar.use_path", atlas_use_path_);
+    crane::get_or_declare_parameter(
+      this, "atlas_pad_polar.stale_vision_start_ms", stale_vision_.start_ms);
+    crane::get_or_declare_parameter(
+      this, "atlas_pad_polar.stale_vision_full_ms", stale_vision_.full_ms);
+    crane::get_or_declare_parameter(
+      this, "atlas_pad_polar.stale_vision_min_speed", stale_vision_.min_speed);
     if (atlas_pad_polar_mode_ != 3 && atlas_pad_polar_mode_ != 5) {
       RCLCPP_ERROR(
         get_logger(), "atlas_pad_polar.mode=%d は未対応です（3 か 5）。5 を使います",
@@ -421,6 +430,20 @@ private:
     }
     in.target_theta = command.target_theta;
     in.linear_velocity_limit = packet.linear_velocity_limit;
+    // 古い位置のまま高速に走らない。stamp が据え置かれる odom 代用中も、経過に応じて落ちる。
+    {
+      const double elapsed_ms = command.elapsed_time_ms_since_last_vision;
+      const double base_limit = in.linear_velocity_limit;
+      const double scale = stale_vision_limit::scale(elapsed_ms, base_limit, stale_vision_);
+      in.linear_velocity_limit = static_cast<float>(base_limit * scale);
+      if (stale_vision_.start_ms > 0.0) {
+        addOrUpdatePlanningFactor(
+          command, "SenderStaleVisionLimit",
+          std::format(
+            "scale={:.3f} limit={:.2f} base={:.2f} elapsed_ms={:.0f}", scale,
+            in.linear_velocity_limit, base_limit, elapsed_ms));
+      }
+    }
     in.acceleration_limit = packet.acceleration_limit;
     in.angular_velocity_limit = packet.angular_velocity_limit;
     in.yaw_valid = packet.is_vision_available;

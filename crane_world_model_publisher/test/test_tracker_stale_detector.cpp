@@ -170,4 +170,163 @@ TEST(TrackerStaleDetector, LongGapResetsState)
   f.t_ns += 2'000'000'000;          // 2 秒フレームなし
   EXPECT_FALSE(f.feed(1.0).stale);  // 状態を捨てて数え直し
 }
+
+// ---- フレーム間隔による外挿の検知（Duck の 1 フレーム型） ----
+
+namespace
+{
+// Duck 想定（約 40 Hz）。検出なしの間隔を skip() で作る。
+struct GapFeeder : Feeder
+{
+  explicit GapFeeder(double gap_sec = 0.25, int stale_frames = 0) : Feeder(stale_frames)
+  {
+    detector.setConfig(
+      TrackerStaleConfig{
+        .stale_frames = stale_frames,
+        .stale_gap_sec = gap_sec,
+        .min_speed = 0.3,
+        .resume_hold_frames = 2});
+  }
+  // 次のフレームまでの時間を dt 秒にする（既定は 25 ms 間隔）。
+  auto skip(double dt_sec) -> void { t_ns += static_cast<int64_t>(dt_sec * 1e9) - FRAME_NS; }
+};
+}  // namespace
+
+TEST(TrackerStaleDetectorGap, DetectsSameVelocityAfterGap)
+{
+  GapFeeder f(0.25);
+  // 通常の検出フレーム（速度が毎回変わる）
+  f.feed(1.00);
+  f.feed(1.01);
+  const auto before = f.sample(1.02);
+  f.feed(1.02);
+  f.skip(0.308);                // 880.996 の例: 0.308 s 空く
+  const auto r = f.feed(1.02);  // 速度が直前フレームと同一 = 外挿
+  EXPECT_TRUE(r.stale);
+  EXPECT_TRUE(r.gap_extrapolation);
+  EXPECT_EQ(TrackerStaleEvent::STARTED, r.event);
+  EXPECT_NEAR(0.308, r.frame_gap_sec, 1e-6);
+  EXPECT_EQ(before.recv_time_ns, r.last_good.recv_time_ns);  // 直前フレームに据え置く
+  EXPECT_DOUBLE_EQ(before.x, r.last_good.x);
+}
+
+TEST(TrackerStaleDetectorGap, RecoversWhenVelocityChanges)
+{
+  GapFeeder f(0.25);
+  f.feed(1.00);
+  f.feed(1.01);
+  f.skip(0.3);
+  ASSERT_TRUE(f.feed(1.01).stale);
+  // 次のフレームで速度が変わったら復帰へ（既存の仕組みどおり resume_hold_frames 保留してから）
+  EXPECT_TRUE(f.feed(1.20).stale);
+  EXPECT_TRUE(f.feed(1.21).stale);
+  const auto r = f.feed(1.22);
+  EXPECT_FALSE(r.stale);
+  EXPECT_EQ(TrackerStaleEvent::RECOVERED, r.event);
+}
+
+TEST(TrackerStaleDetectorGap, ShortGapIsNotDetected)
+{
+  GapFeeder f(0.25);
+  f.feed(1.00);
+  f.feed(1.01);
+  f.skip(0.20);  // 0.25 s 未満
+  const auto r = f.feed(1.01);
+  EXPECT_FALSE(r.stale);
+  EXPECT_FALSE(r.gap_extrapolation);
+}
+
+TEST(TrackerStaleDetectorGap, ChangedVelocityAfterGapIsNotDetected)
+{
+  GapFeeder f(0.25);
+  f.feed(1.00);
+  f.feed(1.01);
+  f.skip(0.4);
+  const auto r = f.feed(0.95);  // 検出が反映されて速度が変わっている
+  EXPECT_FALSE(r.stale);
+  EXPECT_FALSE(r.gap_extrapolation);
+}
+
+TEST(TrackerStaleDetectorGap, DisabledWhenGapIsZero)
+{
+  GapFeeder f(0.0);
+  f.feed(1.00);
+  f.feed(1.01);
+  f.skip(0.5);
+  const auto r = f.feed(1.01);
+  EXPECT_FALSE(r.stale);
+  EXPECT_EQ(TrackerStaleEvent::NONE, r.event);
+}
+
+TEST(TrackerStaleDetectorGap, StoppedRobotIsNotDetected)
+{
+  GapFeeder f(0.25);
+  f.feed(0.0);
+  f.feed(0.0);
+  f.skip(0.5);
+  EXPECT_FALSE(f.feed(0.0).stale);  // 停止中は速度が同一でも対象外
+  GapFeeder g(0.25);
+  g.feed(0.1);
+  g.skip(0.5);
+  EXPECT_FALSE(g.feed(0.1).stale);  // 最小速度以下
+}
+
+TEST(TrackerStaleDetectorGap, DuplicateFrameIsNotCounted)
+{
+  GapFeeder f(0.25);
+  f.feed(1.00);
+  const auto s = f.sample(1.01);
+  f.detector.update(s);
+  // 同じ frame_number・timestamp の再受信は、時間が経っていても間隔として数えない
+  auto dup = s;
+  dup.recv_time_ns += 400'000'000;
+  const auto r = f.detector.update(dup);
+  EXPECT_TRUE(r.duplicate);
+  EXPECT_FALSE(r.stale);
+  EXPECT_FALSE(r.gap_extrapolation);
+}
+
+TEST(TrackerStaleDetectorGap, ContinuousFramesNeverTrigger)
+{
+  // ER-Force のような 100 Hz の連続フレーム。速度が同一でも、間隔が短いので誤検知しない
+  GapFeeder f(0.25);
+  for (int i = 0; i < 1000; ++i) {
+    const auto r = f.feed(1.0);
+    EXPECT_FALSE(r.gap_extrapolation);
+    EXPECT_FALSE(r.stale);
+  }
+}
+
+TEST(TrackerStaleDetectorGap, FrameCountConditionStillWorksTogether)
+{
+  GapFeeder f(0.25, 4);
+  for (int i = 0; i < 5; ++i) f.feed(1.0);
+  EXPECT_TRUE(f.detector.isStale());  // 従来の N フレーム条件
+}
+
+TEST(TrackerStaleDetectorGap, DetectsAfterLongGapBeyondResetWindow)
+{
+  // 受信の欠落が reset_gap_sec（0.5 s）を超えても、直前フレームとの比較は残す
+  GapFeeder f(0.25);
+  f.feed(1.00);
+  const auto before = f.sample(1.01);
+  f.feed(1.01);
+  f.skip(0.8);
+  const auto r = f.feed(1.01);
+  EXPECT_TRUE(r.stale);
+  EXPECT_TRUE(r.gap_extrapolation);
+  EXPECT_EQ(before.recv_time_ns, r.last_good.recv_time_ns);
+}
+
+TEST(TrackerStaleDetectorGap, NoFrameIdMeansNoGapDetection)
+{
+  GapFeeder f(0.25);
+  auto s = f.sample(1.0);
+  s.has_frame_id = false;
+  f.detector.update(s);
+  f.skip(0.5);
+  auto s2 = f.sample(1.0);
+  s2.has_frame_id = false;
+  EXPECT_FALSE(f.detector.update(s2).gap_extrapolation);
+}
 }  // namespace crane

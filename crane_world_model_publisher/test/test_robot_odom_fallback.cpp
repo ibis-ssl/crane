@@ -88,4 +88,44 @@ TEST(RobotOdomFallback, RejectsStaleFeedback)
   in.feedback_age_ms = -1.0;
   EXPECT_FALSE(canUseOdomFallback(in, FALLBACK_SEC));
 }
+
+TEST(RobotOdomFallback, JumpCheckDisabledByDefault)
+{
+  auto in = baseInput();
+  in.last_good_x = 100.0;  // 大きく離れていても、既定（0）では検証しない
+  in.last_good_y = 100.0;
+  EXPECT_TRUE(canUseOdomFallback(in, FALLBACK_SEC));
+  EXPECT_TRUE(canUseOdomFallback(in, FALLBACK_SEC, 0.0));
+}
+
+TEST(RobotOdomFallback, JumpCheckAllowsNearbyOdomAtStart)
+{
+  auto in = baseInput();  // odom (0.5, -0.05)
+  in.last_good_x = 0.2;   // 距離 hypot(0.3, 0.05) ≈ 0.304
+  in.last_good_y = -0.1;
+  EXPECT_TRUE(canUseOdomFallback(in, FALLBACK_SEC, 0.4));
+}
+
+TEST(RobotOdomFallback, JumpCheckRejectsFarOdomAtStart)
+{
+  auto in = baseInput();
+  in.last_good_x = -0.5;  // 距離 約 1.0 m
+  in.last_good_y = -0.05;
+  EXPECT_FALSE(canUseOdomFallback(in, FALLBACK_SEC, 0.4));
+}
+
+TEST(RobotOdomFallback, JumpCheckSkippedWhileAlreadyActive)
+{
+  auto in = baseInput();
+  in.last_good_x = -0.5;
+  in.last_good_y = -0.05;
+  in.fallback_active = true;  // 代用中は走行分だけ離れるのが正常
+  EXPECT_TRUE(canUseOdomFallback(in, FALLBACK_SEC, 0.4));
+}
+
+TEST(RobotOdomFallback, JumpCheckRejectsWhenLastGoodUnknown)
+{
+  auto in = baseInput();  // last_good は NaN のまま
+  EXPECT_FALSE(canUseOdomFallback(in, FALLBACK_SEC, 0.4));
+}
 }  // namespace crane

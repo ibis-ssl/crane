@@ -30,6 +30,11 @@ limitations under the License.
   <arg name="position_control_config_version" default="2" description="位置制御設定パケットの版(2 か 3)。3 は全機の CM4 が対応してから"/>
   <arg name="robot_vision_hold_sec" default="0.15" description="ビジョンの更新が途切れても、最後の位置で利用可能とみなし続ける秒数"/>
   <arg name="robot_odom_fallback_sec" default="0.0" description="Atlas(4WS) でビジョンが robot_vision_hold_sec を超えて途切れたとき、feedback の odom 位置で利用可能のままにする上限秒数。0.0 で無効"/>
+  <arg name="robot_odom_fallback_max_jump_m" default="0.0" description="odom 代用の開始時に、odom と最後の正常なビジョン位置の距離がこの値 [m] を超えるなら代用しない（odom が壊れている疑い）。目安 0.3〜0.5（最大速度 × 保持時間 0.15 s ≒ 0.4 m）。0.0 で検証なし"/>
+  <arg name="tracker_stale_gap_sec" default="0.0" description="Atlas(4WS) でトラッカーのフレーム時刻が直前の新規フレームからこの秒数以上空いた最初のフレームで、速度が直前フレームと同一なら、検出なしの等速外挿（Duck の 1 フレーム型）とみなして位置を採用しない。目安 0.25。0.0 で無効。tracker_stale_frames とは独立に併用できる"/>
+  <arg name="atlas_pad_polar_stale_vision_start_ms" default="0.0" description="Atlas(PAD_POLAR 経路) で、最後の正常なビジョン観測からの経過がこの値 [ms] を超えたら速度上限を下げ始める。目安 100。0.0 で無効"/>
+  <arg name="atlas_pad_polar_stale_vision_full_ms" default="300.0" description="観測からの経過がこの値 [ms] 以上で、速度上限を atlas_pad_polar_stale_vision_min_speed まで下げる（start との間は線形）"/>
+  <arg name="atlas_pad_polar_stale_vision_min_speed" default="0.3" description="古いビジョンでの速度上限の下限 [m/s]。0 にすると Main の停止要求から待機に落ちるおそれがあるため、緩やかな値にする"/>
   <arg name="tracker_stale_frames" default="0" description="Atlas(4WS) でトラッカーの速度が同一値のまま続いたフレーム数がこの値以上のとき、トラッカーの等速外挿とみなして位置を採用しない（外挿の始まりの位置とビジョン時刻を据え置く）。0 で無効"/>
   <arg name="tracker_stale_min_speed" default="0.3" description="トラッカー外挿の検知を適用する最小速度 [m/s]。これ以下（停止中）では速度が同一でも外挿とみなさない"/>
   <!-- 経路追従の角の扱い。lateral_acceleration は planner の角の速度制限と、version 3 の設定パケット
@@ -214,6 +219,9 @@ limitations under the License.
     <param name="kick_power_limit_straight" value="$(var sender_kick_power_limit_straight)"/>
     <param name="kick_power_limit_chip" value="1.0"/>
     <param name="atlas_pad_polar.use_path" value="$(var atlas_use_path)"/>
+    <param name="atlas_pad_polar.stale_vision_start_ms" value="$(var atlas_pad_polar_stale_vision_start_ms)"/>
+    <param name="atlas_pad_polar.stale_vision_full_ms" value="$(var atlas_pad_polar_stale_vision_full_ms)"/>
+    <param name="atlas_pad_polar.stale_vision_min_speed" value="$(var atlas_pad_polar_stale_vision_min_speed)"/>
     <param name="position_control.kp" value="2.0"/>
     <!-- CM4 側 PID の積分・微分ゲイン。0 = P 制御（従来の挙動）。
          現地では ros2 param set /ibis_sender position_control.ki <値> で
@@ -283,7 +291,9 @@ limitations under the License.
     <param name="field_geometry_config_path" value="$(var field_geometry_config_path)"/>
     <param name="robot_vision_hold_sec" value="$(var robot_vision_hold_sec)"/>
     <param name="robot_odom_fallback_sec" value="$(var robot_odom_fallback_sec)"/>
+    <param name="robot_odom_fallback_max_jump_m" value="$(var robot_odom_fallback_max_jump_m)"/>
     <param name="tracker_stale_frames" value="$(var tracker_stale_frames)"/>
+    <param name="tracker_stale_gap_sec" value="$(var tracker_stale_gap_sec)"/>
     <param name="tracker_stale_min_speed" value="$(var tracker_stale_min_speed)"/>
   </node>
 
