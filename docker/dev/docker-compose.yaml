@@ -247,13 +247,13 @@ services:
   # ホスト上で起動するので、あわせて次のように起動すること:
   #   ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph
   #
-  # feedback は常に multicast (224.5.20.xxx) で受信するように crane 側で固定されているため、
-  # cm4-sim が unicast ポート (127.0.0.1:50100+id) を排他的に利用できる。
+  # feedback は購読 unicast（specs/common/feedback_subscription.md）。crane は
+  # sim:=true のとき cm4-sim の購読ポート 127.0.0.1:(12360+id) へ購読を送り、
+  # 自身の受信ポート 50900+id で受ける。cm4-sim は simulator-cli からの
+  # unicast ポート (127.0.0.1:50100+id) を排他的に使える。
   #
-  # --feedback-port-base は simulator-cli の --ibis-feedback-port-base と揃える。
-  # これは cm4-sim が simulator-cli からの unicast を受ける「入力側」で、
-  # multicast 再配信先 224.5.20.(100+id):50100+id とは独立している。
-  # crane_robot_receiver の受信ポート（パラメータ、既定 50100+id）と揃えるため再配信側は既定のままにすること。
+  # --feedback-port-base は simulator-cli の --ibis-feedback-port-base と揃える
+  # （cm4-sim の「入力側」）。購読ポートは --subscribe-port-base（既定 12360）で独立している。
   #
   # イメージは docker/scenario/docker-compose.yaml と同じ commit SHA に固定する。
   # 詳細: framework/docs/robot-side-position-control.md

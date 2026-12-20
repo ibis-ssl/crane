@@ -4,7 +4,9 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
+#include <algorithm>
 #include <boost/asio.hpp>
+#include <chrono>
 #include <cmath>
 #include <crane_comm/unicast.hpp>
 #include <crane_msgs/msg/cm4_diagnostics.hpp>
@@ -13,6 +15,7 @@
 #include <crane_msgs/msg/robot_status_array.hpp>
 #include <crane_robot_receiver/cm4_diagnostics_protocol.hpp>
 #include <crane_robot_receiver/cm4_status_protocol.hpp>
+#include <crane_robot_receiver/feedback_subscription.hpp>
 #include <crane_robot_receiver/robot_feedback_aggregation.hpp>
 #include <crane_utils/parameter.hpp>
 #include <deque>
@@ -34,21 +37,33 @@ public:
   // robot_id は呼び出し側から明示的に受け取る。
   // 以前は port - 50100 と直書きしており、port_base パラメータを変更すると
   // robot_id が丸ごとずれていた（port_base=50800 なら robot_id が 700 台になる）。
+  // feedback_host は unicast の bind 先（通常 0.0.0.0）。
+  // status_host は駆動状態の multicast グループ。
   RobotFeedbackReceiver(
-    asio::io_context & io_ctx, const std::string & host, const int port,
-    const int drive_status_port, const int robot_id)
+    asio::io_context & io_ctx, const std::string & feedback_host, const std::string & status_host,
+    const int port, const int drive_status_port, const int robot_id)
   : robot_id(robot_id),
     async_receiver_(
-      std::make_unique<crane::AsyncUdpReceiver>(io_ctx, host, port, protocol::BUFFER_SIZE)),
+      std::make_unique<crane::AsyncUdpReceiver>(
+        io_ctx, feedback_host, port, protocol::BUFFER_SIZE)),
     drive_status_receiver_(
       std::make_unique<crane::AsyncUdpReceiver>(
-        io_ctx, host, drive_status_port, protocol::BUFFER_SIZE)),
+        io_ctx, status_host, drive_status_port, protocol::BUFFER_SIZE)),
     clock(RCL_ROS_TIME)
   {
     async_receiver_->startReceive(
       [this](const std::vector<char> & buf, size_t size) { onReceive(buf, size); });
     drive_status_receiver_->startReceive(
       [this](const std::vector<char> & buf, size_t size) { onDriveStatusReceive(buf, size); });
+  }
+
+  // CM4 へ feedback 購読パケットを送る。受信ソケットと同じソケットから送るので、
+  // 送信元ポート（= feedback の受信ポート）がそのまま返送先になる。
+  // ttl_s=0 は購読解除。
+  void subscribe(const std::string & cm4_host, int cm4_port, uint8_t ttl_s)
+  {
+    const auto packet = crane::robot_receiver::feedback_subscription::encode(ttl_s);
+    async_receiver_->sendTo(cm4_host, cm4_port, packet.data(), packet.size());
   }
 
   // asioスレッドから呼ばれる
@@ -389,7 +404,27 @@ public:
   {
     int max_robot_id = crane::get_or_declare_parameter(this, "max_robot_id", 15);
     std::string ip_base = crane::get_or_declare_parameter(this, "multicast_ip_base", "224.5.20");
+    // feedback は CM4 への購読 + unicast（specs/common/feedback_subscription.md）。
+    // 受信ポートは port_base + id。sim は同一ホストの cm4_sim（50100+id）と
+    // 衝突するので 50900 へずらす。
     int port_base = crane::get_or_declare_parameter(this, "port_base", 50100);
+    const std::string feedback_bind_address =
+      crane::get_or_declare_parameter(this, "feedback_bind_address", "0.0.0.0");
+    // 購読先。空なら <cm4_ip_base>.(ip_octet_offset + id)、実機は全機 12360 固定。
+    // sim は cm4_sim が 1 プロセスで複数機を担当するので、
+    // host=127.0.0.1・stride=1（12360+id）にする。
+    const std::string cm4_ip_base =
+      crane::get_or_declare_parameter(this, "cm4_ip_base", "192.168.20");
+    const std::string subscribe_host = crane::get_or_declare_parameter(this, "subscribe_host", "");
+    const int subscribe_port = crane::get_or_declare_parameter(
+      this, "subscribe_port", crane::robot_receiver::feedback_subscription::DEFAULT_PORT);
+    const int subscribe_port_stride =
+      crane::get_or_declare_parameter(this, "subscribe_port_stride", 0);
+    const int subscribe_interval_ms =
+      crane::get_or_declare_parameter(this, "subscribe_interval_ms", 1000);
+    subscribe_ttl_s_ = static_cast<uint8_t>(std::clamp(
+      crane::get_or_declare_parameter(this, "subscribe_ttl_s", 5), 1,
+      static_cast<int>(crane::robot_receiver::feedback_subscription::MAX_TTL_S)));
     int drive_status_port_base = crane::get_or_declare_parameter(
       this, "drive_status_port_base", protocol::drive_status::DRIVE_STATUS_PORT_BASE);
     int ip_offset = crane::get_or_declare_parameter(this, "ip_octet_offset", 100);
@@ -410,13 +445,19 @@ public:
       int port = port_base + i;
       int drive_status_port = drive_status_port_base + i;
       try {
-        receivers.push_back(
-          std::make_shared<RobotFeedbackReceiver>(
-            asio_ctx_.io_context, ip, port, drive_status_port, i));
+        // feedback は unicast の購読。bind するのはワイルドカード。駆動状態は従来どおり multicast
+        auto receiver = std::make_shared<RobotFeedbackReceiver>(
+          asio_ctx_.io_context, feedback_bind_address, ip, port, drive_status_port, i);
+        receivers.push_back(receiver);
+        subscriptions_.push_back(
+          {receiver,
+           subscribe_host.empty() ? std::format("{}.{}", cm4_ip_base, i + ip_offset)
+                                  : subscribe_host,
+           subscribe_port + subscribe_port_stride * i});
       } catch (const std::exception & e) {
         RCLCPP_WARN(
-          get_logger(), "Failed to listen on %s:%d (drive_status:%d) for robot %d: %s", ip.c_str(),
-          port, drive_status_port, i, e.what());
+          get_logger(), "Failed to listen on %s:%d (drive_status:%d) for robot %d: %s",
+          feedback_bind_address.c_str(), port, drive_status_port, i, e.what());
       }
     }
 
@@ -449,6 +490,13 @@ public:
     asio_ctx_.start();
 
     using std::chrono::operator""ms;
+
+    // 購読は TTL 付きのリース。受信者が止まれば CM4 側が自動で配信を止める。
+    // 1 s 周期で更新する（ttl_s の 1/3 以下）。初回はすぐ送る
+    sendSubscriptions(subscribe_ttl_s_);
+    subscribe_timer_ = rclcpp::create_timer(
+      this, get_clock(), std::chrono::milliseconds(subscribe_interval_ms),
+      [this]() { sendSubscriptions(subscribe_ttl_s_); });
 
     timer = rclcpp::create_timer(this, get_clock(), 10ms, [&]() {
       crane_msgs::msg::RobotFeedbackArray msg;
@@ -528,6 +576,10 @@ public:
   // 止めないと、破棄中の receivers の受信ハンドラが io スレッドで走りうる
   ~RobotReceiverNode()
   {
+    // 購読を即時解除して CM4 が TTL 切れまで送り続けないようにする（best effort）
+    sendSubscriptions(0);
+    std::this_thread::sleep_for(
+      std::chrono::milliseconds(50));  // post した送信を io スレッドに流させる
     asio_ctx_.work_guard.reset();
     asio_ctx_.io_context.stop();
     if (asio_ctx_.thread.joinable()) asio_ctx_.thread.join();
@@ -542,6 +594,22 @@ public:
   rclcpp::Publisher<crane_msgs::msg::RobotFeedbackArray>::SharedPtr publisher;
 
 private:
+  struct Subscription
+  {
+    std::shared_ptr<RobotFeedbackReceiver> receiver;
+    std::string host;
+    int port;
+  };
+
+  void sendSubscriptions(uint8_t ttl_s)
+  {
+    for (const auto & s : subscriptions_) s.receiver->subscribe(s.host, s.port, ttl_s);
+  }
+
+  std::vector<Subscription> subscriptions_;
+  uint8_t subscribe_ttl_s_ = 5;
+  rclcpp::TimerBase::SharedPtr subscribe_timer_;
+
   // 破棄は累計で数えているので、前回の警告以降に増えた分だけを機体ごとに通知する。
   // 累計をそのまま警告すると復旧後も出続け、他の機体の新しい異常を隠す
   void warnNewDiscards(Cm4DiagnosticsReceiver & receiver)
