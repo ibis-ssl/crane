@@ -52,8 +52,14 @@ for mode in 'sim up -d' 'sim --manual-tracker up -d' 'sim --minimal up -d' 'sim 
     [[ $(docker inspect -f '{{.State.Running}}' "$before") == true ]]
 done
 sed -i 's/^  # duck-tracker:/  duck-tracker:/' docker/dev/docker-compose.yaml
+# 同じ配信元でも、公開ポートを書き換えて既存録画を再作成してはいけない。
+if TRACKER_PORT=10010 bash scripts/docker-dev.sh sim up -d >out 2>&1; then exit 1; fi
+grep -q '自動停止はしません' out
+[[ $("${base[@]}" ps -q ssl-log-recorder) == "$before" ]]
+[[ $(docker inspect -f '{{.State.Running}}' "$before") == true ]]
+[[ ! -e docker/dev/.tracker-client ]] # 拒否後にViewerの設定も書き換えない。
 bash scripts/docker-dev.sh sim up -d --no-deps --force-recreate ssl-log-recorder
 after=$("${base[@]}" ps -q ssl-log-recorder)
 [[ -n $after && $after != "$before" ]]
 [[ $("${base[@]}" ps --services --status running) == ssl-log-recorder ]]
-echo 'Docker Engine: 5 通りの別構成への切替で稼働中コンテナを維持・同一選択の明示更新だけを実行'
+echo 'Docker Engine: 6 通りの別構成・別ポートへの切替で稼働中コンテナを維持・同一選択の明示更新だけを実行'

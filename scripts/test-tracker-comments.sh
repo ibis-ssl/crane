@@ -42,6 +42,34 @@ for er in 0 1; do for duck in 0 1; do
 done; done
 set_comments 1 0
 wrapped() { PATH="$work/stub:$PATH" bash scripts/docker-dev.sh "$@" >out 2>&1; }
+# 環境変数1つで全配信元とGC・録画を揃え、Viewerの通常ファイルや別モードは壊さない。
+set_comments 1 1
+for port in 10010 23500; do
+    for mode in sim real; do
+        TRACKER_PORT=$port bash scripts/docker-dev.sh "$mode" config --format json | sed -n '/^{/,$p' >selected.json
+        client=$(jq -er '.services["ssl-vision-client"].volumes[] | select(.target=="/config.json") | .source' selected.json)
+        [[ ! -e $client ]] # config だけでは新しい設定を書かない。
+        TRACKER_PORT=$port wrapped "$mode" up -d
+        jq -e --arg p "$port" --arg addr "224.5.23.2:$port" '
+            def opt($key): . as $cmd | $cmd[index($key)+1];
+            .services |
+            (.["autoref-erforce"].command | opt("--tracker-port") == $p) and
+            (.["duck-tracker"].environment | .Tracker__Profiles__sim__Publish__Port == $p and .Tracker__Profiles__default__Publish__Port == $p) and
+            (.["ssl-game-controller"].command | opt("-trackerAddress") == $addr) and
+            (.["ssl-log-recorder"].command | opt("-vision-tracker-address") == $addr)' selected.json >/dev/null
+        jq -en --argjson p "$port" --slurpfile cfg "$client" --slurpfile base "docker/dev/ssl-vision-client-config.$mode.json" \
+            '$base[0].trackedPort==11010 and $cfg[0]==($base[0] | .trackedPort=$p)' >/dev/null
+        # 2回目の起動でも利用者が保存した他のキーを失わない。
+        jq '.simAddress="local.operator.test"' "$client" >check.json && mv check.json "$client"
+        TRACKER_PORT=$port wrapped "$mode" up -d
+        jq -e '.simAddress=="local.operator.test"' "$client" >/dev/null
+    done
+done
+for port in 0 11019 65536 bad; do
+    if TRACKER_PORT=$port wrapped sim up -d; then exit 1; fi
+    grep -q 'TRACKER_PORT' out
+done
+set_comments 1 0
 if wrapped sim --tracker duck up -d; then exit 1; fi
 grep -q 'コメント' out
 # 起動／再開を伴う未対応コマンドは、稼働サービスがなくても Docker・ネットワーク準備の前で拒否する。
@@ -80,8 +108,10 @@ for state in 'sim sim:erforce' 'sim sim:manual' 'real real:erforce' 'sim sim:110
     grep -q '自動停止はしません' out
 done
 export TEST_ACTIVE_STATE='ssl-log-recorder|sim:11010:erforce'
+if TRACKER_PORT=10010 wrapped sim up -d; then exit 1; fi
+grep -q '自動停止はしません' out
 wrapped sim up --watch
 grep -Fq ' up --watch' out
 wrapped sim up -d --no-deps --force-recreate ssl-log-recorder
 grep -q ' up -d --no-deps --force-recreate ssl-log-recorder$' out
-echo 'コメント選択: 通常起動8構成・生Compose4構成、録画中の切替拒否と同一構成の明示更新を確認'
+echo 'コメント選択: 通常8構成・変更ポート4構成・生Compose4構成、録画中の切替拒否と同一構成の明示更新を確認'

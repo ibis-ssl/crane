@@ -120,14 +120,23 @@ esac
 
 compose=(docker compose -f "$COMPOSE_FILE")
 # 開発用Composeの公開トラッカーは sim・real とも同じ宛先。
-export TRACKER_PORT=11010
+export TRACKER_PORT="${TRACKER_PORT:-11010}"
+if ! [[ $TRACKER_PORT =~ ^[1-9][0-9]{0,4}$ ]] || ((TRACKER_PORT > 65535 || TRACKER_PORT == 11019)); then
+    echo "TRACKER_PORT は 1～65535 で指定してください（11019 は非公開の自動審判用）。" >&2
+    exit 2
+fi
 if [[ $MODE == "sim" ]]; then
     compose+=(--profile sim-erforce)
     export DUCK_TRACKER_PROFILE=sim
-    export CRANE_VISION_CLIENT_CONFIG=./ssl-vision-client-config.sim.json
 else
     export DUCK_TRACKER_PROFILE=default VISION_PORT=10006 REFEREE_PORT=10003
-    export CRANE_VISION_CLIENT_CONFIG=./ssl-vision-client-config.real.json
+fi
+
+# 既定以外は元のViewer設定に書き込まない。モードと公開ポートごとに設定を保存する。
+client_template="docker/dev/ssl-vision-client-config.${MODE}.json"
+export CRANE_VISION_CLIENT_CONFIG="./ssl-vision-client-config.${MODE}.json"
+if [[ $TRACKER_PORT != 11010 ]]; then
+    CRANE_VISION_CLIENT_CONFIG="./.tracker-client/${MODE}-${TRACKER_PORT}.json"
 fi
 
 # コメントで有効な配信元を Compose 自身に解決させる。起動の引数に選択状態を持たない。
@@ -211,6 +220,15 @@ up | run | start | restart | create | pull)
             echo "Duck をローカル版で起動するには DUCK_TRACKER_REVISION が必要です。" >&2
             exit 1
         fi
+    fi
+    ;;
+esac
+
+# config/ps/down 等の読み取り・停止や、録画保護で拒否した操作ではファイルを作らない。
+case "$COMPOSE_COMMAND" in
+up | run | create | start | restart)
+    if [[ $TRACKER_PORT != 11010 ]]; then
+        prepare_tracker_client "$client_template" "docker/dev/$CRANE_VISION_CLIENT_CONFIG" "$TRACKER_PORT"
     fi
     ;;
 esac

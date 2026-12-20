@@ -43,12 +43,14 @@ for sim in true false; do
     check "$public/*" sim:="$sim"
     check "$public/duck-crane" sim:="$sim" tracker_source:=duck
     check "$public/ER-FORCE" sim:="$sim" tracker_source:=erforce
+    TRACKER_PORT=10010
+    check "$TRACKER_PORT/duck-crane" sim:="$sim" tracker_source:=duck tracker_port:="$TRACKER_PORT"
     check '23500/*' sim:="$sim" tracker_source:=port tracker_port:=23500
     check '23500/duck-crane' sim:="$sim" tracker_source:=duck tracker_port:=23500
     check '23500/ER-FORCE' sim:="$sim" tracker_source:=erforce tracker_port:=23500
-    if ros2 launch crane_bringup "$entry" sim:="$sim" tracker_source:=typo >"$work/output" 2>&1; then exit 1; fi
+    if ros2 launch crane_bringup crane.launch.xml sim:="$sim" tracker_source:=typo >"$work/output" 2>&1; then exit 1; fi
     grep -q 'typo' "$work/output"
-    echo "ROS launch: sim=$simの7条件成功"
+    echo "ROS launch: sim=$simの8条件成功"
 done
 
 check '11010/duck-crane' sim:=true tracker_source:=duck planner:=visibility_graph record:=false team_color:=BLUE

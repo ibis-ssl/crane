@@ -28,11 +28,11 @@ services:
 | シミュレーション | `./scripts/docker-dev.sh sim up -d` |
 | 実機 | `./scripts/docker-dev.sh real up -d` |
 
-Duck だけをトラッカーとして選んだ場合も、ER-Force は自動審判のために起動します。公開ポートは **sim・real ともに 11010** です。AutoRef が伴って出す非公開の追跡だけは、公開ポートとは別の 11019 に送ります。
+Duck だけをトラッカーとして選んだ場合も、ER-Force は自動審判のために起動します。公開ポートの既定は **sim・real ともに 11010** です。[別の番号に変える場合](../../docs/network.md#併用中に-crane-の追跡元だけを選ぶ)は `TRACKER_PORT` を指定します。AutoRef が伴って出す非公開の追跡だけは、公開ポートとは別の 11019 に送ります。
 
 ### Crane が使う追跡元（1つだけ）
 
-併用時は Duck と ER-Force が同じ Vision から計算し、同じ公開ポート 11010に、それぞれの名前・UUID を付けて配信します。`ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=duck` なら Crane は Duck だけを使い、`tracker_source:=erforce` なら ER-Force だけを使います（実機は `sim:=false`）。SSL 公式ログには選択によらず両方が残ります。[配信先と実機の手順](../../docs/network.md#トラッカーの選択と録画)
+併用時は Duck と ER-Force が同じ Vision から計算し、同じ公開ポート（既定 11010）に、それぞれの名前・UUID を付けて配信します。`ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=duck` なら Crane は Duck だけを使い、`tracker_source:=erforce` なら ER-Force だけを使います（実機は `sim:=false`）。SSL 公式ログには選択によらず両方が残ります。[配信先と実機の手順](../../docs/network.md#トラッカーの選択と録画)
 
 ## SSLログレコーダーの更新と機体帰還の録画
 

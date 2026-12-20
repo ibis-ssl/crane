@@ -32,9 +32,9 @@ for probe in tracker_vision_probe tracker_log_probe; do
 done
 
 run_layout() {
-    local network=$1 mode=$2 er=$3 duck=$4 gc pid probe_pid client_status=0 port=11010
+    local network=$1 mode=$2 er=$3 duck=$4 gc pid probe_pid client_status=0 port=${TRACKER_PORT:-11010}
     local -a inside logs partial
-    local dir="$work/$network-$mode"
+    local dir="$work/$network-$mode-$port"
     mkdir "$dir"
     echo "=== $network / $mode : 公開 $port ==="
     awk -v er="$er" -v duck="$duck" '
@@ -42,6 +42,12 @@ run_layout() {
         /^    # - \*duck-tracking$/ {print "    " (duck ? "" : "# ") "- *duck-tracking"; next}
         {print}
     ' "$root/docker/dev/docker-compose.yaml" >docker/dev/docker-compose.yaml
+    if [[ $port != 11010 ]]; then
+        # config 自体には書き込みをさせず、通常起動が実際に使う設定準備を行う。
+        source scripts/dev-tracker-selection.sh
+        prepare_tracker_client "docker/dev/ssl-vision-client-config.$network.json" \
+            "docker/dev/.tracker-client/$network-$port.json" "$port"
+    fi
     bash scripts/docker-dev.sh "$network" config --format json | sed -n '/^{/,$p' >selected.json
     # 実際のimage、引数と環境を保ち、外部LAN/実機を使わず録画だけテスト専用ディレクトリに置く。
     # real の審判UDPは会場から10003に届く。隔離試験だけGCにその入力を供給させる。
@@ -70,20 +76,21 @@ run_layout() {
         sleep 1
     done
     jq -e --argjson p "$port" '.trackedPort == $p' client.json >/dev/null
-    "${inside[@]}" "$work/tracker_vision_probe" "$mode" "$network" &
+    "${inside[@]}" "$work/tracker_vision_probe" "$mode" "$network" "$port" &
     probe_pid=$!
     # UIと同じ読み取り専用WebSocketで、実クライアントが受信した名前・UUIDを確認する。
     "${inside[@]}" timeout 45 node --experimental-websocket -e '
         const expected = {duck:["duck-crane"], erforce:["ER-FORCE"], both:["ER-FORCE","duck-crane"]}[process.argv[1]];
+        const port = Number(process.argv[2]), other = port === 10010 ? 11010 : 10010;
         let received = false, monitored = false;
         const done = () => { if (received && monitored) process.exit(0); };
         const ports = new WebSocket("ws://127.0.0.1:8082/api/port-status");
         ports.onmessage = ({data}) => {
             const tracker = JSON.parse(data).tracker;
-            if (tracker.find(s => s.port === 10010)?.active) process.exit(1);
-            if (tracker.some(s => s.port === 11010 && s.active) &&
-                tracker.some(s => s.port === 10010 && !s.active)) {
-                if (!monitored) console.log("Vision Client standard ports: 11010 active; 10010 inactive");
+            if (tracker.find(s => s.port === other)?.active) process.exit(1);
+            if (tracker.some(s => s.port === port && s.active) &&
+                tracker.some(s => s.port === other && !s.active)) {
+                if (!monitored) console.log("Vision Client standard ports:", port, "active;", other, "inactive");
                 monitored = true; done();
             }
         };
@@ -96,7 +103,7 @@ run_layout() {
             if (names.join() === expected.join()) { console.log("Vision Client:", sources); received = true; done(); }
         };
         ws.onerror = () => process.exit(1);
-    ' "$mode" || client_status=$?
+    ' "$mode" "$port" || client_status=$?
     wait "$probe_pid"
     ((client_status == 0))
     for _ in {1..30}; do
@@ -112,7 +119,7 @@ run_layout() {
     logs=("$dir"/*.log.gz)
     partial=("$dir"/*.partial)
     [[ ${#logs[@]} == 1 && ${#partial[@]} == 0 ]]
-    if [[ $mode == both && $network == sim ]]; then
+    if [[ $mode == both && $network == sim && $port == 11010 ]]; then
         gzip -dc -- "${logs[0]}" | "$work/tracker_log_probe" both "$work"
     else
         gzip -dc -- "${logs[0]}" | "$work/tracker_log_probe" "$mode"
@@ -154,3 +161,6 @@ run_layout sim erforce 1 0
 run_layout real both 1 1
 run_layout real duck 0 1
 run_layout real erforce 1 0
+# 同じ開発用Composeのポート設定を変更し、実イメージ・完成ログを再確認する。
+TRACKER_PORT=10010 run_layout sim both 1 1
+TRACKER_PORT=10010 run_layout real both 1 1

@@ -76,7 +76,7 @@ services:
 | シミュレーション | `./scripts/docker-dev.sh sim up -d` |
 | 実機 | `./scripts/docker-dev.sh real up -d` |
 
-併用時は、Duck と ER-Force が同じ生 Vision を受け、両方とも `224.5.23.2` の同じポート（**sim・real 共通: 11010**）に追跡結果を配信します。Crane、Game Controller、SSL レコーダー、Vision Client はこの公開ポートを受信します。パケット内の `uuid` と `source_name` で配信元を判別できます。SSL レコーダーはパケットを選別せず、**両方の結果を1つの公式ログにそのまま記録**します。
+併用時は、Duck と ER-Force が同じ生 Vision を受け、両方とも `224.5.23.2` の同じポート（**既定は sim・real ともに 11010**）に追跡結果を配信します。Crane、Game Controller、SSL レコーダー、Vision Client はこの公開ポートを受信します。パケット内の `uuid` と `source_name` で配信元を判別できます。SSL レコーダーはパケットを選別せず、**両方の結果を1つの公式ログにそのまま記録**します。
 
 **Duck だけをトラッカーとして選んだ場合も、ER-Force は自動審判のために起動します。**反則判定は Game Controller に送ります。ER-Force の行が無効な場合（Duck だけ、またはどちらも選ばない場合）は、sim・real ともに AutoRef の非公開追跡だけを `11019` に送ります。AutoRef 自体の計算は止めず、選んでいない出力を公開ポートに混ぜないためです。表は開発用の `docker-dev.sh` に限った値で、外部から配信されるトラッカーや単体ノードの既定ポートは変更しません。実機とシミュレーションでネットワークの設定も切り替えるため、生の `docker compose up` で代用しません。
 
@@ -98,7 +98,7 @@ ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=duck
 ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=erforce
 ```
 
-| `tracker_source` | 受信ポート（sim・real共通） | 受け付ける `source_name` |
+| `tracker_source` | 既定の受信ポート（sim・real共通） | 受け付ける `source_name` |
 |---|---:|---|
 | `duck` | 11010 | `duck-crane` |
 | `erforce` | 11010 | `ER-FORCE` |
@@ -109,9 +109,17 @@ ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=erforce
 - どちらの設定でも、選択元が途絶えても自動で乗り換えません。選択元の再起動で UUID が変わったら Crane も再起動してください。
 - 同じ名前・同じ UUID の送信元同士は区別できません。同じ設定の Duck を同じ宛先に重ねて起動しないでください。
 
-通常の構成では `tracker_port` の指定は不要です。標準と異なる宛先で動かす場合だけ、`tracker_port:=番号` で Crane の受信ポートを上書きします。
+通常の構成では `tracker_port` の指定は不要です。**公開ポートを変える場合だけ**、録画を終了して同じモードで `down` してから、次のように番号を1か所で設定します（実機は `real` と `sim:=false`）。
 
-Vision Client は 11010 の受信がある間はそのポートを使います。11010 が途絶え、別の送信元の 10010 だけが流れている場合は、Viewer 標準の自動選択で 10010 に切り替わることがあります。開発用 Compose のトラッカーは 10010 に配信しません。この表示側の選択は Crane や SSL ログを変えません。
+```bash
+export TRACKER_PORT=10010
+./scripts/docker-dev.sh sim up -d
+ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=duck tracker_port:="$TRACKER_PORT"
+```
+
+Duck、ER-Force の公開出力、Game Controller、SSL レコーダーは同じ値を使います。Crane を別のシェルから起動する場合も同じ値を渡します。Vision Client は初回起動時にモード・ポート別の設定を作り、他の設定はそのまま引き継ぎます（既定以外の初回のみ `jq` が必要）。`11019` は非公開の自動審判用なので選べません。既定に戻すには `down` 後に `unset TRACKER_PORT` して通常どおり起動します。
+
+現行の Vision Client の画面で選択・自動監視できるのは `11010` と `10010` です。選択中のポートに受信があれば両方が流れていても切り替えません。選択中の受信が途絶え、もう一方だけが流れると、そちらを選んで保存します。元の配信が戻っても現在の配信が続く間は戻りません。戻す場合は設定の Tracker で元の番号を選び、**Save** します。それ以外のポートは設定ファイルから受信できても画面の監視・選択の対象外です。Viewer の選択は Crane や SSL ログを変えません。
 
 この指定で変わるのは Crane の `/world_model` だけです。Game Controller は未指定なら先着した1系統を使い、約1秒受信が途絶えれば残った配信元へ切り替えます。GC の使用元と Vision Client の表示元はそれぞれ別に選べます。Crane の選択によらず SSL ログには公開した全配信元が残り、自動審判と ROS の録画設定も変わりません。
 
@@ -132,9 +140,9 @@ Compose の `ssl-log-recorder` は別の SSL ログです。`--minimal` では S
 ### 実機のネットワーク
 
 [実機へ切り替える](#実機へ切り替える)手順で `sim` を `real`、`sim:=true` を `sim:=false` に変更します。
-実機では Vision を 10006、追跡結果を `224.5.23.2:11010` で受けます。Duck、ER-Force、または両方のどれを選んでも、この公開先は変わりません。Vision Client の設定は `docker/dev/ssl-vision-client-config.sim.json` と `ssl-vision-client-config.real.json` に分けて保存します。既存の共有設定をカスタマイズしていた場合は、必要な値だけを使うモードのファイルへ移してください。
+実機の既定では Vision を 10006、追跡結果を `224.5.23.2:11010` で受けます。Duck、ER-Force、または両方のどれを選んでも、この既定の公開先は変わりません。Vision Client の設定は `docker/dev/ssl-vision-client-config.sim.json` と `ssl-vision-client-config.real.json` に分けて保存します。既存の共有設定をカスタマイズしていた場合は、必要な値だけを使うモードのファイルへ移してください。
 
-**専用 LAN で、11010 に起動対象以外のトラッカーが配信していないことを確認してから**、
+**専用 LAN で、使用する公開ポート（既定 11010）に起動対象以外のトラッカーが配信していないことを確認してから**、
 `./scripts/docker-dev.sh real up -d` で起動します。起動スクリプトは LAN 上の他の配信元を検出・停止しません。AutoRef は sim では 11003、real では 10003 の審判パケットの送信元へ TCP 10007 で接続します。非公開追跡の 11019 は別ポートであり、実機 LAN への送出自体を止めるものではありません。
 
 ### Duck イメージの選び方

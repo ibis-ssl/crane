@@ -157,10 +157,10 @@ struct Stream
 
 int main(int argc, char ** argv)
 {
-  if (argc != 3) return 2;
+  if (argc != 4) return 2;
   const std::string network = argv[2];
   if (network != "sim" && network != "real") return 2;
-  constexpr int public_port = 11010;
+  const int public_port = std::stoi(argv[3]);
   constexpr int internal_port = 11019;
   const std::string mode = argv[1];
   const int public_sources = mode == "duck" ? 1 : mode == "erforce" ? 2 : mode == "both" ? 3 : 0;

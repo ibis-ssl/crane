@@ -93,7 +93,7 @@ ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph r
 
 手動モードのシミュレーションではホストの Duck だけが `224.5.23.2:11010` に配信します。Crane は sim・real のどちらでもこの公開先を使うので、`tracker_port` の指定は不要です。Docker で両方の配信元を使う場合は、シミュレーションでも実機でも Compose の `*erforce-tracking` と `*duck-tracking` の両方を有効にします。起動は[接続先ごとの手順](network.md#compose-で配信元を選ぶ)に従ってください。Crane だけを `tracker_source:=duck` または `tracker_source:=erforce` で切り替える場合は、[併用時の起動手順とポート表](network.md#併用中に-crane-の追跡元だけを選ぶ)を使ってください。
 
-実機でソース版の Duck を使う場合は、専用 LAN で既存の `11010` の送信元が止まっていることを確認します。Vision と Referee は上の表の実機設定を使います。Duck の既定の出力ポートは `10010` なので、`Tracker__Profiles__default__Publish__Port` で `11010` を指定します。
+実機でソース版の Duck を使う場合は、専用 LAN で既存の `11010` の送信元が止まっていることを確認します。Vision と Referee は上の表の実機設定を使います。Duck の既定の出力ポートは `10010` なので、`Tracker__Profiles__default__Publish__Port` で `11010` を指定します。開発用の公開ポートを変更したときは、ホストの Duck にもその番号を渡してください（sim は `Tracker__Profiles__sim__Publish__Port`、real は `Tracker__Profiles__default__Publish__Port`）。[ポート変更の共通手順](network.md#併用中に-crane-の追跡元だけを選ぶ)
 
 ```bash
 cd ~/Duck
