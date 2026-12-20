@@ -13,6 +13,7 @@
 #include <robocup_ssl_msgs/ssl_vision_wrapper_tracked.pb.h>
 
 #include <Eigen/Dense>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <crane_comm/unicast.hpp>
@@ -25,6 +26,7 @@
 #include <crane_msgs/msg/robot_feedback_array.hpp>
 #include <crane_msgs/msg/robot_info.hpp>
 #include <crane_msgs/msg/world_model.hpp>
+#include <crane_world_model_publisher/robot_odom_fallback.hpp>
 #include <crane_world_model_publisher/vision_ball_velocity_estimator.hpp>
 #include <deque>
 #include <functional>
@@ -222,6 +224,17 @@ private:
   bool has_vision_updated_;
   int feedback_stale_timeout_ms_{100};
   double robot_vision_hold_sec_{0.15};
+  // 4WS（Atlas）でビジョンが robot_vision_hold_sec_ を超えて途切れたとき、feedback の odom 位置で
+  // 利用可能のままにする上限 [s]。0 以下で無効（既定）。
+  double robot_odom_fallback_sec_{0.0};
+  // odom 代用中のロボット（味方のみ）。切替・復帰のログと、復帰時の位置の飛びの算出に使う。
+  struct OdomFallbackState
+  {
+    bool active = false;
+    double last_x = 0.0;
+    double last_y = 0.0;
+  };
+  std::array<OdomFallbackState, 20> odom_fallback_state_{};
 
   // エラー継続時間を算出するためのトラッキング用構造体
   struct ErrorTracker
@@ -351,6 +364,14 @@ private:
   auto convertFieldGeometry(const robocup_ssl::SSL_GeometryData & ssl_geometry) -> void;
   auto loadFieldGeometryFromConfig(const std::string & config_path) -> bool;
   auto reportError(const std::string & error_message) -> void;
+
+  // ビジョンが途切れた味方 4WS ロボットの位置を feedback の odom で代用する
+  // （robot_odom_fallback_sec_ > 0 のときのみ）。
+  auto applyOdomFallback(
+    crane_msgs::msg::RobotInfo & robot, const crane_msgs::msg::RobotFeedback & feedback,
+    double feedback_age_ms, const rclcpp::Time & now) -> void;
+  // feedback が来なくなったとき、代用中ならログを出して代用状態を解除する。
+  auto endOdomFallbackIfActive(const crane_msgs::msg::RobotInfo & robot) -> void;
 
   auto mergeRobotInfo(
     const crane_msgs::msg::RobotInfo & vision_robot,

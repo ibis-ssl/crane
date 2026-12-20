@@ -53,6 +53,7 @@ WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
   use_udp_detection_ = crane::get_or_declare_parameter(node, "use_udp_detection", false);
   crane::get_or_declare_parameter(node, "feedback_stale_timeout_ms", feedback_stale_timeout_ms_);
   crane::get_or_declare_parameter(node, "robot_vision_hold_sec", robot_vision_hold_sec_);
+  crane::get_or_declare_parameter(node, "robot_odom_fallback_sec", robot_odom_fallback_sec_);
 
   // Initialize UDP receivers
 
@@ -484,6 +485,7 @@ crane_msgs::msg::WorldModel WorldModelDataProvider::getMsg()
   std::vector<crane_msgs::msg::RobotInfo> team_0_robots;
   std::vector<crane_msgs::msg::RobotInfo> team_1_robots;
 
+  const int our_team_index = (our_team_color_ == TeamColor::BLUE) ? 0 : 1;
   for (int team_idx = 0; team_idx < 2; ++team_idx) {
     auto vision_robots = robot_info_[team_idx];
 
@@ -494,6 +496,7 @@ crane_msgs::msg::WorldModel WorldModelDataProvider::getMsg()
         const auto feedback_age_ms =
           (current_time - rclcpp::Time(feedback.received_stamp)).seconds() * 1000.0;
         if (feedback_age_ms > static_cast<double>(feedback_stale_timeout_ms_)) {
+          if (team_idx == our_team_index) endOdomFallbackIfActive(robot);
           continue;
         }
 
@@ -538,6 +541,13 @@ crane_msgs::msg::WorldModel WorldModelDataProvider::getMsg()
 
         // visionデータとfeedbackデータを統合
         robot = mergeRobotInfo(robot, feedback_robot);
+
+        // ビジョンが途切れても、4WS は feedback の odom 位置で利用可能のままにする（味方のみ）
+        if (team_idx == our_team_index && robot.id < odom_fallback_state_.size()) {
+          applyOdomFallback(robot, feedback, feedback_age_ms, current_time);
+        }
+      } else if (team_idx == our_team_index) {
+        endOdomFallbackIfActive(robot);
       }
     }
 
@@ -610,6 +620,84 @@ auto WorldModelDataProvider::setVisualizationCallbacks(
 {
   geometry_visualization_callback_ = geometry_callback;
   referee_visualization_callback_ = referee_callback;
+}
+
+auto WorldModelDataProvider::applyOdomFallback(
+  crane_msgs::msg::RobotInfo & robot, const crane_msgs::msg::RobotFeedback & feedback,
+  double feedback_age_ms, const rclcpp::Time & now) -> void
+{
+  auto & state = odom_fallback_state_[robot.id];
+
+  // ビジョンが保持時間内に更新されている（または復帰した）ときは何もしない。復帰時はログだけ出す。
+  if (robot.available_vision) {
+    if (state.active) {
+      state.active = false;
+      RCLCPP_WARN_THROTTLE(
+        node.get_logger(), *node.get_clock(), 1000,
+        "ロボット%d: ビジョン復帰。odom 代用の最後の位置からの飛び=%.3f m", robot.id,
+        std::hypot(robot.vision.pose.x - state.last_x, robot.vision.pose.y - state.last_y));
+    }
+    return;
+  }
+
+  RobotOdomFallbackInput input;
+  input.is_4ws = feedback.machine_type == crane_msgs::msg::RobotFeedback::MACHINE_TYPE_4WS;
+  input.vision_age_sec = (now - rclcpp::Time(robot.vision.stamp)).seconds();
+  input.feedback_age_ms = feedback_age_ms;
+  input.feedback_stale_timeout_ms = static_cast<double>(feedback_stale_timeout_ms_);
+  if (feedback.odom.size() >= 2) {
+    input.odom_x = feedback.odom[0];
+    input.odom_y = feedback.odom[1];
+  }
+
+  if (!canUseOdomFallback(input, robot_odom_fallback_sec_)) {
+    if (state.active) {
+      state.active = false;
+      RCLCPP_WARN_THROTTLE(
+        node.get_logger(), *node.get_clock(), 1000,
+        "ロボット%d: odom 代用を終了（ビジョン途絶 %.3f s、odom 無効または上限超過）", robot.id,
+        input.vision_age_sec);
+    }
+    return;
+  }
+
+  // 位置だけを odom に置き換える。向きは最後のビジョン値のまま
+  // （feedback の yaw_angle はフィールド座標の向きではない）。
+  robot.vision.pose.x = input.odom_x;
+  robot.vision.pose.y = input.odom_y;
+  robot.pose.x = input.odom_x;
+  robot.pose.y = input.odom_y;
+  if (
+    feedback.odom_speed.size() >= 2 && std::isfinite(feedback.odom_speed[0]) &&
+    std::isfinite(feedback.odom_speed[1])) {
+    robot.velocity.x = feedback.odom_speed[0];
+    robot.velocity.y = feedback.odom_speed[1];
+    robot.velocity_norm = static_cast<float>(std::hypot(robot.velocity.x, robot.velocity.y));
+  }
+  robot.available_vision = true;
+  robot.available_tracker = true;
+
+  if (!state.active) {
+    state.active = true;
+    RCLCPP_WARN_THROTTLE(
+      node.get_logger(), *node.get_clock(), 1000,
+      "ロボット%d: ビジョン途絶 %.3f s。feedback の odom 位置(%.3f, %.3f)で代用を開始", robot.id,
+      input.vision_age_sec, input.odom_x, input.odom_y);
+  }
+  state.last_x = input.odom_x;
+  state.last_y = input.odom_y;
+}
+
+auto WorldModelDataProvider::endOdomFallbackIfActive(const crane_msgs::msg::RobotInfo & robot)
+  -> void
+{
+  if (robot.id >= odom_fallback_state_.size()) return;
+  auto & state = odom_fallback_state_[robot.id];
+  if (!state.active) return;
+  state.active = false;
+  RCLCPP_WARN_THROTTLE(
+    node.get_logger(), *node.get_clock(), 1000,
+    "ロボット%d: feedback が途絶えたため odom 代用を終了", robot.id);
 }
 
 auto WorldModelDataProvider::mergeRobotInfo(
