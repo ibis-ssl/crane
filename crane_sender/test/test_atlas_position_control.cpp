@@ -255,3 +255,68 @@ TEST(AtlasPositionControl, ReplanWithSameVertexCountRestartsFromFirstSegment)
   EXPECT_TRUE(out.used_path);
   EXPECT_NEAR(M_PI / 2.0, out.velocity_theta, 1e-6);  // 新経路の区間 0（+y）から追従する
 }
+
+TEST(AtlasPositionControl, PathFarFromPositionIsRejected)
+{
+  Controller c;
+  auto in = baseInput();
+  in.target = {0.2, 0.0};
+  in.path = straightPath();
+  in.position = {1.0, 0.6};  // 折れ線から 0.6 m（CM4 は 0.5 m 超で使わない）
+  EXPECT_FALSE(c.compute(in, Config{}).used_path);
+  in.position = {1.0, 0.4};
+  EXPECT_TRUE(c.compute(in, Config{}).used_path);
+}
+
+namespace
+{
+// 0,0 → 1,0（停止点、許容誤差 0）→ 1,1
+Path stopPointPath()
+{
+  Path p = cornerPath();
+  p.tolerances = {0.0, 0.0, 0.0};
+  return p;
+}
+}  // namespace
+
+TEST(AtlasPositionControl, StopPointIsNotPassedUntilStoppedThenProceeds)
+{
+  Controller c;
+  Config cfg;
+  auto in = baseInput();
+  in.path = stopPointPath();
+  double t = 0.0;
+  // 停止点の手前（5 cm 超）では、速度上限 0 のまま区間 0 にとどまる
+  in.position = {0.9, 0.0};
+  in.now_s = t;
+  auto out = c.compute(in, cfg);
+  EXPECT_TRUE(out.used_path);
+  EXPECT_NEAR(0.0, out.velocity_theta, 1e-9);
+  // 停止点の上に静止し、到着が成立した周期の次の周期で通過済みになり、区間 1（+y）へ進む
+  in.position = {1.0, 0.0};
+  for (int i = 0; i < 6; ++i) {
+    t += 0.02;
+    in.now_s = t;
+    out = c.compute(in, cfg);
+  }
+  EXPECT_TRUE(out.used_path);
+  EXPECT_GT(out.velocity_theta, 0.0);  // +y（π/2）へ向かう
+}
+
+TEST(AtlasPositionControl, StopPointNearTimeoutAlsoPasses)
+{
+  Controller c;
+  Config cfg;
+  auto in = baseInput();
+  in.path = stopPointPath();
+  in.position = {0.97, 0.0};  // 停止点の 3 cm 手前で止まる（到着許容 1 cm の外）
+  double t = 0.0;
+  Output out;
+  for (int i = 0; i < 40; ++i) {  // 0.8 秒
+    in.now_s = t;
+    out = c.compute(in, cfg);
+    t += 0.02;
+  }
+  EXPECT_TRUE(out.used_path);
+  EXPECT_GT(out.velocity_theta, 0.0);  // 近傍に 0.5 秒留まったので通過済み → 区間 1
+}

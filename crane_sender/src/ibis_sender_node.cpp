@@ -361,6 +361,8 @@ private:
     in.terminal_velocity = {pm.terminal_velocity_x, pm.terminal_velocity_y};
     in.terminal_speed = pm.speed_limit_at_target;
     in.linear_velocity_limit = packet.linear_velocity_limit;
+    in.now_s =
+      std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     const size_t n = std::min(pm.path_vertex_x.size(), pm.path_vertex_y.size());
     if (pm.path_valid && n >= 2 && n <= atlas_position_control::MAX_PATH_VERTICES) {
       in.path.valid = true;
