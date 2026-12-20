@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "crane_sender/atlas_pad_polar.hpp"
+#include "crane_sender/atlas_position_control.hpp"
 #include "crane_sender/latency_time.hpp"
 #include "crane_sender/robot_packet.h"
 
@@ -141,6 +142,12 @@ private:
   // 詳細は crane_sender/atlas_pad_polar.hpp と docs/network.md。
   std::array<bool, CommConfig::AI_CMD_V2_ROBOT_NUM> atlas_pad_polar_enabled_{};
   std::array<atlas_pad_polar::Controller, CommConfig::AI_CMD_V2_ROBOT_NUM> atlas_controllers_{};
+  // 位置指令（mode 4。visibility_graph）を極座標速度へ変換する機体ごとの状態。Atlas には CM4 の
+  // 位置制御が無いので、sender で代わりに行う（atlas_position_control.hpp）
+  std::array<atlas_position_control::Controller, CommConfig::AI_CMD_V2_ROBOT_NUM>
+    atlas_position_controllers_{};
+  // 経路頂点を追従に使うか。false なら基本指令（サブゴール＋終端速度）だけを使う
+  bool atlas_use_path_ = true;
   // PAD_POLAR 経路で送るモード。5 = Mode 5 A1（既定）、3 = Mode 3。
   // A1 の既定値は Orion_CM4 の参照 GUI（host/apps/main_network_gui.py）と同じ。
   int atlas_pad_polar_mode_ = 5;
@@ -188,6 +195,7 @@ public:
     crane::get_or_declare_parameter(
       this, "atlas_pad_polar.reversal_speed_mm_s", atlas_reversal_speed_mm_s_);
     crane::get_or_declare_parameter(this, "atlas_pad_polar.lookahead_ms", atlas_lookahead_ms_);
+    crane::get_or_declare_parameter(this, "atlas_pad_polar.use_path", atlas_use_path_);
     if (atlas_pad_polar_mode_ != 3 && atlas_pad_polar_mode_ != 5) {
       RCLCPP_ERROR(
         get_logger(), "atlas_pad_polar.mode=%d は未対応です（3 か 5）。5 を使います",
@@ -333,12 +341,46 @@ private:
     return static_cast<uint8_t>(std::lround(255.0 * std::clamp(value, 0.0, 1.0)));
   }
 
+  // 位置指令を、CM4 の位置制御と同じ式で極座標速度（フィールド座標）に変換する
+  atlas_position_control::Output computeAtlasPositionVelocity(
+    const crane_msgs::msg::RobotCommand & command, const RobotCommandV2 & packet)
+  {
+    const auto & pm = command.position_target_mode.front();
+    atlas_position_control::Config cfg;
+    cfg.kp = get_parameter("position_control.kp").as_double();
+    cfg.deceleration = get_parameter("position_control.deceleration").as_double();
+    cfg.tolerance = get_parameter("position_control.tolerance").as_double();
+    cfg.lateral_acceleration = get_parameter("position_control.lateral_acceleration").as_double();
+    cfg.path_deceleration = get_parameter("position_control.path_deceleration").as_double();
+    cfg.lookahead_distance = get_parameter("position_control.lookahead_distance").as_double();
+    cfg.use_path = atlas_use_path_;
+
+    atlas_position_control::Input in;
+    in.position = {command.current_pose.x, command.current_pose.y};
+    in.target = {pm.target_x, pm.target_y};
+    in.terminal_velocity = {pm.terminal_velocity_x, pm.terminal_velocity_y};
+    in.terminal_speed = pm.speed_limit_at_target;
+    in.linear_velocity_limit = packet.linear_velocity_limit;
+    const size_t n = std::min(pm.path_vertex_x.size(), pm.path_vertex_y.size());
+    if (pm.path_valid && n >= 2 && n <= atlas_position_control::MAX_PATH_VERTICES) {
+      in.path.valid = true;
+      in.path.end_speed = pm.path_end_speed;
+      in.path.generation = pm.path_generation;
+      for (size_t i = 0; i < n; ++i) {
+        in.path.vertices.push_back({pm.path_vertex_x[i], pm.path_vertex_y[i]});
+        in.path.tolerances.push_back(
+          i < pm.path_vertex_tolerance.size() ? pm.path_vertex_tolerance[i] : 0.0);
+      }
+    }
+    return atlas_position_controllers_[command.robot_id].compute(in, cfg);
+  }
+
   /**
    * @brief Atlas の PAD_POLAR 経路が有効な機体の指令を、手動操作の形式へ作り替える
    * @return PAD_POLAR 経路で送った（packet を上書きした）とき true
    */
   bool applyAtlasPadPolar(
-    RobotCommandV2 & packet, const crane_msgs::msg::RobotCommand & command, int robot_id,
+    RobotCommandV2 & packet, crane_msgs::msg::RobotCommand & command, int robot_id,
     atlas_pad_polar::Output & out)
   {
     if (!atlas_pad_polar_enabled_[robot_id]) {
@@ -356,6 +398,23 @@ private:
     if (in.velocity_mode) {
       in.velocity_r = command.polar_velocity_target_mode.front().target_velocity_r;
       in.velocity_theta = command.polar_velocity_target_mode.front().target_velocity_theta;
+    } else if (
+      command.control_mode == RobotCommand::POSITION_TARGET_MODE &&
+      !command.position_target_mode.empty()) {
+      // visibility_graph の位置指令。CM4 の位置制御に相当する計算をここで行い、速度指令にする
+      const auto pos = computeAtlasPositionVelocity(command, packet);
+      if (pos.valid) {
+        in.velocity_mode = true;
+        in.velocity_r = static_cast<float>(pos.velocity_r);
+        in.velocity_theta = static_cast<float>(pos.velocity_theta);
+      }
+      addOrUpdatePlanningFactor(
+        command, "SenderAtlasPosControl",
+        std::format(
+          "valid={} path={} at_target={} limit={:.2f} remaining={:.3f}", pos.valid ? 1 : 0,
+          pos.used_path ? 1 : 0, pos.at_target ? 1 : 0, pos.speed_limit, pos.remaining));
+    } else {
+      atlas_position_controllers_[robot_id].resetPath();
     }
     in.target_theta = command.target_theta;
     in.linear_velocity_limit = packet.linear_velocity_limit;

@@ -724,11 +724,54 @@ TEST_F(PadPolarTest, PositionCommandIsNeverSentAsPositionModeToAtlas)
   ASSERT_TRUE(sent.has_value());
   spinUntil([] { return false; }, 100ms);
   const auto wire = decodeDatagram(drainLast(rx1));
-  // 操作中の状態でも、位置指令は速度に変換できないので、停止付きの極座標（mode 5 A1）にする。
-  // mode 4 は送らない
+  // 初回は準備（停止付き）から始まる。位置指令でも mode 4 は送らず、極座標（mode 5 A1）にする
   EXPECT_EQ(FOUR_WHEEL_STEERING_TARGET_MODE, wire.control_mode);
   EXPECT_TRUE(wire.pad_polar);
   EXPECT_TRUE(wire.stop_emergency);
+}
+
+TEST_F(PadPolarTest, PositionCommandIsConvertedToVelocityOnceActive)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx1(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50991));
+  rx1.non_blocking(true);
+  startPadPolar({rclcpp::Parameter("atlas_pad_polar.robot_ids", std::vector<int64_t>{1})});
+
+  const auto step = [&](uint8_t drive_state) {
+    publishFeedback(RobotFeedback::MACHINE_TYPE_4WS, true, drive_state);
+    (void)drainLast(rx1);
+    auto cmd = padPolarCommand();
+    cmd.control_mode = RobotCommand::POSITION_TARGET_MODE;
+    cmd.position_target_mode.emplace_back();
+    cmd.position_target_mode.front().target_x = 0.2f;  // 現在位置 (0,0) から +x に 0.2 m
+    cmd.position_target_mode.front().target_y = 0.0f;
+    cmd.position_target_mode.front().path_valid = true;  // PAD_POLAR では経路ビットを立てない
+    // 経路は +y 向き。基本指令のサブゴール（+x）と向きが違うので、経路追従が効いているか区別できる
+    cmd.position_target_mode.front().path_vertex_x = {0.0f, 0.0f};
+    cmd.position_target_mode.front().path_vertex_y = {0.0f, 0.2f};
+    cmd.position_target_mode.front().path_vertex_tolerance = {0.0f, 0.0f};
+    RobotCommands msg;
+    msg.robot_commands = {cmd};
+    const auto sent = send(msg);
+    EXPECT_TRUE(sent.has_value());
+    spinUntil([] { return false; }, 30ms);
+    return std::make_pair(sent.value_or(RobotCommands{}), decodeDatagram(drainLast(rx1)));
+  };
+  (void)step(0);
+  (void)step(1);
+  auto [sent, wire] = step(2);
+  EXPECT_EQ(3, phaseOf(sent));
+  EXPECT_TRUE(wire.pad_polar);
+  EXPECT_FALSE(wire.stop_emergency);
+  EXPECT_FALSE(wire.path_valid);
+  EXPECT_EQ(FOUR_WHEEL_STEERING_TARGET_MODE, wire.control_mode);
+  // 経路追従が有効なので +y（π/2）へ向かう。基本指令なら +x（0）になる。yaw0（1.0 rad）を引く。
+  // 速度は kp(2.0)·0.2 = 0.4 m/s
+  EXPECT_NEAR(0.4f, wire.mode_args.four_wheel_steering_a1.polar.target_global_velocity_r, 0.02);
+  EXPECT_NEAR(
+    static_cast<float>(M_PI / 2.0) - 1.0f,
+    wire.mode_args.four_wheel_steering_a1.polar.target_global_velocity_theta, 0.02);
 }
 
 TEST_F(PadPolarTest, Mode5A1CarriesSpecFieldsWithGuiDefaults)

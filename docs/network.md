@@ -191,7 +191,7 @@ Atlas は通常の AI 走行（mode 4、AI 駆動許可）に未対応で、Main
   | `atlas_pad_polar.reversal_speed_mm_s` | 150 | 駆動反転を許す速度の上限（0〜500 mm/s） |
   | `atlas_pad_polar.lookahead_ms` | 20 | 並進方向の先読み（0〜80 ms） |
 
-- プランナーは `rvo2`（速度指令）にします。`visibility_graph` の位置指令（mode 4）は Atlas では速度に変換できないので、停止付きの指令になります。
+- プランナーは `rvo2`（速度指令）か `visibility_graph`（位置指令）を使えます。Atlas には CM4 の位置制御が無いので、`visibility_graph` の位置指令（mode 4）は sender が CM4 の [位置制御](https://github.com/ibis-ssl/Orion_CM4/blob/main/doc/position_control.md)と同じ式で極座標速度に変換します。実装は [atlas_position_control.hpp](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/include/crane_sender/atlas_position_control.hpp) です。ゲインは `position_control.*`（kp・deceleration・tolerance・lateral_acceleration・path_deceleration・lookahead_distance）を共用します。経路頂点が有効なら、[経路追従の候補](https://github.com/ibis-ssl/specs/blob/main/proposals/motion_control_packets.md#経路追従の候補)（検討中の手順）で目標点と速度上限を決めます。`atlas_pad_polar.use_path` を `false` にすると基本指令（サブゴールと終端速度）だけを使います（既定は `true`）。経路ビット（bit 6）は PAD_POLAR では送りません。入力が非有限などで変換できないときは、停止付きの指令になります。
 - 機体側の条件は次のとおりです。条件は crane から確認できず、満たさなければ走りません。
   - SW7 を 0〜2 にし、全輪を浮かせて固定する。
   - 操舵初期校正を済ませる。crane は校正指令（STEER_INIT）を送りません。校正が済むと、駆動状態通知の操舵範囲が全軸で有効になります。
