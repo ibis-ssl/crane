@@ -775,4 +775,22 @@ auto makePredictedRobotObstacle(
   return obstacle;
 }
 
+auto appendLookaheadVertices(
+  const VisibilityGraph & graph, std::vector<Point> & path, const std::vector<Point> & lookahead,
+  const std::vector<Obstacle> & obstacles, double min_segment) -> void
+{
+  if (path.size() < 2) {
+    return;
+  }
+  for (const auto & next : lookahead) {
+    if ((next - path.back()).norm() < min_segment) {
+      continue;
+    }
+    if (!graph.isPathVisible({path.back(), next}, obstacles)) {
+      break;
+    }
+    path.push_back(next);
+  }
+}
+
 }  // namespace crane::visibility_graph

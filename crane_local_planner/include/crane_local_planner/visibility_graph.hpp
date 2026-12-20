@@ -411,6 +411,23 @@ struct SubgoalChoice
   double lateral_acceleration, double corner_tolerance, double max_velocity) -> double;
 
 /**
+ * @brief 経路の末尾へ、目標の後に続く頂点（先読み）を足す
+ *
+ * 前の頂点との区間が min_segment 未満の点は足さずに読み飛ばす。前の頂点との見通しが
+ * 障害物で通らない点に当たったら、そこで打ち切る（障害物を避ける経路は組まない）。
+ * path が 2 頂点未満のときは何もしない。
+ *
+ * @param graph 見通し判定に使うグラフ
+ * @param path 経路（足す先。呼び出し側のコピーを渡す）
+ * @param lookahead 先読み頂点（順番どおり）
+ * @param obstacles 障害物
+ * @param min_segment 足してよい最小の区間長 [m]
+ */
+auto appendLookaheadVertices(
+  const VisibilityGraph & graph, std::vector<Point> & path, const std::vector<Point> & lookahead,
+  const std::vector<Obstacle> & obstacles, double min_segment) -> void;
+
+/**
  * @brief 予測されたロボットの障害物を作成する
  *
  * @param ego_velocity 自分の速度

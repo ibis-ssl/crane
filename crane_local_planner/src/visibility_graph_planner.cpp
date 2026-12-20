@@ -19,6 +19,9 @@ namespace crane
 {
 namespace
 {
+// 先読み頂点を経路へ足すときの最小区間長 [m]（経路パケットの 5 cm 未満の区間は無効になる）
+constexpr double kMinLookaheadSegment = 0.05;
+
 auto expandedPenaltyAreaForAvoidance(const Box & source, const Point & goal_center, double offset)
   -> Box
 {
@@ -321,7 +324,26 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
       planning_pos = extrapolated;
     }
   }
-  const auto path = selectPath(command.robot_id, current, planning_pos, goal, obstacles);
+  auto base_path = selectPath(command.robot_id, current, planning_pos, goal, obstacles);
+  // 経路追従パケットを送るときだけ、目標の後に続く頂点（先読み）を経路の末尾に足す。
+  // 入力側の path_vertex_x/y（path_valid=false）が先読み頂点。足すのは selectPath の戻り値の
+  // コピーだけで、path_states_ に保持された経路には連結しない（毎周期二重に連結されるのを避ける）
+  if (enable_path_packets_ && !input.path_valid) {
+    const size_t count = std::min(input.path_vertex_x.size(), input.path_vertex_y.size());
+    std::vector<Point> lookahead;
+    for (size_t i = 0; i < count; ++i) {
+      Point next(input.path_vertex_x[i], input.path_vertex_y[i]);
+      if (!command.local_planner_config.disable_field_boundary) {
+        next = clampPoint(
+          next, world_model->fieldSize().x() / 2.0 + field_boundary_offset_,
+          world_model->fieldSize().y() / 2.0 + field_boundary_offset_);
+      }
+      lookahead.push_back(next);
+    }
+    visibility_graph::appendLookaheadVertices(
+      visibility_graph_, base_path, lookahead, obstacles, kMinLookaheadSegment);
+  }
+  const auto path = std::move(base_path);
   const double remaining_distance = visibility_graph::pathLength(path);
 
   // 頂点切替・先読み用の経路は遅延外挿位置で刈り込んだものを使う
