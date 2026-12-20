@@ -171,7 +171,7 @@ Atlas は通常の AI 走行（mode 4、AI 駆動許可）に未対応で、Main
 
 ### 有効にする条件
 
-- `ibis_sender_node` のパラメータ `atlas_pad_polar.robot_ids`（機体番号の配列、既定は空）に、対象の機体を指定します。起動時にだけ読むので、稼働中の変更はできません。現行の `crane.launch.xml` は、このパラメータを渡す引数を持ちません。
+- `ibis_sender_node` のパラメータ `atlas_pad_polar.robot_ids`（機体番号の配列、既定は空）に、対象の機体を指定します。起動時にだけ読むので、稼働中の変更はできません。`crane.launch.xml` の引数 `atlas_pad_polar_robot_ids:="[0]"` で渡せます（既定 `[-1]` は対象なし）。位置指令の経路頂点を追従に使うかは、引数 `atlas_use_path`（既定 true）で切り替えます。
 - 対象でも、`/robot_feedback` で 4WS と判別できるまでは通常の送信経路のままです。Orion や機種不明の機体は、対象に指定しても通常経路です。
 - 送るモードは `atlas_pad_polar.mode`（5 が既定、3 も選べる）で決めます。Mode 5 A1 の次の値もパラメータで変えられます。既定は Orion_CM4 の参照 GUI と同じです。範囲外の値は仕様の範囲に丸めます。
 
@@ -186,6 +186,7 @@ Atlas は通常の AI 走行（mode 4、AI 駆動許可）に未対応で、Main
 - 機体側の条件は次のとおりです。条件は crane から確認できず、満たさなければ走りません。
   - SW7 を 0〜2 にし、全輪を浮かせて固定する。
   - 操舵初期校正を済ませる。crane は校正指令（STEER_INIT）を送りません。校正が済むと、駆動状態通知の操舵範囲が全軸で有効になります。
+    crane の起動し直しなどで指令が途切れると Main は待機に戻り、操舵範囲が無効になります（2026-12-20 に実機で確認）。そのたびに、再校正が必要です。
   - 非常停止を押せる状態にする。手順の正本は [4WS_MainFW の atlas_bringup.md](https://github.com/ibis-ssl/4WS_MainFW/blob/main/doc/atlas_bringup.md#j13で極座標手動操作)。
 
 ### 送る内容
