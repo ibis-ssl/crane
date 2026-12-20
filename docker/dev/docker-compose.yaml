@@ -26,7 +26,7 @@ x-standard-consumers: &standard-consumers
       - -visionAddress
       - 224.5.23.2:${VISION_PORT:-10020}
       - -trackerAddress
-      - 224.5.23.2:${TRACKER_PORT:-11011}
+      - 224.5.23.2:${TRACKER_PORT:-11010}
       - -publishAddress
       - 224.5.23.1:11003
       - -address
@@ -59,7 +59,7 @@ x-standard-consumers: &standard-consumers
       - -vision-address
       - "224.5.23.2:${VISION_PORT:-10020}"
       - -vision-tracker-address
-      - "224.5.23.2:${TRACKER_PORT:-11011}"
+      - "224.5.23.2:${TRACKER_PORT:-11010}"
       - -vision-legacy-enabled=false
       - "-feedback-config=${SSL_RECORDER_FEEDBACK_CONFIG:+/recorder/feedback.json}"
 
@@ -73,7 +73,7 @@ x-erforce-tracking: &erforce-tracking
       - --vision-port
       - "${VISION_PORT:-10020}"
       - --tracker-port
-      - "${TRACKER_PORT:-11011}"
+      - "${TRACKER_PORT:-11010}"
       - --gc-port
       - "${REFEREE_PORT:-11003}"
 
@@ -90,9 +90,9 @@ x-duck-tracking: &duck-tracking
       Tracker__SourceName: duck-crane
       Tracker__ActiveProfileName: ${DUCK_TRACKER_PROFILE:-sim}
       Tracker__Profiles__sim__Publish__MulticastAddress: 224.5.23.2
-      Tracker__Profiles__sim__Publish__Port: "${TRACKER_PORT:-11011}"
+      Tracker__Profiles__sim__Publish__Port: "${TRACKER_PORT:-11010}"
       Tracker__Profiles__default__Publish__MulticastAddress: 224.5.23.2
-      Tracker__Profiles__default__Publish__Port: "${TRACKER_PORT:-11011}"
+      Tracker__Profiles__default__Publish__Port: "${TRACKER_PORT:-11010}"
 
 services:
   # 起動したい各行をコメント解除する。2行とも有効にすれば両方、両方コメントなら配信元なし。
@@ -216,7 +216,7 @@ services:
   #     - --refereeAddress
   #     - 224.5.23.1:11003
   #     - --trackerAddress
-  #     - 224.5.23.2:${TRACKER_PORT:-11011}
+  #     - 224.5.23.2:${TRACKER_PORT:-11010}
   #   network_mode: host
 
   voicevox:
@@ -231,7 +231,7 @@ services:
   #
   # 位置制御ループは cm4-sim が閉じる。crane 本体は dev では docker ではなく
   # ホスト上で起動するので、あわせて次のように起動すること:
-  #   ros2 launch crane_bringup crane_dev.launch.xml sim:=true planner:=visibility_graph
+  #   ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph
   #
   # feedback は購読 unicast（specs/common/feedback_subscription.md）。crane は
   # sim:=true のとき cm4-sim の購読ポート 127.0.0.1:(12360+id) へ購読を送り、

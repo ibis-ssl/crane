@@ -60,7 +60,7 @@ limitations under the License.
   <let name="tracker_source_name" value="*"/>
   <let name="tracker_source_name" value="duck-crane" if="$(equals $(var tracker_source) duck)"/>
   <let name="tracker_source_name" value="ER-FORCE" if="$(equals $(var tracker_source) erforce)"/>
-  <arg name="tracker_port" default="11010" description="SSL-Tracker の受信ポート。開発環境は crane_dev.launch.xml でモード別に設定"/>
+  <arg name="tracker_port" default="11010" description="SSL-Tracker の受信ポート"/>
   <let name="ibis_target_address" value="127.0.0.1"/>
   <let name="ibis_target_port" value="12345"/>
   <!-- cm4_sim の機体別受信ポートの基準（機体 N は 12400 + N） -->

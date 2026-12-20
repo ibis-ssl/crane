@@ -32,9 +32,8 @@ for probe in tracker_vision_probe tracker_log_probe; do
 done
 
 run_layout() {
-    local network=$1 mode=$2 er=$3 duck=$4 gc pid probe_pid client_status=0 port=11011
+    local network=$1 mode=$2 er=$3 duck=$4 gc pid probe_pid client_status=0 port=11010
     local -a inside logs partial
-    if [[ $network == real ]]; then port=11010; fi
     local dir="$work/$network-$mode"
     mkdir "$dir"
     echo "=== $network / $mode : 公開 $port ==="
@@ -76,12 +75,25 @@ run_layout() {
     # UIと同じ読み取り専用WebSocketで、実クライアントが受信した名前・UUIDを確認する。
     "${inside[@]}" timeout 45 node --experimental-websocket -e '
         const expected = {duck:["duck-crane"], erforce:["ER-FORCE"], both:["ER-FORCE","duck-crane"]}[process.argv[1]];
+        let received = false, monitored = false;
+        const done = () => { if (received && monitored) process.exit(0); };
+        const ports = new WebSocket("ws://127.0.0.1:8082/api/port-status");
+        ports.onmessage = ({data}) => {
+            const tracker = JSON.parse(data).tracker;
+            if (tracker.find(s => s.port === 10010)?.active) process.exit(1);
+            if (tracker.some(s => s.port === 11010 && s.active) &&
+                tracker.some(s => s.port === 10010 && !s.active)) {
+                if (!monitored) console.log("Vision Client standard ports: 11010 active; 10010 inactive");
+                monitored = true; done();
+            }
+        };
+        ports.onerror = () => process.exit(1);
         const ws = new WebSocket("ws://127.0.0.1:8082/api/tracker/sources");
         ws.onmessage = ({data}) => {
             const sources = JSON.parse(data).tracker_sources;
             const names = Object.values(sources).sort();
             if (Object.keys(sources).includes("") || names.some(n => !expected.includes(n))) process.exit(1);
-            if (names.join() === expected.join()) { console.log("Vision Client:", sources); process.exit(0); }
+            if (names.join() === expected.join()) { console.log("Vision Client:", sources); received = true; done(); }
         };
         ws.onerror = () => process.exit(1);
     ' "$mode" || client_status=$?
@@ -118,9 +130,9 @@ check_gc_order() {
     [[ $pid -gt 1 ]]
     inside=(sudo nsenter --target "$pid" --net --)
     "${inside[@]}" ip route replace 224.0.0.0/4 dev eth0
-    # 先着だけ、両方、先着を止めて残りだけの順でsimの同じ11011へ再生する。
+    # 先着だけ、両方、先着を止めて残りだけの順でsimの同じ11010へ再生する。
     "${inside[@]}" bash -c '
-        send() { cat "$1.packet" >/dev/udp/224.5.23.2/11011; }
+        send() { cat "$1.packet" >/dev/udp/224.5.23.2/11010; }
         for _ in {1..45}; do send "$1"; sleep .05; done
         for _ in {1..25}; do send "$1"; send "$2"; sleep .05; done
         for _ in {1..55}; do send "$2"; sleep .05; done

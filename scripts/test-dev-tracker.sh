@@ -79,7 +79,7 @@ for mode in sim real; do
     ! grep -qx duck-tracker services || exit 1
     check_recorder_inputs "$compose" "$mode"
 done
-check_tracking sim 11011 11011
+check_tracking sim 11010 11010
 check_tracking real 11010 11010
 
 # local の版未指定で未選択の起動や停止まで拒否しない。実際に起動はしない。
@@ -146,7 +146,7 @@ select_duck() {
     fi
 }
 select_duck duck-tracking
-check_tracking sim 11011 11011
+check_tracking sim 11010 11010
 check_tracking real 11010 11010
 local_command sim down
 grep -q '^stub: .* down$' out
@@ -166,8 +166,7 @@ for mode in sim real; do
     grep -qx autoref-erforce services
     [[ $(grep -cx duck-tracker services) == 1 ]]
     resolved "$mode" duck-tracker >"resolved_${mode}"
-    public=11011
-    if [[ $mode == real ]]; then public=11010; fi
+    public=11010
     grep -Fq "Publish__Port: \"$public\"" "resolved_${mode}"
     grep -q 'image: ghcr.io/ibis-ssl/duck-tracker:main' "resolved_${mode}"
     grep -q 'pull_policy: always' "resolved_${mode}"
@@ -201,8 +200,7 @@ for selected in duck-tracking duck-only; do
             grep -qx autoref-erforce services
             resolved "$mode" autoref-erforce >private-ref
             grep -A1 -- '--tracker-port' private-ref | grep -Fq '"11019"'
-            public=11011
-            if [[ $mode == real ]]; then public=11010; fi
+            public=11010
             check_tracking "$mode" none "$public"
         fi
         if [[ $mode == sim ]]; then

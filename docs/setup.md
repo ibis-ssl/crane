@@ -28,11 +28,11 @@ colcon はリポジトリ内ではなく、`src/` のあるワークスペース
 cd ~/ibis_ws
 source /opt/ros/jazzy/setup.bash
 source install/local_setup.bash
-ros2 launch crane_bringup crane_dev.launch.xml sim:=true
+ros2 launch crane_bringup crane.launch.xml sim:=true
 ```
 
 実機では[ネットワーク切替](network.md#実機へ切り替える)と[試合チェック](match.md)を済ませ、`sim:=false` を指定します。送信形式は相手側に合わせて `packet_type` で選択します。
 
-起動引数・既定値は [開発環境の起動](../crane_bringup/launch/crane_dev.launch.xml)と[共通の起動設定](../crane_bringup/launch/crane.launch.xml)が正本です。`sim` によるポート切替と、起動ログの使用ポートを確認してください。
+起動引数・既定値は [crane.launch.xml](https://github.com/ibis-ssl/crane/blob/develop/crane_bringup/launch/crane.launch.xml) が正本です。`sim` によるポート切替と、起動ログの使用ポートを確認してください。
 
 変更後のビルド・テストは[開発手順](tools.md)、起動後の異常は[診断ガイド](diagnostics.md)を参照してください。

@@ -35,7 +35,7 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 
 | 通信 | 設定・実装 |
 |---|---|
-| Vision / Referee / Tracker、送信先の起動設定 | [開発環境](../crane_bringup/launch/crane_dev.launch.xml)／[共通設定](../crane_bringup/launch/crane.launch.xml) |
+| Vision / Referee / Tracker、送信先の起動設定 | [起動設定](../crane_bringup/launch/crane.launch.xml) |
 | ロボットへの送信形式・宛先 | [ibis_sender_node.cpp](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/src/ibis_sender_node.cpp) |
 | ロボットのフィードバック受信 | [crane_robot_receiver](https://github.com/ibis-ssl/crane/tree/develop/crane_robot_receiver) |
 | Docker側のサービス接続 | [開発環境のCompose](https://github.com/ibis-ssl/crane/blob/develop/docker/dev/docker-compose.yaml) |
@@ -62,12 +62,12 @@ services:
     - *standard-consumers  # GC と SSL ログのため、この行は残す
 ```
 
-| コメントを外す行 | Duck 出力 sim / real | ER-Force 公開出力 sim / real | SSL ログの追跡元 |
+| コメントを外す行 | Duck 出力 | ER-Force 公開出力 | SSL ログの追跡元 |
 |---|---|---|---|
-| `erforce-tracking` | なし | 11011 / 11010 | ER-Force |
-| `duck-tracking` | 11011 / 11010 | なし | Duck |
-| 両方 | 11011 / 11010 | 11011 / 11010 | Duck と ER-Force（1つの公式ログ） |
-| なし | なし | なし | sim は 11011、real は 11010 で待受（ローカル配信元なし） |
+| `erforce-tracking` | なし | 11010 | ER-Force |
+| `duck-tracking` | 11010 | なし | Duck |
+| 両方 | 11010 | 11010 | Duck と ER-Force（1つの公式ログ） |
+| なし | なし | なし | 11010 で待受（ローカル配信元なし） |
 
 **シミュレーションでも実機でも、追跡元は同じ Compose のコメントで選択します。** 保存したら、起動先に合う行だけを実行します。実機で Duck を起動する場合は、先に[専用 LAN の送信元を確認](#実機のネットワーク)してください。
 
@@ -76,9 +76,9 @@ services:
 | シミュレーション | `./scripts/docker-dev.sh sim up -d` |
 | 実機 | `./scripts/docker-dev.sh real up -d` |
 
-併用時は、Duck と ER-Force が同じ生 Vision を受け、両方とも `224.5.23.2` の同じポート（**sim: 11011、real: 11010**）に追跡結果を配信します。Crane、Game Controller、SSL レコーダー、Vision Client は起動モードに応じてこのポートを受信します。パケット内の `uuid` と `source_name` で配信元を判別できます。SSL レコーダーはパケットを選別せず、**両方の結果を1つの公式ログにそのまま記録**します。
+併用時は、Duck と ER-Force が同じ生 Vision を受け、両方とも `224.5.23.2` の同じポート（**sim・real 共通: 11010**）に追跡結果を配信します。Crane、Game Controller、SSL レコーダー、Vision Client はこの公開ポートを受信します。パケット内の `uuid` と `source_name` で配信元を判別できます。SSL レコーダーはパケットを選別せず、**両方の結果を1つの公式ログにそのまま記録**します。
 
-**Duck だけをトラッカーとして選んだ場合も、ER-Force は自動審判のために起動します。**反則判定は Game Controller に送ります。ER-Force の行が無効な場合（Duck だけ、またはどちらも選ばない場合）は、sim・real ともに AutoRef の非公開追跡だけを `11019` に送ります。AutoRef 自体の計算は止めず、選んでいない出力を公開ポートに混ぜないためです。表は `docker-dev.sh` を使った場合の値です。実機とシミュレーションでネットワークの設定も切り替えるため、生の `docker compose up` で代用しません。
+**Duck だけをトラッカーとして選んだ場合も、ER-Force は自動審判のために起動します。**反則判定は Game Controller に送ります。ER-Force の行が無効な場合（Duck だけ、またはどちらも選ばない場合）は、sim・real ともに AutoRef の非公開追跡だけを `11019` に送ります。AutoRef 自体の計算は止めず、選んでいない出力を公開ポートに混ぜないためです。表は開発用の `docker-dev.sh` に限った値で、外部から配信されるトラッカーや単体ノードの既定ポートは変更しません。実機とシミュレーションでネットワークの設定も切り替えるため、生の `docker compose up` で代用しません。
 
 運転中の構成を変える場合は、録画の区切りで、**今のコメントのまま** 起動時と同じモードで `./scripts/docker-dev.sh sim down` または `./scripts/docker-dev.sh real down` を実行して停止してから編集します。異なる選択の配信元・GC・SSL ログが動いていれば、新しい構成の起動は自動停止せずに中断します。別プロジェクト・別ホストの送信元は検出しません。Crane の受信元だけを変えるときは Compose の停止・編集は不要です。
 
@@ -90,19 +90,19 @@ services:
 
 ### 併用中に Crane の追跡元だけを選ぶ
 
-開発環境の起動ファイル `crane_dev.launch.xml` がモードに合うポートを指定します。Crane はそのポート上の名前から、世界モデルに使う追跡元を一つ選びます。次の **どちらか一方**を実行してください（実機は `sim:=false`）。切り替えるときは Crane だけを再起動します。
+開発用 Compose は sim・real ともに既存の `crane.launch.xml` の受信先（11010）に配信します。Crane は配信元の名前から、世界モデルに使う追跡元を一つ選びます。次の **どちらか一方**を実行してください（実機は `sim:=false`）。切り替えるときは Crane だけを再起動します。
 
 ```bash
-ros2 launch crane_bringup crane_dev.launch.xml sim:=true tracker_source:=duck
+ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=duck
 # または
-ros2 launch crane_bringup crane_dev.launch.xml sim:=true tracker_source:=erforce
+ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=erforce
 ```
 
-| `tracker_source` | sim の受信ポート | real の受信ポート | 受け付ける `source_name` |
-|---|---:|---:|---|
-| `duck` | 11011 | 11010 | `duck-crane` |
-| `erforce` | 11011 | 11010 | `ER-FORCE` |
-| `port`（省略時） | 11011 | 11010 | 最初の有効な配信元に固定。名前なしでも UUID があれば使用 |
+| `tracker_source` | 受信ポート（sim・real共通） | 受け付ける `source_name` |
+|---|---:|---|
+| `duck` | 11010 | `duck-crane` |
+| `erforce` | 11010 | `ER-FORCE` |
+| `port`（省略時） | 11010 | 最初の有効な配信元に固定。名前なしでも UUID があれば使用 |
 
 - **名前を指定した場合**：その名前の最初の UUID に固定します。同じ UUID であれば、後のフレームで名前が省略されても処理します。UUID が空のフレームは使いません。
 - **指定しない場合**：最初に届いた有効な1系統に固定します。どちらが先に届くかは保証しません。
@@ -110,6 +110,8 @@ ros2 launch crane_bringup crane_dev.launch.xml sim:=true tracker_source:=erforce
 - 同じ名前・同じ UUID の送信元同士は区別できません。同じ設定の Duck を同じ宛先に重ねて起動しないでください。
 
 通常の構成では `tracker_port` の指定は不要です。標準と異なる宛先で動かす場合だけ、`tracker_port:=番号` で Crane の受信ポートを上書きします。
+
+Vision Client は 11010 の受信がある間はそのポートを使います。11010 が途絶え、別の送信元の 10010 だけが流れている場合は、Viewer 標準の自動選択で 10010 に切り替わることがあります。開発用 Compose のトラッカーは 10010 に配信しません。この表示側の選択は Crane や SSL ログを変えません。
 
 この指定で変わるのは Crane の `/world_model` だけです。Game Controller は未指定なら先着した1系統を使い、約1秒受信が途絶えれば残った配信元へ切り替えます。GC の使用元と Vision Client の表示元はそれぞれ別に選べます。Crane の選択によらず SSL ログには公開した全配信元が残り、自動審判と ROS の録画設定も変わりません。
 
@@ -121,7 +123,7 @@ ros2 launch crane_bringup crane_dev.launch.xml sim:=true tracker_source:=erforce
 どの構成でも、Crane の起動時に `record:=true`（既定）または `record:=false` で切り替えます。
 
 ```bash
-ros2 launch crane_bringup crane_dev.launch.xml sim:=true planner:=visibility_graph record:=false
+ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph record:=false
 ```
 
 録画すると、起動したディレクトリの `rosbag2_…/` に `/world_model` などを含む `*.mcap.zstd` ができます。
@@ -162,11 +164,11 @@ Compose の `ssl-log-recorder` は別の SSL ログです。`--minimal` では S
 ```bash
 # シミュレーション（sim-erforce プロファイルで erforce-sim と cm4-sim が起動する）
 ./scripts/docker-dev.sh
-ros2 launch crane_bringup crane_dev.launch.xml sim:=true planner:=visibility_graph
+ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph
 
 # 実機
 ./scripts/docker-dev.sh real
-ros2 launch crane_bringup crane_dev.launch.xml sim:=false planner:=visibility_graph
+ros2 launch crane_bringup crane.launch.xml sim:=false planner:=visibility_graph
 ```
 
 `cm4-sim` が使う unicast のフィードバックポートは、観測のためでも別プロセスで bind しないでください。配送が片方に偏り、位置制御が効かなくなります。観測は再配信先の multicast で行います（理由は [シミュレーションの注意点](https://github.com/ibis-ssl/specs/blob/main/pc/simulation.md#ポート)）。

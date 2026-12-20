@@ -9,7 +9,6 @@ mkdir -p "$pkg" "$work/share/ament_index/resource_index/packages"
 : >"$work/share/ament_index/resource_index/packages/crane_bringup"
 export AMENT_PREFIX_PATH="$work:${AMENT_PREFIX_PATH:-}"
 file="$pkg/crane.launch.xml"
-cp "$root/crane_bringup/launch/crane_dev.launch.xml" "$pkg/"
 awk '{print} /<arg name="tracker_port"/ {found=1; exit} END {if (!found) exit 1}' \
     "$root/crane_bringup/launch/crane.launch.xml" >"$file"
 # 本番 XML にプロセス等が後から足された場合は、テストに混入する前に止める。
@@ -30,7 +29,7 @@ XML
 check() {
     local expected=$1
     shift
-    if ! ros2 launch crane_bringup "$entry" "$@" >"$work/output" 2>&1; then
+    if ! ros2 launch crane_bringup crane.launch.xml "$@" >"$work/output" 2>&1; then
         cat "$work/output"
         return 1
     fi
@@ -39,10 +38,8 @@ check() {
         return 1
     }
 }
-entry=crane_dev.launch.xml
 for sim in true false; do
     public=11010
-    if [[ $sim == true ]]; then public=11011; fi
     check "$public/*" sim:="$sim"
     check "$public/duck-crane" sim:="$sim" tracker_source:=duck
     check "$public/ER-FORCE" sim:="$sim" tracker_source:=erforce
@@ -54,14 +51,6 @@ for sim in true false; do
     echo "ROS launch: sim=$simの7条件成功"
 done
 
-check '11011/duck-crane' sim:=true tracker_source:=duck planner:=visibility_graph record:=false team_color:=BLUE
+check '11010/duck-crane' sim:=true tracker_source:=duck planner:=visibility_graph record:=false team_color:=BLUE
 grep -Fq 'CRANE_FORWARD_TEST=visibility_graph/false/BLUE' "$work/output"
-echo '開発起動から共通起動への planner/record/team_color 引き渡しを確認'
-
-# シナリオ、TIGERs、Duck AppHostは開発専用ではない共通の起動ファイルを使い続ける。
-entry=crane.launch.xml
-for sim in true false; do
-    check '11010/*' sim:="$sim"
-    check '23500/*' sim:="$sim" tracker_port:=23500
-done
-echo '共通起動の従来ポートと明示上書き: 4条件成功'
+echo '共通起動の planner/record/team_color 指定を確認'

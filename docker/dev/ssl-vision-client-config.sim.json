@@ -1,6 +1,6 @@
 {
   "visionPort": 10020,
-  "trackedPort": 11011,
+  "trackedPort": 11010,
   "refereePort": 11003,
   "simAddress": "127.0.0.1",
   "autoBallPlacementEnabled": true,

@@ -14,8 +14,8 @@ set_comments() {
 for er in 0 1; do for duck in 0 1; do
     set_comments "$er" "$duck"
     for mode in sim real; do
-        public=11011 vision=10020 referee=11003
-        if [[ $mode == real ]]; then public=11010 vision=10006 referee=10003; fi
+        public=11010 vision=10020 referee=11003
+        if [[ $mode == real ]]; then vision=10006 referee=10003; fi
         erport=11019
         if ((er)); then erport=$public; fi
         bash scripts/docker-dev.sh "$mode" config --format json | sed -n '/^{/,$p' >selected.json
@@ -71,15 +71,15 @@ grep -q '一時複製せず' out
 if wrapped sim up --scale autoref-erforce=2; then exit 1; fi
 grep -q '複数個' out
 # 選択の組合せが同じ旧ラベルの録画も、公開先が変わるので止めない。
-for state in 'sim sim:erforce' 'sim sim:manual' 'real real:erforce'; do
+for state in 'sim sim:erforce' 'sim sim:manual' 'real real:erforce' 'sim sim:11011:erforce' 'sim sim:11011:manual'; do
     read -r network old <<<"$state"
     export TEST_ACTIVE_STATE="ssl-log-recorder|$old"
     args=("$network")
-    if [[ $old == sim:manual ]]; then args+=(--manual-tracker); fi
+    if [[ $old == *:manual ]]; then args+=(--manual-tracker); fi
     if wrapped "${args[@]}" up -d; then exit 1; fi
     grep -q '自動停止はしません' out
 done
-export TEST_ACTIVE_STATE='ssl-log-recorder|sim:11011:erforce'
+export TEST_ACTIVE_STATE='ssl-log-recorder|sim:11010:erforce'
 wrapped sim up --watch
 grep -Fq ' up --watch' out
 wrapped sim up -d --no-deps --force-recreate ssl-log-recorder
