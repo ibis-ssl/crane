@@ -85,19 +85,6 @@ Vision は 10006、Crane の受信先はシミュレーションと同じ `224.5
 
 実機LANで Duck を追加する前に、配信してよいネットワークであることを確認してください。通常・最小・手動の起動モードは従来どおりです。
 
-### Duck イメージの選び方
-
-環境変数は `docker-dev.sh` を実行する端末で設定します。
-
-| 使いたい版 | 環境変数 | 取得方法 |
-|---|---|---|
-| ローカル版 | `DUCK_TRACKER_REVISION=<コミットID>` | 手元だけで探す（`never`） |
-| 最新版 | 両変数を解除 | `ghcr.io/ibis-ssl/duck-tracker:main` を毎回確認（`always`） |
-| 試験した版を固定 | `DUCK_TRACKER_IMAGE=ghcr.io/ibis-ssl/duck-tracker@sha256:…` | 手元になければ取得（`missing`） |
-
-`DUCK_TRACKER_IMAGE` は `DUCK_TRACKER_REVISION` より優先し、`local` を指定したときだけ版指定が必要です。
-公式の `:main` 以外の明示タグは `missing` です。
-
 ## ロボット側の位置制御
 
 位置制御ループはシステム全体で 1 つだけで、ロボットの CM4（シミュレーションでは `cm4-sim`）が閉じます。Crane 側に位置制御ループを作らないでください。Crane は位置指令を送るだけなので、無線区間は制御ループの外側に出ます。制御則と既定値は [CM4 の位置制御](https://github.com/ibis-ssl/Orion_CM4/blob/main/doc/position_control.md) を参照してください。

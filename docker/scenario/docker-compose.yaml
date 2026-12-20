@@ -33,15 +33,13 @@ services:
   # simulator-cli へ渡す。mode 3 を受けた場合は位置制御せずそのまま転送する。
   #
   # --feedback-port-base は simulator-cli の --ibis-feedback-port-base と揃える。
-  # これは cm4-sim が simulator-cli からの unicast を受ける「入力側」で、
-  # multicast 再配信先 224.5.20.(100+id):50100+id とは独立している。
-  # crane_robot_receiver の受信ポート（パラメータ、既定 50100+id）と揃えるため再配信側は既定のままにすること。
+  # 購読した受信者には購読パケットの送信元へ個別に unicast で返す。
   #
   # イメージは commit SHA で固定する。latest に追従させると Orion_CM4 側の push だけで
   # crane の CI が壊れ、crane のリグレッションに見えてしまう。
   # 更新するときは CM4_SIM_TAG で試したうえでこの既定値を上げる。
   cm4-sim:
-    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-cb33cccad854efe522dc6496f834dfa8ce8e8b4d}
+    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-5bd75c01a3bdb1aeacdf6a7e76524c623d841ba6}
     container_name: cm4-sim
     network_mode: host
     entrypoint: ["tini", "--"]

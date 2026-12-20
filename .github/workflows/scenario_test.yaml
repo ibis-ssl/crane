@@ -220,8 +220,6 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Prepare SSL log recorder
-        env:
-          SSL_LOG_RECORDER_IMAGE: ${{ vars.SSL_LOG_RECORDER_IMAGE }}
         run: bash scripts/scenario_test/prepare_recorder.sh "$RUNNER_TEMP/ssl-log-recorder"
 
       - name: Start Docker Compose services
@@ -257,6 +255,8 @@ jobs:
 
       - name: Run pytest
         id: pytest
+        env:
+          SSL_LOG_RECORDER_FEEDBACK_ENABLED: "false"
         run: |
           source env/bin/activate
           pytest scenario_test/${{ matrix.env.TEST }}.py --vision_port=10020 --referee_port=11003 --logging \

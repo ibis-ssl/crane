@@ -29,12 +29,6 @@ echo ""
 
 cd "${COMPOSE_DIR}"
 export CRANE_TAG
-docker compose pull ssl-log-recorder
-recorder_image=$(docker compose config --images ssl-log-recorder)
-if ! docker image inspect "$recorder_image" >/dev/null; then
-    echo "SSLレコーダーのイメージがローカルにありません: $recorder_image" >&2
-    exit 1
-fi
 
 # 既存のコンテナをクリーンアップ
 echo "既存のコンテナをクリーンアップ中..."
@@ -56,8 +50,7 @@ echo ""
 
 # Docker Composeサービスを起動
 echo "Docker Composeサービスを起動中..."
-# レコーダーは試合の片付け前に取得済み。ここでは他のサービスの取得設定を変えない。
-SSL_LOG_RECORDER_PULL_POLICY=never docker compose up -d
+docker compose up -d
 
 echo "✓ サービスを起動しました"
 echo ""

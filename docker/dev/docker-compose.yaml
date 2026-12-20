@@ -27,8 +27,8 @@ x-erforce-tracking: &erforce-tracking
     network_mode: host
 
   ssl-log-recorder:
-    image: ${SSL_LOG_RECORDER_IMAGE:-ghcr.io/ibis-ssl/ssl-log-recorder:latest}
-    pull_policy: ${SSL_LOG_RECORDER_PULL_POLICY:-always}
+    image: ghcr.io/ibis-ssl/ssl-log-recorder:latest
+    pull_policy: always
     container_name: crane-ssl-log-recorder
     network_mode: host
     restart: "no"
@@ -37,11 +37,13 @@ x-erforce-tracking: &erforce-tracking
     volumes:
       - ../../:/logs
       - type: bind
-        source: ${SSL_RECORDER_FEEDBACK_CONFIG:-../config/ssl-recorder-feedback.example.json}
+        source: ../config/ssl-recorder-feedback.${CRANE_RECORDER_MODE:-sim}.json
         target: /recorder/feedback.json
         read_only: true
         bind:
           create_host_path: false
+    environment:
+      SSL_LOG_RECORDER_FEEDBACK_ENABLED: "${SSL_LOG_RECORDER_FEEDBACK_ENABLED:-true}"
     working_dir: /logs
     command:
       - -referee-address
@@ -51,13 +53,13 @@ x-erforce-tracking: &erforce-tracking
       - -vision-tracker-address
       - "224.5.23.2:${TRACKER_PORT:-11010}"
       - -vision-legacy-enabled=false
-      - "-feedback-config=${SSL_RECORDER_FEEDBACK_CONFIG:+/recorder/feedback.json}"
+      - "-feedback-config=/recorder/feedback.json"
 
 # Duck と ER-Force は同じ宛先に配信する。
 x-duck-tracking: &duck-tracking
   duck-tracker:
-    image: ${DUCK_TRACKER_IMAGE:-ghcr.io/ibis-ssl/duck-tracker:main}
-    pull_policy: ${DUCK_TRACKER_PULL_POLICY:-always}
+    image: ghcr.io/ibis-ssl/duck-tracker:main
+    pull_policy: always
     container_name: crane-duck-tracker
     network_mode: host
     environment:
@@ -216,7 +218,7 @@ services:
   # イメージは docker/scenario/docker-compose.yaml と同じ commit SHA に固定する。
   # 詳細: framework/docs/robot-side-position-control.md
   cm4-sim:
-    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-cb33cccad854efe522dc6496f834dfa8ce8e8b4d}
+    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-5bd75c01a3bdb1aeacdf6a7e76524c623d841ba6}
     container_name: cm4-sim
     network_mode: host
     entrypoint: ["tini", "--"]
