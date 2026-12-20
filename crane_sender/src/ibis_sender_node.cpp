@@ -424,11 +424,36 @@ private:
     in.angular_velocity_limit = packet.angular_velocity_limit;
     in.yaw_valid = packet.is_vision_available;
     in.yaw = command.current_pose.theta;
+    // 停滞（操作中なのに動かない）の検出に使う実測の並進速さ。Vision が無効なら検出しない
+    const float measured_speed = std::hypot(command.current_velocity.x, command.current_velocity.y);
+    in.measured_speed_valid = packet.is_vision_available && std::isfinite(measured_speed);
+    in.measured_speed = measured_speed;
 
     out = atlas_controllers_[robot_id].update(in);
     if (!out.use_pad_polar) {
       return false;  // 4WS と判別できるまでは通常の経路
     }
+    if (out.stall_recovery) {
+      RCLCPP_WARN(
+        get_logger(),
+        "robot_id=%d: Atlas が操作中のまま動かないので、準備（停止付き指令）からやり直します "
+        "(指令 %.2f m/s、実測 %.3f m/s、累計 %u 回)",
+        robot_id, static_cast<double>(in.velocity_r), static_cast<double>(measured_speed),
+        out.stall_count);
+    }
+    // 実際に送る値を bag に残す（床座標の極座標速度は yaw0 を引いた後の値）。停滞の解析に使う
+    addOrUpdatePlanningFactor(
+      command, "SenderPadPolarWire",
+      std::format(
+        "stop={} r={:.3f} theta={:.3f} target_theta={:.3f} limit={:.2f} acc={:.2f}",
+        out.stop_emergency ? 1 : 0, out.velocity_r, out.velocity_theta, out.target_theta,
+        out.linear_velocity_limit, out.acceleration_limit));
+    addOrUpdatePlanningFactor(
+      command, "SenderPadPolarStall",
+      std::format(
+        "recovered={} count={} detecting_s={:.2f} measured={:.3f} measured_valid={}",
+        out.stall_recovery ? 1 : 0, out.stall_count, out.stall_s, measured_speed,
+        in.measured_speed_valid ? 1 : 0));
 
     // 仕様: PAD_POLAR の指令は Mode 3 で、FLAGS は PAD_POLAR・Vision 有効・STOP_EMERGENCY に限る。
     // キック・ドリブルは 0。bit 6・7（経路・連番）は 0。

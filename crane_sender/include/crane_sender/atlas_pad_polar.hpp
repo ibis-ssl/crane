@@ -54,6 +54,20 @@ constexpr double ENABLING_TIMEOUT_S = 0.5;
 // Main が本当に待機などへ移った場合は、有効な状態通知で分かるので、猶予なしで準備へ戻す。
 constexpr double ACTIVE_STATUS_INVALID_GRACE_S = 0.1;
 
+// 操作中（駆動状態 2）で指令が出ているのに機体が動かない状態（停滞）の検出と復帰。
+// 2026-12-20 の実機走行で、反転の後に、駆動状態は 2・Fault なし・指令ありのまま、全輪の電流と
+// 回転数が 0 になり、指令方向を変えても数秒〜118 秒動かない状態が 5 回あった。復帰は、Main が
+// 待機へ落ちて準備（停止付き指令）からやり直したときだった。そこで、この状態を検出したら
+// 自分から準備（STOP_EMERGENCY）へ戻して、Main の再発進待ちを解く。
+// 指令速度（制限後）がこの値以上のときだけ、停滞とみなす [m/s]
+constexpr double STALL_COMMAND_SPEED_MIN = 0.3;
+// 実測速度（Vision 由来）がこの値未満なら、動いていないとみなす [m/s]
+constexpr double STALL_MEASURED_SPEED_MAX = 0.05;
+// 上の 2 条件がこの時間続いたら復帰する。発進直後の加速と Vision の遅れ（約 0.1 s）より長くする
+constexpr double STALL_DETECT_S = 0.5;
+// 操作中に入ってからこの時間は数えない（入った直後は機体がまだ動き出していない）
+constexpr double STALL_SETTLE_S = 0.7;
+
 enum class Phase : uint8_t {
   kOff = 0,       // この機体では使わない（通常の送信経路）
   kPrepare = 1,   // STOP_EMERGENCY 付きの準備指令
@@ -90,6 +104,10 @@ struct Input
   // Vision の機体向き（フィールド座標、反時計回り正）。yaw0 の記録に使う
   bool yaw_valid = false;
   float yaw = 0.0f;
+
+  // Vision 由来の実測の並進速さ [m/s]。停滞の検出に使う。無効なら検出しない
+  bool measured_speed_valid = false;
+  float measured_speed = 0.0f;
 };
 
 struct Output
@@ -105,6 +123,12 @@ struct Output
   float acceleration_limit = ACCELERATION_LIMIT_MIN;
   float angular_velocity_limit = ANGULAR_VELOCITY_LIMIT_MIN;
   float yaw0 = 0.0f;
+  // この周期で停滞を検出し、準備へ戻した
+  bool stall_recovery = false;
+  // 停滞の検出を始めてからの経過 [s]（検出中でなければ 0）
+  double stall_s = 0.0;
+  // 停滞から復帰した累計回数
+  uint32_t stall_count = 0;
 };
 
 inline auto wrapAngle(float angle) -> float
@@ -173,6 +197,7 @@ public:
     }
     if (phase_ != Phase::kActive) {
       status_invalid_since_s_ = -1.0;
+      stall_since_s_ = -1.0;
     }
     if (go) {
       switch (phase_) {
@@ -187,6 +212,8 @@ public:
         case Phase::kEnabling:
           if (active) {
             phase_ = Phase::kActive;
+            active_since_s_ = in.now_s;
+            stall_since_s_ = -1.0;
           } else if (!ready || in.now_s - enabling_since_s_ > ENABLING_TIMEOUT_S) {
             phase_ = Phase::kPrepare;
           }
@@ -205,6 +232,9 @@ public:
           } else {
             phase_ = Phase::kPrepare;  // 有効な通知で、操作中でないと分かった
           }
+          if (phase_ == Phase::kActive) {
+            checkStall(in, out);
+          }
           break;
         case Phase::kOff:
           break;
@@ -213,6 +243,7 @@ public:
 
     out.phase = phase_;
     out.yaw0 = yaw0_;
+    out.stall_count = stall_count_;
     switch (phase_) {
       case Phase::kPrepare:
       case Phase::kOff:
@@ -235,16 +266,44 @@ public:
   {
     phase_ = Phase::kOff;
     has_last_update_ = false;
+    stall_since_s_ = -1.0;
   }
 
   [[nodiscard]] auto phase() const -> Phase { return phase_; }
 
 private:
+  // 操作中の停滞を見る。検出したら準備へ戻す（この周期から停止付き指令を送る）
+  void checkStall(const Input & in, Output & out)
+  {
+    const double command_speed = std::clamp(in.velocity_r, 0.0f, out.linear_velocity_limit);
+    const bool measured_ok = in.measured_speed_valid && std::isfinite(in.measured_speed);
+    const bool stalled =
+      measured_ok && std::isfinite(in.velocity_r) && command_speed >= STALL_COMMAND_SPEED_MIN &&
+      in.measured_speed < STALL_MEASURED_SPEED_MAX && in.now_s - active_since_s_ >= STALL_SETTLE_S;
+    if (!stalled) {
+      stall_since_s_ = -1.0;
+      return;
+    }
+    if (stall_since_s_ < 0.0) {
+      stall_since_s_ = in.now_s;
+    }
+    out.stall_s = in.now_s - stall_since_s_;
+    if (out.stall_s > STALL_DETECT_S) {
+      phase_ = Phase::kPrepare;
+      stall_since_s_ = -1.0;
+      ++stall_count_;
+      out.stall_recovery = true;
+    }
+  }
+
   Phase phase_ = Phase::kOff;
   bool has_last_update_ = false;
   double last_update_s_ = 0.0;
   double enabling_since_s_ = 0.0;
   double status_invalid_since_s_ = -1.0;  // 操作中に通知が無効になり始めた時刻
+  double active_since_s_ = 0.0;           // 操作中に入った時刻
+  double stall_since_s_ = -1.0;           // 停滞の条件が揃い始めた時刻
+  uint32_t stall_count_ = 0;
   float yaw0_ = 0.0f;
 };
 
