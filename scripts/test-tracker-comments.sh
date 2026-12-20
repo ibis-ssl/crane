@@ -74,7 +74,8 @@ grep -q '複数個' out
 for state in 'sim sim:erforce' 'sim sim:manual' 'real real:erforce'; do
     read -r network old <<<"$state"
     export TEST_ACTIVE_STATE="ssl-log-recorder|$old"
-    args=("$network"); if [[ $old == sim:manual ]]; then args+=(--manual-tracker); fi
+    args=("$network")
+    if [[ $old == sim:manual ]]; then args+=(--manual-tracker); fi
     if wrapped "${args[@]}" up -d; then exit 1; fi
     grep -q '自動停止はしません' out
 done

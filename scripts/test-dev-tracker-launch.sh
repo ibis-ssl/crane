@@ -33,7 +33,8 @@ check() {
     }
 }
 for sim in true false; do
-    public=11010; if [[ $sim == true ]]; then public=11011; fi
+    public=11010
+    if [[ $sim == true ]]; then public=11011; fi
     check "$public/*" sim:="$sim"
     check "$public/duck-crane" sim:="$sim" tracker_source:=duck
     check "$public/ER-FORCE" sim:="$sim" tracker_source:=erforce
