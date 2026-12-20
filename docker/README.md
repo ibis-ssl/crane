@@ -25,17 +25,3 @@
 | `ros2 launch crane_bringup crane.launch.xml`（`auto_restart.bash` を含む） | 起動しない。`record` は別の ROS bag (MCAP) の設定 | なし |
 
 ログ解析と動画生成のコマンドは既存ログを読むだけで、録画を始めません。
-
-### 起動設定の検証
-
-コンテナと実機を起動しない構成検査です。リポジトリルートで実行します。
-
-```bash
-bash scripts/test-dev-tracker.sh
-```
-
-シナリオの録画確認では、同じイメージから実行ファイルを取り出し、ループバックで録画して SIGINT で終了します。
-
-```bash
-bash scripts/test-scenario-recorder.sh
-```
