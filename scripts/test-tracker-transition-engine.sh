@@ -42,7 +42,8 @@ before=$("${base[@]}" ps -q ssl-log-recorder)
 for mode in 'sim up -d' 'sim --manual-tracker up -d' 'sim --minimal up -d' 'sim up -d --scale ssl-log-recorder=1' 'sim create'; do
     read -r -a args <<<"$mode"
     if bash scripts/docker-dev.sh "${args[@]}" >out 2>&1; then
-        echo "録画中に $mode を許可しました。"; exit 1
+        echo "録画中に $mode を許可しました。"
+        exit 1
     fi
     grep -q '自動停止はしません' out
     [[ $("${base[@]}" ps -q ssl-log-recorder) == "$before" ]]
