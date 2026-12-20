@@ -74,7 +74,7 @@ ros2 launch crane_bringup crane_dev.launch.xml sim:=true planner:=visibility_gra
 
 別のターミナルで同じ ROS 環境を読み込み、`ros2 topic echo /world_model` を実行します。`delay_checkpoints` の `tracker_udp_received` と `tracker_parsed` が更新されれば、Crane が Duck の追跡結果を受け取っています。フィールドに座標が出るだけでは Vision の代替表示と区別できません。更新されない場合は、Duck の起動ログと `sim` プロファイル、`sim ps` で表示される周辺サービスを先に確認します。
 
-終了時は Crane、Duck の順に Ctrl+C で止め、Crane のリポジトリで `./scripts/docker-dev.sh sim down` を実行します。
+終了時は Crane、Duck の順に Ctrl+C で止めます。手順1の周辺サービスは `up -d` で起動したため、録画はまだ続いています。Crane のリポジトリで `./scripts/docker-dev.sh sim down` を実行して録画を終了します。
 
 通常の Docker 起動で ER-Force と Duck を切り替える場合は、[`docker/dev/docker-compose.yaml` の `services` 先頭](../docker/dev/docker-compose.yaml)で、起動したいトラッカーの行だけコメントを外します。両方を有効にもできます。Duck だけをトラッカーとして選んだ場合も、通常の Docker 構成では ER-Force が自動審判のために起動します。[選択肢と配信先](network.md)を参照してください。手動モードでは、ホストの Duck を起動するためにこの切り替えは不要です。
 
