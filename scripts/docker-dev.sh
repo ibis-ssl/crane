@@ -95,11 +95,11 @@ detect_compose_command() {
         fi
 
         case "$arg" in
-        --file | -f | --project-name | -p | --profile | --project-directory | --env-file | --parallel | --progress | --ansi)
+        --file | -f | --project-name | -p | --profile | --project-directory | --workdir | --env-file | --parallel | --progress | --ansi)
             skip_next=true
             continue
             ;;
-        --file=* | --project-name=* | --profile=* | --project-directory=* | --env-file=* | --parallel=* | --progress=* | --ansi=*)
+        --file=* | --project-name=* | --profile=* | --project-directory=* | --workdir=* | --env-file=* | --parallel=* | --progress=* | --ansi=*)
             continue
             ;;
         --*)

@@ -96,7 +96,7 @@ grep -q '^stub: .* autoref-erforce' out
 
 # レコーダーだけが稼働中でも、別構成へ暗黙に切り替えたり、録画を再作成したりしない。
 for operation in '--manual-tracker up -d' '--manual-tracker -d' '--minimal up -d ssl-vision-client' \
-    'up -d --scale web-debugger=1' 'up -d --scale=web-debugger=1' 'run autoref-erforce' \
+    '--workdir . up -d' '--workdir=. up -d' 'up -d --scale web-debugger=1' 'up -d --scale=web-debugger=1' 'run autoref-erforce' \
     'create' 'start autoref-erforce' 'restart' 'unpause' 'watch' 'scale web-debugger=1'; do
     read -r -a args <<<"$operation"
     for service in ssl-log-recorder ssl-game-controller; do

@@ -84,7 +84,7 @@ ensure_tracker_transition() {
         if [[ $after_command == true && $COMPOSE_COMMAND == run ]]; then break; fi
         case "$arg" in
         "$COMPOSE_COMMAND") after_command=true ;;
-        -p | --project-name | --project-directory | --env-file | -f | --file)
+        -p | --project-name | --project-directory | --workdir | --env-file | -f | --file)
             if [[ $after_command == true ]]; then
                 echo "プロジェクト指定は Compose サブコマンドの前に置いてください。" >&2
                 return 2
@@ -93,7 +93,7 @@ ensure_tracker_transition() {
             project_args+=("$arg" "$1")
             shift
             ;;
-        -p?* | --project-name=* | --project-directory=* | --env-file=* | -f?* | --file=*)
+        -p?* | --project-name=* | --project-directory=* | --workdir=* | --env-file=* | -f?* | --file=*)
             if [[ $after_command == true ]]; then
                 echo "プロジェクト指定は Compose サブコマンドの前に置いてください。" >&2
                 return 2
