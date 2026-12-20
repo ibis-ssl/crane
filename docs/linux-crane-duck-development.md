@@ -75,7 +75,7 @@ ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph r
 
 終了時は Crane、Duck の順に Ctrl+C で止め、Crane のリポジトリで `./scripts/docker-dev.sh sim down` を実行します。
 
-通常の Docker 起動で ER-Force と Duck を切り替える場合は、[`docker/dev/docker-compose.yaml` の `services` 先頭](../docker/dev/docker-compose.yaml)で構成を1つ選びます。[選択肢と配信先](network.md)を参照してください。手動モードでは、ホストの Duck を起動するためにこの切り替えは不要です。
+通常の Docker 起動に Duck を追加する場合だけ、[開発用 Compose](../docker/dev/docker-compose.yaml) の Duck 行のコメントを外します。ER-Force の起動は変わりません。受信元は[トラッカーの選択と録画](network.md#トラッカーの選択と録画)を参照してください。手動モードではこの編集は不要です。
 
 ## 4. 実機に切り替える
 
