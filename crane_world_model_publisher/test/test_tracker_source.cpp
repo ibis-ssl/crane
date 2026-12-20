@@ -59,6 +59,7 @@ TEST_P(TrackerSourceTest, AcceptsOnlyTheSelectedFramesOnLoopback)
   rclcpp::Node node("test_tracker_source", options);
   crane::WorldModelDataProvider provider(node);
 
+  unsigned seq = 0;
   auto send = [&](const std::string & source, int id, const std::string & uuid) {
     robocup_ssl::TrackerWrapperPacket packet;
     packet.set_uuid(uuid);
@@ -66,8 +67,8 @@ TEST_P(TrackerSourceTest, AcceptsOnlyTheSelectedFramesOnLoopback)
       packet.set_source_name(source);
     }
     auto * frame = packet.mutable_tracked_frame();
-    frame->set_frame_number(id);
-    frame->set_timestamp(id);
+    frame->set_frame_number(++seq);
+    frame->set_timestamp(seq * 0.01);
     auto * robot = frame->add_robots();
     robot->mutable_robot_id()->set_team(robocup_ssl::BLUE);
     robot->mutable_robot_id()->set_id(id);
@@ -78,12 +79,15 @@ TEST_P(TrackerSourceTest, AcceptsOnlyTheSelectedFramesOnLoopback)
   };
 
   auto uuid = [](const std::string & source) { return "test-" + source; };
-  send("", 6, "");  // 無名かつ UUID なしは既定の受信元としても採用しない。
+  send(expected, 6, "");  // 名前だけでは送信元を識別できない。
   send(first, 0, uuid(first));
   send("duck-crane", 1, uuid("duck-crane"));
   send("ER-FORCE", 2, uuid("ER-FORCE"));
   send("", 3, uuid(""));
   send(expected, 5, "second-producer-with-the-same-name");
+  send("", 7, uuid(expected));  // 同じ UUID なら任意の名前を省略したフレームも同一送信元。
+  send(expected.empty() ? "later-announced" : expected, 8, uuid(expected));
+  send("conflicting-name", 9, uuid(expected));
   send(expected, 4, uuid(expected));
 
   const auto & blue = provider.getRobotInfo(0);
@@ -98,6 +102,9 @@ TEST_P(TrackerSourceTest, AcceptsOnlyTheSelectedFramesOnLoopback)
   EXPECT_EQ(blue.at(3).available_tracker, expected.empty());
   EXPECT_FALSE(blue.at(5).available_tracker);
   EXPECT_FALSE(blue.at(6).available_tracker);
+  EXPECT_TRUE(blue.at(7).available_tracker);
+  EXPECT_TRUE(blue.at(8).available_tracker);
+  EXPECT_FALSE(blue.at(9).available_tracker);
 }
 
 INSTANTIATE_TEST_SUITE_P(

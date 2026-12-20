@@ -104,11 +104,11 @@ ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=erforce
 | `erforce` | 11010 | 11010 | `ER-FORCE` |
 | `port`（省略時） | 11010 | 11010 | 最初の有効な配信元に固定。名前なしでも UUID があれば使用 |
 
-名前を指定すると、該当する最初の追跡フレームの UUID と名前を固定し、別の配信元を取り込みません。指定しない場合も最初の1系統だけを使い、どちらが先になるかは保証しません。選択した配信元が停止しても自動では乗り換えません。配信元の再起動で UUID が変わったときは Crane も再起動してください。
+名前を指定すると、該当する最初の追跡フレームの UUID に固定し、別の配信元を取り込みません。同じ UUID なら、その後のフレームで省略可能な名前がなくても処理します。UUID のないフレームは使いません。指定しない場合も最初の1系統だけを使い、どちらが先になるかは保証しません。選択した配信元が停止しても自動では乗り換えません。配信元の再起動で UUID が変わったときは Crane も再起動してください。
 
 `tracker_port:=番号` は受信ポートの上書きです。実機で **ER-Force だけ**を起動した場合にそのローカル出力を使うには、`tracker_source:=erforce tracker_port:=10010` と指定します。
 
-この指定で変わるのは Crane の `/world_model` だけです。Game Controller の使用元、Vision Client の表示元はそれぞれ別に選べます。Crane の選択によらず SSL ログには公開した全配信元が残り、自動審判と ROS の録画設定も変わりません。
+この指定で変わるのは Crane の `/world_model` だけです。Game Controller は未指定なら先着した1系統を使い、約1秒受信が途絶えれば残った配信元へ切り替えます。GC の使用元と Vision Client の表示元はそれぞれ別に選べます。Crane の選択によらず SSL ログには公開した全配信元が残り、自動審判と ROS の録画設定も変わりません。
 
 シミュレーションの Vision は `224.5.23.2:10020` です。受信は `/world_model` の `delay_checkpoints` で
 `tracker_udp_received` と `tracker_parsed` の更新を確認します。座標だけでは Vision による代替表示と区別できません。

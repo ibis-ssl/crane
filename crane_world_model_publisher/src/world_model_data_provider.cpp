@@ -346,17 +346,26 @@ auto WorldModelDataProvider::acceptsTracker(const robocup_ssl::TrackerWrapperPac
 {
   const auto & uuid = packet.uuid();
   const auto & name = packet.source_name();
-  if (config_.tracker_source_name != "*" && name != config_.tracker_source_name) {
+  if (uuid.empty()) {
     return false;
   }
-  if (uuid.empty() && name.empty()) {
-    return false;  // 共通ポートでは識別子のない送信元を区別できない。
-  }
   if (!active_tracker_source_) {
+    if (config_.tracker_source_name != "*" && name != config_.tracker_source_name) {
+      return false;
+    }
     active_tracker_source_.emplace(uuid, name);
     RCLCPP_INFO(node.get_logger(), "Tracker source: %s (UUID: %s)", name.c_str(), uuid.c_str());
+    return true;
   }
-  return active_tracker_source_->first == uuid && active_tracker_source_->second == name;
+  auto & [selected_uuid, selected_name] = *active_tracker_source_;
+  if (uuid != selected_uuid || (!selected_name.empty() && !name.empty() && name != selected_name)) {
+    return false;
+  }
+  // 公式プロトコルでは UUID が送信元の識別子で、source_name は毎パケット必須ではない。
+  if (selected_name.empty() && !name.empty()) {
+    selected_name = name;
+  }
+  return true;
 }
 
 auto WorldModelDataProvider::updateGeometryIfNeeded() -> void
