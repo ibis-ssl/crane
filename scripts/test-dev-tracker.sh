@@ -166,7 +166,8 @@ for mode in sim real; do
     grep -qx autoref-erforce services
     [[ $(grep -cx duck-tracker services) == 1 ]]
     resolved "$mode" duck-tracker >"resolved_${mode}"
-    public=11011; if [[ $mode == real ]]; then public=11010; fi
+    public=11011
+    if [[ $mode == real ]]; then public=11010; fi
     grep -Fq "Publish__Port: \"$public\"" "resolved_${mode}"
     grep -q 'image: ghcr.io/ibis-ssl/duck-tracker:main' "resolved_${mode}"
     grep -q 'pull_policy: always' "resolved_${mode}"
@@ -200,7 +201,8 @@ for selected in duck-tracking duck-only; do
             grep -qx autoref-erforce services
             resolved "$mode" autoref-erforce >private-ref
             grep -A1 -- '--tracker-port' private-ref | grep -Fq '"11019"'
-            public=11011; if [[ $mode == real ]]; then public=11010; fi
+            public=11011
+            if [[ $mode == real ]]; then public=11010; fi
             check_tracking "$mode" none "$public"
         fi
         if [[ $mode == sim ]]; then
