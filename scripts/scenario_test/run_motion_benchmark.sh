@@ -2,7 +2,7 @@
 # 走行制御ベンチマークの実行スクリプト
 # 使い方:
 #   ./scripts/scenario_test/run_motion_benchmark.sh --out /tmp/baseline.json
-#   RX_DELAY_MS=80 CM4_SIM_TAG=local ./scripts/scenario_test/run_motion_benchmark.sh --out /tmp/stage3_d80.json -- --config_version:=3
+#   RX_DELAY_MS=80 ./scripts/scenario_test/run_motion_benchmark.sh --out /tmp/stage3_d80.json -- --config_version:=3
 
 set -e
 
@@ -69,7 +69,6 @@ docker compose -f "${COMPOSE_FILE}" down --remove-orphans >/dev/null 2>&1 || tru
 RX_DELAY_MS="${RX_DELAY_MS:-0}" \
     RX_JITTER_MS="${RX_JITTER_MS:-0}" \
     RX_LOSS_RATE="${RX_LOSS_RATE:-0.0}" \
-    CM4_SIM_TAG="${CM4_SIM_TAG:-}" \
     CM4_EXTRA_ARGS="${CM4_EXTRA_ARGS:-}" \
     docker compose -f "${COMPOSE_FILE}" up -d erforce-sim cm4-sim autoref-tigers
 

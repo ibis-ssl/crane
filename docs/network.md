@@ -85,19 +85,6 @@ Vision は 10006、Crane の受信先はシミュレーションと同じ `224.5
 
 実機LANで Duck を追加する前に、配信してよいネットワークであることを確認してください。通常・最小・手動の起動モードは従来どおりです。
 
-### Duck イメージの選び方
-
-環境変数は `docker-dev.sh` を実行する端末で設定します。
-
-| 使いたい版 | 環境変数 | 取得方法 |
-|---|---|---|
-| ローカル版 | `DUCK_TRACKER_REVISION=<コミットID>` | 手元だけで探す（`never`） |
-| 最新版 | 両変数を解除 | `ghcr.io/ibis-ssl/duck-tracker:main` を毎回確認（`always`） |
-| 試験した版を固定 | `DUCK_TRACKER_IMAGE=ghcr.io/ibis-ssl/duck-tracker@sha256:…` | 手元になければ取得（`missing`） |
-
-`DUCK_TRACKER_IMAGE` は `DUCK_TRACKER_REVISION` より優先し、`local` を指定したときだけ版指定が必要です。
-公式の `:main` 以外の明示タグは `missing` です。
-
 ## ロボット側の位置制御
 
 位置制御ループはシステム全体で 1 つだけで、ロボットの CM4（シミュレーションでは `cm4-sim`）が閉じます。Crane 側に位置制御ループを作らないでください。Crane は位置指令を送るだけなので、無線区間は制御ループの外側に出ます。制御則と既定値は [CM4 の位置制御](https://github.com/ibis-ssl/Orion_CM4/blob/main/doc/position_control.md) を参照してください。
@@ -137,7 +124,7 @@ ros2 param set /ibis_sender position_control.kp 2.5
 ros2 param get /ibis_sender position_control.kp
 ```
 
-設定パケットの形式は crane と CM4 で完全一致を要求されます。形式を変えたときは、Orion_CM4 側でイメージを発行したあと、`docker/dev/docker-compose.yaml`、`docker/scenario/docker-compose.yaml`（`.local.yaml` を含む）、`docker/match-vs-tigers/docker-compose.yaml` の `CM4_SIM_TAG` 既定値を更新します。更新しないと `cm4-sim` がゲイン設定を全数拒否します（[Docker イメージ](https://github.com/ibis-ssl/specs/blob/main/pc/simulation.md#dockerイメージ)）。
+設定パケットの形式は crane と CM4 で完全一致を要求されます。形式を変えたときは、Orion_CM4 側でイメージを発行したあと、`docker/dev/docker-compose.yaml`、`docker/scenario/docker-compose.yaml`（`.local.yaml` を含む）、`docker/match-vs-tigers/docker-compose.yaml` の イメージの commit SHA を更新します。更新しないと `cm4-sim` がゲイン設定を全数拒否します（[Docker イメージ](https://github.com/ibis-ssl/specs/blob/main/pc/simulation.md#dockerイメージ)）。
 
 ### 送った値の記録
 
@@ -161,7 +148,7 @@ ros2 bag play --rate 10 <bag>
 
 ### 位置制御設定の版
 
-設定パケットは既定で version 2（28 バイト）を送ります。`position_control.config_version` を 3 にすると、`lateral_acceleration`・`path_deceleration`・`lookahead_distance` を足した 40 バイトを送ります。**全機の CM4 と `cm4-sim` が version 3 に対応してから切り替えてください。** 非対応の CM4 は version 3 を丸ごと拒否し、kp などの更新も反映されなくなります。`cm4-sim` は `CM4_SIM_TAG`（`docker/dev`・`docker/scenario`・`docker/match-vs-tigers` の compose）を version 3 対応のイメージへ更新してから切り替えます。追加項目が範囲外のときは送信せず、ログにエラーを出し、組み立てた設定を `sent=false` で記録します。`path_deceleration` は crane の計画減速度（launch の `planning_deceleration`）と同じ値を送り、`deceleration` とは別に管理します（[加減速の値の管理](https://github.com/ibis-ssl/specs/blob/main/common/motion_control.md#加減速の値の管理実装待ち)、[version 3](https://github.com/ibis-ssl/specs/blob/main/common/motion_control_packets.md#位置制御設定version-3)。実装待ちの仕様）。
+設定パケットは既定で version 2（28 バイト）を送ります。`position_control.config_version` を 3 にすると、`lateral_acceleration`・`path_deceleration`・`lookahead_distance` を足した 40 バイトを送ります。**全機の CM4 と `cm4-sim` が version 3 に対応してから切り替えてください。** 非対応の CM4 は version 3 を丸ごと拒否し、kp などの更新も反映されなくなります。`cm4-sim` は （`docker/dev`・`docker/scenario`・`docker/match-vs-tigers` の compose）を version 3 対応のイメージへ更新してから切り替えます。追加項目が範囲外のときは送信せず、ログにエラーを出し、組み立てた設定を `sent=false` で記録します。`path_deceleration` は crane の計画減速度（launch の `planning_deceleration`）と同じ値を送り、`deceleration` とは別に管理します（[加減速の値の管理](https://github.com/ibis-ssl/specs/blob/main/common/motion_control.md#加減速の値の管理実装待ち)、[version 3](https://github.com/ibis-ssl/specs/blob/main/common/motion_control_packets.md#位置制御設定version-3)。実装待ちの仕様）。
 
 `/position_control_config` は version 3 の追加項目（`lateral_acceleration`・`path_deceleration`・`lookahead_distance`）を足したため、型の形が変わっています。この変更より前に記録した bag のこのトピックは、新しいビルドでは読み出せません。旧 bag のゲイン履歴は、記録時のブランチのビルドで読んでください。
 

@@ -17,8 +17,6 @@
 - `./scripts/docker-dev.sh real up -d` は[実機用設定](../config/ssl-recorder-feedback.real.json)で各機体を購読します。
 - 公式ログだけを残す場合は起動時に `SSL_LOG_RECORDER_FEEDBACK_ENABLED=false` を指定します。
 
-購読先を変更するときは該当の設定をコピーし、0番機の `base_address` を編集して `SSL_RECORDER_FEEDBACK_CONFIG` に絶対パスを指定します。指定中はsim・realの両方でそのファイルが優先されます。旧マルチキャスト設定が残っている場合も、環境変数と `.env` から指定を外すと既定の購読に戻ります。
-
 設定はコンテナの UID 1000 が読み取れ、保存先は同 UID が書き込めるようにします。`.partial` は未完了ファイルです。**外部に配布するのは完成した公式ログだけ**です。[ログ形式と対応付け](https://github.com/ibis-ssl/specs/blob/main/pc/match_feedback_log.md)を参照してください。
 
 配布先と版の固定方法は[録画経路の一覧](../README.md#sslログレコーダーを起動する経路)を参照してください。
