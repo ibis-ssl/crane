@@ -461,3 +461,99 @@ scenarios:
         pass_through: true
       - position: [-0.35, -0.55]
         pass_through: true
+
+  # Atlas(0番機) の単純な往復（デバッグ用の継続走行）: 両端で止まって折り返す。
+  # 経路追従・先読み・通過判定を使わず、方向反転を繰り返して Atlas の PAD_POLAR 駆動を確かめる。
+  atlas_shuttle:
+    description: "Atlas(0番機) 往復: x=-0.6 と x=+0.6 の間を、両端で止まって折り返す"
+    robot_id: 0
+    loop: true
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
+    defaults:
+      max_velocity: 1.0
+      max_acceleration: 3.0
+      sleep_sec: 0.0
+      terminal_velocity: 0.0
+      position_tolerance: 0.02
+      arrival_radius: 0.10
+      arrival_hold_sec: 0.3
+      waypoint_timeout_sec: 6.0
+    waypoints:
+      - position: [-0.6, 0.0]
+      - position: [0.6, 0.0]
+
+  # Atlas(0番機) の四角走行（デバッグ用の継続走行）: 往復に y 方向の動きを足す。
+  # 四隅で止まって次の辺へ進むので、x 方向と y 方向の直線移動・90 度の方向転換を繰り返す。
+  atlas_square:
+    description: "Atlas(0番機) 四角: (-0.5,-0.4)→(0.5,-0.4)→(0.5,0.4)→(-0.5,0.4) を、四隅で止まって周回する"
+    robot_id: 0
+    loop: true
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
+    defaults:
+      max_velocity: 1.0
+      max_acceleration: 3.0
+      sleep_sec: 0.0
+      terminal_velocity: 0.0
+      position_tolerance: 0.02
+      arrival_radius: 0.10
+      arrival_hold_sec: 0.3
+      waypoint_timeout_sec: 6.0
+    waypoints:
+      - position: [-0.5, -0.4]
+      - position: [0.5, -0.4]
+      - position: [0.5, 0.4]
+      - position: [-0.5, 0.4]
+
+  # Atlas(0番機) の四角走行の高速版: 2.0 m/s・5.0 m/s^2。
+  # 停止時のオーバーシュート（0.3 m 前後）でフィールド端 (|y|=0.815) に出ないよう、y は ±0.35 にする。
+  atlas_square_fast:
+    description: "Atlas(0番機) 四角（高速）: (-0.5,-0.35)→(0.5,-0.35)→(0.5,0.35)→(-0.5,0.35) を、四隅で止まって周回する"
+    robot_id: 0
+    loop: true
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
+    defaults:
+      max_velocity: 2.0
+      max_acceleration: 5.0
+      sleep_sec: 0.3
+      terminal_velocity: 0.0
+      position_tolerance: 0.02
+      arrival_radius: 0.10
+      arrival_hold_sec: 0.3
+      waypoint_timeout_sec: 6.0
+    waypoints:
+      - position: [-0.5, -0.35]
+      - position: [0.5, -0.35]
+      - position: [0.5, 0.35]
+      - position: [-0.5, 0.35]
+
+  atlas_square_pass:
+    description: "Atlas(0番機) 四角（高速・隅を止めず通過）: 到着半径を絞って隅での残速度と行き過ぎを抑える"
+    robot_id: 0
+    loop: true
+    avoidance:
+      disable_goal_area_avoidance: true
+      disable_ball_avoidance: true
+      disable_collision_avoidance: true
+    defaults:
+      max_velocity: 2.0
+      max_acceleration: 5.0
+      sleep_sec: 0.0
+      terminal_velocity: 0.0
+      position_tolerance: 0.02
+      arrival_radius: 0.05
+      arrival_hold_sec: 0.3
+      waypoint_timeout_sec: 6.0
+    waypoints:
+      - position: [-0.5, -0.35]
+      - position: [0.5, -0.35]
+      - position: [0.5, 0.35]
+      - position: [-0.5, 0.35]

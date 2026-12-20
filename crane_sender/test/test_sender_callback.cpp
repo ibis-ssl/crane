@@ -685,6 +685,17 @@ TEST_F(PadPolarTest, PrepareThenEnableThenDriveInYaw0Frame)
   EXPECT_NEAR(3.0f, wire2.angular_velocity_limit, 0.01);
   EXPECT_GE(wire2.acceleration_limit, 0.1f);
   EXPECT_FLOAT_EQ(0.0f, wire2.kick_power);
+  EXPECT_FLOAT_EQ(0.0f, wire2.dribble_power);
+  EXPECT_FALSE(wire2.enable_chip);
+  // スキルの指令は残り（キックしたい意図を bag で見られる）、抑止した値も記録される
+  const auto & kept = sent2.robot_commands.front();
+  EXPECT_FLOAT_EQ(0.5f, kept.kick_power);
+  EXPECT_TRUE(kept.chip_enable);
+  const auto suppressed = std::find_if(
+    kept.planning_factors.begin(), kept.planning_factors.end(),
+    [](const auto & f) { return f.name == "SenderAtlasKickSuppressed"; });
+  ASSERT_NE(kept.planning_factors.end(), suppressed);
+  EXPECT_EQ("kick=0.50 chip=1 dribble=1.00", suppressed->value);
 
   // 停止要求が来たら、停止付きの準備へ戻る
   publishFeedback(RobotFeedback::MACHINE_TYPE_4WS, true, 2);

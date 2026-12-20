@@ -481,6 +481,15 @@ private:
 
     // 仕様: PAD_POLAR の指令は Mode 3 で、FLAGS は PAD_POLAR・Vision 有効・STOP_EMERGENCY に限る。
     // キック・ドリブルは 0。bit 6・7（経路・連番）は 0。
+    // スキルが出したキック・ドリブル指令は command に残し、パケットには載せない。
+    // 「指令は出たが送っていない」ことを bag で確認できるよう、抑止した値を残す。
+    if (command.kick_power > 0.0f || command.dribble_power > 0.0f || command.chip_enable) {
+      addOrUpdatePlanningFactor(
+        command, "SenderAtlasKickSuppressed",
+        std::format(
+          "kick={:.2f} chip={} dribble={:.2f}", static_cast<double>(command.kick_power),
+          command.chip_enable ? 1 : 0, static_cast<double>(command.dribble_power)));
+    }
     packet.pad_polar = true;
     packet.stop_emergency = out.stop_emergency;
     packet.enable_chip = false;
