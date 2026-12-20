@@ -11,7 +11,7 @@
 ## SSLログレコーダーを起動する経路
 
 既定は `ghcr.io/ibis-ssl/ssl-log-recorder:latest` です。配布元は [ibis-ssl/ssl-go-tools](https://github.com/ibis-ssl/ssl-go-tools) です。
-版を固定する場合は `SSL_LOG_RECORDER_IMAGE` に `sha-<40桁のコミット>` タグ付き参照かダイジェスト付き参照を設定します。GitHub Actions では同名のリポジトリ変数を使います。初回配布後、運用ホストとCraneのGitHub Actionsの両方で取得でき、ダイジェストが一致することを確認してから切り替えます。
+版を固定する場合は `SSL_LOG_RECORDER_IMAGE` に `sha-<40桁のコミット>` タグ付き参照かダイジェスト付き参照を設定します。GitHub Actions では同名のリポジトリ変数を使います。初回配布後、運用ホストとCraneのGitHub Actionsの両方で取得でき、ダイジェストが一致することを確認してから切り替えます。外部フォークのPRはGHCRにログインしないため、そのCIにも使うイメージは匿名で取得できる必要があります。
 
 | 起動経路 | SSL録画 | 機体帰還の別ファイル |
 | --- | --- | --- |

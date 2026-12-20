@@ -89,6 +89,7 @@ local_command real config --services
 local_command real --minimal up
 grep -q '^stub: .* up ssl-game-controller ssl-vision-client web-debugger$' out
 local_command real -p ssl-game-controller up
+grep -q '^stub: .* -p ssl-game-controller up$' out
 check_recording_modes() {
     local mode started
     local_command sim --manual-tracker up -d
@@ -102,7 +103,6 @@ check_recording_modes() {
     done
 }
 check_recording_modes
-grep -q '^stub: .* -p ssl-game-controller up$' out
 select_duck() {
     sed -e 's/^  <<: \*erforce-tracking$/  # <<: *erforce-tracking/' \
         -e "s/^  # <<: \\*$1$/  <<: *$1/" "$root/$compose" >"$compose"
