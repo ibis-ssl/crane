@@ -100,6 +100,7 @@ TEST(AtlasPadPolar, ReadyMovesToEnablingWithZeroVelocityAndRecordsYaw0)
   EXPECT_FALSE(out.stop_emergency);       // 非停止にして操作中へ進ませる
   EXPECT_FLOAT_EQ(0.0f, out.velocity_r);  // ただし速度は 0
   EXPECT_FLOAT_EQ(1.25f, out.yaw0);
+  EXPECT_NEAR(1.25f, out.target_theta, 1e-6);
 }
 
 TEST(AtlasPadPolar, ReadyWithoutValidYawDoesNotEnable)
@@ -116,7 +117,7 @@ TEST(AtlasPadPolar, ReadyWithoutValidYawDoesNotEnable)
   EXPECT_EQ(Phase::kPrepare, c.update(in).phase);
 }
 
-TEST(AtlasPadPolar, ActiveConvertsFieldFrameToYaw0Frame)
+TEST(AtlasPadPolar, ActiveKeepsFieldFrame)
 {
   Controller c;
   auto in = makeInput(0.0);
@@ -126,7 +127,7 @@ TEST(AtlasPadPolar, ActiveConvertsFieldFrameToYaw0Frame)
 
   in = makeInput(0.02);
   setState(in, DRIVE_STATE_MANUAL_ACTIVE);
-  in.yaw = 1.3f;  // 許可後の機体向きは変換に使わない（yaw0 のみ）
+  in.yaw = 1.3f;  // 許可後の機体向きは変換に使わない
   in.velocity_r = 1.5f;
   in.velocity_theta = 0.5f;
   in.target_theta = 0.2f;
@@ -134,8 +135,8 @@ TEST(AtlasPadPolar, ActiveConvertsFieldFrameToYaw0Frame)
   EXPECT_EQ(Phase::kActive, out.phase);
   EXPECT_FALSE(out.stop_emergency);
   EXPECT_FLOAT_EQ(1.5f, out.velocity_r);
-  EXPECT_NEAR(0.5f - 1.0f, out.velocity_theta, 1e-6);
-  EXPECT_NEAR(0.2f - 1.0f, out.target_theta, 1e-6);
+  EXPECT_NEAR(0.5f, out.velocity_theta, 1e-6);
+  EXPECT_NEAR(0.2f, out.target_theta, 1e-6);
 }
 
 TEST(AtlasPadPolar, ActiveWrapsAnglesIntoPlusMinusPi)
@@ -148,11 +149,11 @@ TEST(AtlasPadPolar, ActiveWrapsAnglesIntoPlusMinusPi)
 
   in = makeInput(0.02);
   setState(in, DRIVE_STATE_MANUAL_ACTIVE);
-  in.velocity_theta = -3.0f;  // -3.0 - 3.0 = -6.0 → 2π - 6.0
+  in.velocity_theta = 2.0f * kPi - 3.0f;
   in.target_theta = 3.1f;
   const auto out = c.update(in);
-  EXPECT_NEAR(2.0f * kPi - 6.0f, out.velocity_theta, 1e-5);
-  EXPECT_NEAR(0.1f, out.target_theta, 1e-5);
+  EXPECT_NEAR(-3.0f, out.velocity_theta, 1e-5);
+  EXPECT_NEAR(3.1f, out.target_theta, 1e-5);
   EXPECT_LE(std::fabs(out.velocity_theta), kPi);
 }
 

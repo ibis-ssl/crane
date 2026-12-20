@@ -630,7 +630,7 @@ TEST_F(PadPolarTest, NonAtlasMachineKeepsTheNormalPathEvenWhenEnabled)
   EXPECT_FALSE(wire.pad_polar);
 }
 
-TEST_F(PadPolarTest, PrepareThenEnableThenDriveInYaw0Frame)
+TEST_F(PadPolarTest, PrepareThenEnableThenDriveInFieldFrame)
 {
   boost::asio::io_service io;
   boost::asio::ip::udp::socket rx1(
@@ -673,14 +673,15 @@ TEST_F(PadPolarTest, PrepareThenEnableThenDriveInYaw0Frame)
   EXPECT_FALSE(wire1.stop_emergency);
   EXPECT_NEAR(0.0f, wire1.mode_args.polar_velocity.target_global_velocity_r, 0.01);
 
-  // 操作中: 速度は上限内で、方向と方位は yaw0 を引いた値
+  // 操作中: 速度は上限内で、方向と方位はフィールド基準
   auto [sent2, wire2] = step(2);
   EXPECT_EQ(3, phaseOf(sent2));
   EXPECT_TRUE(wire2.pad_polar);
+  EXPECT_TRUE(wire2.field_yaw);
   EXPECT_FALSE(wire2.stop_emergency);
   EXPECT_NEAR(1.0f, wire2.mode_args.polar_velocity.target_global_velocity_r, 0.01);
-  EXPECT_NEAR(0.5f - 1.0f, wire2.mode_args.polar_velocity.target_global_velocity_theta, 0.01);
-  EXPECT_NEAR(0.2f - 1.0f, wire2.target_global_theta, 0.01);
+  EXPECT_NEAR(0.5f, wire2.mode_args.polar_velocity.target_global_velocity_theta, 0.01);
+  EXPECT_NEAR(0.2f, wire2.target_global_theta, 0.01);
   EXPECT_NEAR(2.0f, wire2.linear_velocity_limit, 0.01);
   EXPECT_NEAR(3.0f, wire2.angular_velocity_limit, 0.01);
   EXPECT_GE(wire2.acceleration_limit, 0.1f);

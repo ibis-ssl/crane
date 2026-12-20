@@ -140,9 +140,10 @@ typedef struct
   bool enable_chip;
   bool stop_emergency;
   // Atlas（4WS）のネットワーク手動操作（FLAGS bit 5、specs common/control_packet.md
-  // 「Atlasの極座標手動操作」）。Mode 3 のときだけ true にする。Orion と通常の AI 走行では false。
-  // true の指令では is_vision_available / stop_emergency 以外のフラグ、キック、ドリブルを使わない。
+  // 「Atlasの極座標手動操作」）。Mode 3 / 5 のときだけ true にする。Orion と通常の AI 走行では false。
+  // true の指令では is_vision_available / field_yaw / stop_emergency 以外のフラグ、キック、ドリブルを使わない。
   bool pad_polar;
+  bool field_yaw = false;  // Atlas の PAD_POLAR 専用。方向と目標方位がフィールド基準。
   float acceleration_limit;
   float linear_velocity_limit;
   float angular_velocity_limit;
@@ -236,6 +237,7 @@ constexpr size_t A1_REWIND_REQUEST = 44;  // 上位からは 0
 enum FlagAddress {
   IS_VISION_AVAILABLE = 0,
   ENABLE_CHIP = 1,
+  FIELD_YAW = 2,
   STOP_EMERGENCY = 3,
   STEER_INIT = 4,
   PAD_POLAR = 5,
@@ -282,6 +284,7 @@ inline void RobotCommandSerializedV2_serialize(
   flags |= (command->enable_chip << ENABLE_CHIP);
   flags |= (command->stop_emergency << STOP_EMERGENCY);
   flags |= (command->pad_polar << PAD_POLAR);
+  flags |= ((command->pad_polar && command->field_yaw) << FIELD_YAW);
   flags |= (command->path_valid << PATH_VALID);
   flags |= (command->sequence_valid << SEQUENCE_VALID);
   serialized->data[FLAGS] = flags;
@@ -400,6 +403,7 @@ inline RobotCommandV2 RobotCommandSerializedV2_deserialize(
   command.is_vision_available = (flags >> IS_VISION_AVAILABLE) & 0x01;
   command.enable_chip = (flags >> ENABLE_CHIP) & 0x01;
   command.stop_emergency = (flags >> STOP_EMERGENCY) & 0x01;
+  command.field_yaw = (flags >> FIELD_YAW) & 0x01;
   command.pad_polar = (flags >> PAD_POLAR) & 0x01;
   command.path_valid = (flags >> PATH_VALID) & 0x01;
   command.sequence_valid = (flags >> SEQUENCE_VALID) & 0x01;

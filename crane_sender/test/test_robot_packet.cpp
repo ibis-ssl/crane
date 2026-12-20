@@ -358,6 +358,7 @@ TEST(RobotPacket, Mode5A1ByteLayoutAndRoundTrip)
   RobotCommandV2 packet{};
   packet.control_mode = FOUR_WHEEL_STEERING_TARGET_MODE;
   packet.pad_polar = true;
+  packet.field_yaw = true;
   // mode 3・4 用の値が A1 の領域へ漏れないことも確かめるため、わざと非ゼロにする
   packet.target_global_pos[0] = 5.0f;
   packet.target_global_pos[1] = -5.0f;
@@ -379,7 +380,7 @@ TEST(RobotPacket, Mode5A1ByteLayoutAndRoundTrip)
   RobotCommandSerializedV2_serialize(&serialized, &packet);
   const auto & d = serialized.data;
   EXPECT_EQ(5, d[CONTROL_MODE]);
-  EXPECT_EQ(1u << PAD_POLAR, d[FLAGS]);
+  EXPECT_EQ((1u << PAD_POLAR) | (1u << FIELD_YAW), d[FLAGS]);
   // byte 24..27: mode 3 と同じ速度・方向
   EXPECT_EQ(convertFloatToTwoByte(1.5f, 32.767).high, d[24]);
   EXPECT_EQ(convertFloatToTwoByte(1.5f, 32.767).low, d[25]);

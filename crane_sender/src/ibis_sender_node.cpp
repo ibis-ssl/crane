@@ -369,9 +369,10 @@ private:
       return false;  // 4WS と判別できるまでは通常の経路
     }
 
-    // 仕様: PAD_POLAR の指令は Mode 3 で、FLAGS は PAD_POLAR・Vision 有効・STOP_EMERGENCY に限る。
+    // Atlas の Mode 3 / 5 は Vision の有無と独立してフィールド基準を指定する。
     // キック・ドリブルは 0。bit 6・7（経路・連番）は 0。
     packet.pad_polar = true;
+    packet.field_yaw = true;
     packet.stop_emergency = out.stop_emergency;
     packet.enable_chip = false;
     packet.kick_power = 0.0f;
