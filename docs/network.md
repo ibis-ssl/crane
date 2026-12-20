@@ -58,12 +58,12 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 
 停止中に設定を変更し、いつもの `./scripts/docker-dev.sh sim up -d` または `./scripts/docker-dev.sh real up -d` で起動します。2つの追跡結果は同じ宛先 `224.5.23.2:11010` に流れ、通常構成の SSL ログには両方が記録されます。
 
-Crane の既定は Duck です。ER-Force を使う場合だけ `tracker_source:=erforce` を指定します。
+Crane の既定は実績のある ER-Force です。Duck を使う場合だけ `tracker_source:=duck` を指定します。選んだ送信元が2秒（`tracker_source_stale_timeout_sec`）途絶えると警告を出し、条件に合う送信元を選び直します。Duck を再起動して UUID が変わっても追従します。
 
 | 使う追跡元 | Crane の起動引数 |
 |---|---|
-| ER-Force | `tracker_source:=erforce` |
-| Duck（既定） | 指定不要、または `tracker_source:=duck` |
+| ER-Force（既定） | 指定不要、または `tracker_source:=erforce` |
+| Duck | `tracker_source:=duck` |
 
 ポートを変える場合は Compose の `TRACKER_PORT` と Crane の `tracker_port` に同じ値を指定します。Crane の受信は `/world_model` の `tracker_udp_received` と `tracker_parsed` の更新、配信元は Crane の起動ログで確認できます。
 

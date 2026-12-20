@@ -48,6 +48,8 @@ WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
   config_.tracker_address = crane::get_or_declare_parameter(node, "tracker_address", "224.5.23.2");
   config_.tracker_port = crane::get_or_declare_parameter(node, "tracker_port", 10010);
   crane::get_or_declare_parameter(node, "tracker_source_name", config_.tracker_source_name);
+  crane::get_or_declare_parameter(
+    node, "tracker_source_stale_timeout_sec", tracker_source_stale_timeout_sec_);
   use_udp_detection_ = crane::get_or_declare_parameter(node, "use_udp_detection", false);
   crane::get_or_declare_parameter(node, "feedback_stale_timeout_ms", feedback_stale_timeout_ms_);
   crane::get_or_declare_parameter(node, "robot_vision_hold_sec", robot_vision_hold_sec_);
@@ -346,14 +348,26 @@ auto WorldModelDataProvider::acceptsTracker(const robocup_ssl::TrackerWrapperPac
 {
   const auto & uuid = packet.uuid();
   const auto & name = packet.source_name();
+  const auto now = std::chrono::steady_clock::now();
   if (uuid.empty()) {
     return false;
+  }
+  // 選択中の送信元が途絶えたら固定を解く。送信元の再起動で UUID が変わっても追従するため。
+  if (
+    active_tracker_source_ && now - last_accepted_tracker_steady_ >
+                                std::chrono::duration<double>(tracker_source_stale_timeout_sec_)) {
+    RCLCPP_WARN(
+      node.get_logger(), "Tracker source %s (UUID: %s) が %.1f 秒途絶えたため、選択し直します",
+      active_tracker_source_->second.c_str(), active_tracker_source_->first.c_str(),
+      tracker_source_stale_timeout_sec_);
+    active_tracker_source_.reset();
   }
   if (!active_tracker_source_) {
     if (config_.tracker_source_name != "*" && name != config_.tracker_source_name) {
       return false;
     }
     active_tracker_source_.emplace(uuid, name);
+    last_accepted_tracker_steady_ = now;
     RCLCPP_INFO(node.get_logger(), "Tracker source: %s (UUID: %s)", name.c_str(), uuid.c_str());
     return true;
   }
@@ -365,6 +379,7 @@ auto WorldModelDataProvider::acceptsTracker(const robocup_ssl::TrackerWrapperPac
   if (selected_name.empty() && !name.empty()) {
     selected_name = name;
   }
+  last_accepted_tracker_steady_ = now;
   return true;
 }
 

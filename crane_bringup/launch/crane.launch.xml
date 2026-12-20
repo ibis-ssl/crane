@@ -52,7 +52,7 @@ limitations under the License.
   <let name="feedback_subscribe_port_stride" value="0" unless="$(var sim)"/>
 
   <!-- 共通設定 -->
-  <arg name="tracker_source" default="$(env CRANE_TRACKER_SOURCE duck)" description="Crane が使う追跡元。duck / erforce で名前を指定。port は最初の送信元に固定">
+  <arg name="tracker_source" default="$(env CRANE_TRACKER_SOURCE erforce)" description="Crane が使う追跡元。既定は erforce。duck / erforce で名前を指定。port は最初の送信元に固定">
     <choice value="port"/>
     <choice value="duck"/>
     <choice value="erforce"/>

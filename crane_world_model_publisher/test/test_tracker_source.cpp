@@ -107,6 +107,74 @@ TEST_P(TrackerSourceTest, AcceptsOnlyTheSelectedFramesOnLoopback)
   EXPECT_FALSE(blue.at(9).available_tracker);
 }
 
+// 選択中の送信元が途絶えたら固定を解き、同じ名前で UUID が変わった送信元（再起動後の Duck など）に追従する。
+TEST(TrackerSourceReselectTest, FollowsRestartedSourceWithNewUuid)
+{
+  rclcpp::init(0, nullptr);
+  {
+    boost::asio::io_context io;
+    const auto localhost = boost::asio::ip::address_v4::loopback();
+    udp::socket reserve(io, udp::endpoint(localhost, 0));
+    const auto endpoint = reserve.local_endpoint();
+    udp::socket sender(io, udp::endpoint(localhost, 0));
+    reserve.close();
+
+    rclcpp::NodeOptions options;
+    options.parameter_overrides(
+      {{"vision_address", "127.0.0.1"},
+       {"vision_port", 0},
+       {"tracker_address", "127.0.0.1"},
+       {"tracker_port", static_cast<int>(endpoint.port())},
+       {"tracker_source_name", "duck-crane"},
+       {"tracker_source_stale_timeout_sec", 0.3},
+       {"robot_vision_hold_sec", 10.0}});
+    rclcpp::Node node("test_tracker_reselect", options);
+    crane::WorldModelDataProvider provider(node);
+
+    unsigned seq = 0;
+    auto send = [&](int id, const std::string & uuid) {
+      robocup_ssl::TrackerWrapperPacket packet;
+      packet.set_uuid(uuid);
+      packet.set_source_name("duck-crane");
+      auto * frame = packet.mutable_tracked_frame();
+      frame->set_frame_number(++seq);
+      frame->set_timestamp(seq * 0.01);
+      auto * robot = frame->add_robots();
+      robot->mutable_robot_id()->set_team(robocup_ssl::BLUE);
+      robot->mutable_robot_id()->set_id(id);
+      robot->mutable_pos()->set_x(id);
+      robot->mutable_pos()->set_y(0);
+      robot->set_orientation(0);
+      sender.send_to(boost::asio::buffer(packet.SerializeAsString()), endpoint);
+    };
+    const auto & blue = provider.getRobotInfo(0);
+    auto wait_for = [&](int id) {
+      const auto deadline = std::chrono::steady_clock::now() + 2s;
+      while (!blue.at(id).available_tracker && std::chrono::steady_clock::now() < deadline) {
+        provider.on_udp_timer();
+        std::this_thread::sleep_for(1ms);
+      }
+      return blue.at(id).available_tracker;
+    };
+
+    send(1, "uuid-before-restart");
+    ASSERT_TRUE(wait_for(1));
+    // 途絶える前は別 UUID を受け付けない。
+    send(2, "uuid-after-restart");
+    send(1, "uuid-before-restart");
+    for (int i = 0; i < 50; ++i) {
+      provider.on_udp_timer();
+      std::this_thread::sleep_for(1ms);
+    }
+    EXPECT_FALSE(blue.at(2).available_tracker);
+
+    std::this_thread::sleep_for(400ms);
+    send(2, "uuid-after-restart");
+    EXPECT_TRUE(wait_for(2));
+  }
+  rclcpp::shutdown();
+}
+
 INSTANTIATE_TEST_SUITE_P(
   Sources, TrackerSourceTest,
   ::testing::Values(

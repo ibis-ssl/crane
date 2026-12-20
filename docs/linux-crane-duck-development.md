@@ -91,7 +91,7 @@ ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph r
 
 ### Crane が受け取るトラッカーを指定する
 
-Crane は既定で Compose の Duck を選びます。ER-Force の追跡を使うときは `tracker_source:=erforce` を指定します。手動起動の Duck をこの手順どおり1台だけ配信する場合は、下の例の `tracker_source:=port` を使います。詳細は[トラッカーの選択と録画](network.md#トラッカーの選択と録画)を参照してください。
+Crane は既定で ER-Force を選びます。Compose の Duck の追跡を使うときは `tracker_source:=duck` を指定します。手動起動の Duck をこの手順どおり1台だけ配信する場合は、下の例の `tracker_source:=port` を使います。詳細は[トラッカーの選択と録画](network.md#トラッカーの選択と録画)を参照してください。
 
 実機でソース版の Duck を使う場合は、専用 LAN で配信してよいことを確認します。Vision と Referee は上の表の実機設定を使います。Duck の既定の出力ポートは `10010` なので、`Tracker__Profiles__default__Publish__Port` で `11010` を指定します。
 
