@@ -91,9 +91,9 @@ ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph r
 
 ### Crane が受け取るトラッカーを指定する
 
-Crane の標準起動は、トラッカー名を引数に取りません。[`crane.launch.xml`](../crane_bringup/launch/crane.launch.xml) が `224.5.23.2:11010` を受信するため、**使うトラッカーだけをこの宛先へ配信**させます。同じ宛先に複数のトラッカーを配信しないでください。
+Compose で Duck を追加した場合は、Crane の起動引数 `tracker_source:=duck` または `tracker_source:=erforce` で受信元を選びます。ポートの指定方法は[トラッカーの選択と録画](network.md#トラッカーの選択と録画)を参照してください。
 
-実機でソース版の Duck を使う場合は、専用 LAN で既存の `11010` の送信元が止まっていることを確認します。Vision と Referee は上の表の実機設定を使います。Duck の既定の出力ポートは `10010` なので、`Tracker__Profiles__default__Publish__Port` で `11010` を指定します。
+実機でソース版の Duck を使う場合は、専用 LAN で配信してよいことを確認します。Vision と Referee は上の表の実機設定を使います。Duck の既定の出力ポートは `10010` なので、`Tracker__Profiles__default__Publish__Port` で `11010` を指定します。
 
 ```bash
 cd ~/Duck

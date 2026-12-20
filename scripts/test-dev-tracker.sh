@@ -14,7 +14,7 @@ compose=docker/dev/docker-compose.yaml
 cp "$root/$compose" "$compose"
 cp "$root/scripts/docker-dev.sh" scripts/
 unset DOCKER_CONTEXT DUCK_TRACKER_IMAGE DUCK_TRACKER_REVISION COMPOSE_PROFILES
-unset TRACKER_PORT VISION_PORT REFEREE_PORT DUCK_REAL_EXCLUSIVE
+unset TRACKER_PORT VISION_PORT REFEREE_PORT
 unset SSL_LOG_RECORDER_IMAGE SSL_RECORDER_FEEDBACK_CONFIG SSL_LOG_RECORDER_PULL_POLICY
 export DOCKER_HOST="unix://$work/no-daemon.sock"
 
@@ -78,7 +78,7 @@ for mode in sim real; do
     check_recorder_inputs "$compose" "$mode"
 done
 check_tracking sim 11010 11010
-check_tracking real 10010 11010
+check_tracking real 11010 11010
 
 # local の版未指定で未選択の起動や停止まで拒否しない。実際に起動はしない。
 # サービス名だけ本物の Compose で解決し、ネットワーク設定と操作コマンドは記録だけにする。
@@ -112,19 +112,15 @@ check_recording_modes() {
     [[ " $started " == *' ssl-log-recorder '* ]]
     [[ " $started " != *' duck-tracker '* && " $started " != *' autoref-erforce '* ]]
     for mode in sim real; do
-        PATH="$work/stub:$PATH" DUCK_REAL_EXCLUSIVE=1 bash scripts/docker-dev.sh "$mode" --minimal up >out 2>&1
+        PATH="$work/stub:$PATH" bash scripts/docker-dev.sh "$mode" --minimal up >out 2>&1
         started=$(grep '^stub: .* up ' out)
         [[ " $started " != *' ssl-log-recorder '* ]]
     done
 }
 check_recording_modes
-select_duck() {
-    sed -e 's/^  <<: \*erforce-tracking$/  # <<: *erforce-tracking/' \
-        -e "s/^  # <<: \\*$1$/  <<: *$1/" "$root/$compose" >"$compose"
-}
-select_duck duck-tracking
-check_tracking sim 11011 11011
-check_tracking real 10010 10010
+sed 's/^    # - \*duck-tracking/    - *duck-tracking/' "$root/$compose" >"$compose"
+check_tracking sim 11010 11010
+check_tracking real 11010 11010
 local_command sim down
 grep -q '^stub: .* down$' out
 local_command real stop
@@ -163,62 +159,23 @@ DUCK_TRACKER_IMAGE="$digest" resolved sim duck-tracker >fixed
 grep -Fq "image: $digest" fixed
 grep -q 'pull_policy: missing' fixed
 
-# 目的: Duck 単独では自動審判を起動せず、GC・SSL ログも Duck を購読する。
-# 期待: 併用時だけ ER-Force を追加し、実機はどちらも専用 LAN 確認前に止まる。
-for selected in duck-tracking duck-only; do
-    select_duck "$selected"
-    check_recording_modes
-    for mode in sim real; do
-        check_recorder_inputs "$compose" "$mode"
-        bash scripts/docker-dev.sh "$mode" config --services >services
-        [[ $(grep -cx duck-tracker services) == 1 ]]
-        if [[ $selected == duck-only ]]; then
-            ! grep -qx autoref-erforce services || exit 1
-            check_tracking "$mode" none 11010
-        fi
-        if [[ $mode == sim ]]; then
-            local_command sim up -d --no-deps --force-recreate ssl-log-recorder
-            grep -q '^stub: .* up -d --no-deps --force-recreate ssl-log-recorder$' out
-        fi
-        if [[ $mode == real ]]; then
-            # 目的: プロジェクト名やログ表示先がサービス名でも、起動対象の指定とは限らない。
-            # 期待: 全体起動は専用 LAN の確認が必要。参照・停止と他サービスの明示起動は妨げない。
-            for operation in up start restart 'up -d --no-deps --force-recreate duck-tracker' 'up --attach ssl-game-controller' \
-                'up --no-attach ssl-game-controller' '-p ssl-game-controller up' \
-                '--project-name ssl-game-controller up' 'up --no-deps' \
-                'up --attach=ssl-game-controller' 'up --unknown-option ssl-game-controller'; do
-                read -r -a args <<<"$operation"
-                if PATH="$work/stub:$PATH" bash scripts/docker-dev.sh real "${args[@]}" >out 2>&1; then
-                    echo "実機の Duck 起動が専用 LAN の確認なしに通りました: $operation" >&2
-                    exit 1
-                fi
-                grep -q 'DUCK_REAL_EXCLUSIVE' out
-            done
-            local_command real up -d --no-deps --force-recreate ssl-log-recorder
-            grep -q '^stub: .* up -d --no-deps --force-recreate ssl-log-recorder$' out
-            local_command real up -d ssl-game-controller
-            local_command real up --no-deps ssl-game-controller
-            local_command real -p ssl-game-controller up ssl-vision-client
-            local_command real --project-name example up -d ssl-game-controller
-            local_command real up --attach ssl-game-controller ssl-game-controller
-            local_command real -p ssl-game-controller down
-            local_command real logs duck-tracker
-            PATH="$work/stub:$PATH" bash scripts/docker-dev.sh sim up --attach ssl-game-controller >out 2>&1
-            grep -q '^stub: .* up --attach ssl-game-controller$' out
-        fi
-        PATH="$work/stub:$PATH" DUCK_REAL_EXCLUSIVE=1 bash scripts/docker-dev.sh "$mode" --minimal up >out 2>&1
-        grep -q '^stub: .* duck-tracker' out
-        if [[ $selected == duck-only ]]; then
-            ! grep -q '^stub: .* autoref-erforce' out || exit 1
-        else
-            grep -q '^stub: .* autoref-erforce' out
-        fi
-    done
+for mode in sim real; do
+    check_recorder_inputs "$compose" "$mode"
+    TRACKER_PORT=12010 check_tracking "$mode" 12010 12010
+    TRACKER_PORT=12010 resolved "$mode" duck-tracker | grep -q 'Publish__Port: "12010"'
+    PATH="$work/stub:$PATH" bash scripts/docker-dev.sh "$mode" --minimal up >out 2>&1
+    grep -q '^stub: .* duck-tracker' out
+    if [[ $mode == sim ]]; then
+        grep -q '^stub: .* autoref-erforce' out
+    else
+        ! grep -q '^stub: .* autoref-erforce' out || exit 1
+    fi
 done
+check_recording_modes
 check_recorder_inputs "$root/docker/match-vs-tigers/docker-compose.yaml"
 for scenario in docker-compose.yaml docker-compose.local.yaml; do
     CRANE_TAG=config-test "$COMPOSE_CLI" compose --env-file /dev/null --profile "*" \
         -f "$root/docker/scenario/$scenario" config --services >services
     ! grep -qx ssl-log-recorder services || exit 1
 done
-echo 'SSLログ: 通常の録画14構成、手動トラッカー3構成、録画しない8構成を確認'
+echo 'SSLログとトラッカーのCompose構成を確認'

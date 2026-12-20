@@ -48,28 +48,24 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 
 ## トラッカーの選択と録画
 
-トラッカーは共通の `./scripts/docker-dev.sh` で起動・停止します。
-切り替えは **down → 設定変更 → up** の順です。ROS の停止だけでは Compose のサービスは停止しません。
+通常起動では、従来どおり ER-Force が自動審判と追跡を行います。Duck を追加する場合だけ、[開発用 Compose](../docker/dev/docker-compose.yaml) の `services:` 直下で Duck の行のコメントを外します。
 
-1. `./scripts/docker-dev.sh sim down` で現在の構成を停止します。
-2. [開発用 Compose](../docker/dev/docker-compose.yaml) の `services:` 直下で、次の 3 行のうち 1 行だけを有効にします。
+```yaml
+<<:
+  - *erforce-tracking
+  # - *duck-tracking  # コメントを外すと Duck を追加
+```
 
-   ```yaml
-   <<: *erforce-tracking
-   # <<: *duck-only
-   # <<: *duck-tracking
-   ```
+停止中に設定を変更し、いつもの `./scripts/docker-dev.sh sim up -d` または `./scripts/docker-dev.sh real up -d` で起動します。2つの追跡結果は同じ宛先 `224.5.23.2:11010` に流れ、通常構成の SSL ログには両方が記録されます。
 
-3. `./scripts/docker-dev.sh sim up -d` で起動します。トラッカー選択用の ROS 引数もホストの .NET も不要です。
+Crane が使う追跡元は起動時に選びます。両方を起動したときは必ずどちらかを指定してください。
 
-| 選択 | Crane の追跡元（sim） | GC・SSL ログの追跡元（sim） | ER-Force 自動審判 |
-|---|---|---|---|
-| `erforce-tracking`（既定） | ER-Force 11010 | ER-Force 11010 | あり |
-| `duck-only` | Duck 11010 | Duck 11010 | なし |
-| `duck-tracking`（併用） | Duck 11010 | ER-Force 11011 | あり |
+| 使う追跡元 | Crane の起動引数 |
+|---|---|
+| ER-Force | `tracker_source:=erforce` |
+| Duck | `tracker_source:=duck` |
 
-シミュレーションの Vision は `224.5.23.2:10020` です。受信は `/world_model` の `delay_checkpoints` で
-`tracker_udp_received` と `tracker_parsed` の更新を確認します。座標だけでは Vision による代替表示と区別できません。
+ポートを変える場合は Compose の `TRACKER_PORT` と Crane の `tracker_port` に同じ値を指定します。Crane の受信は `/world_model` の `tracker_udp_received` と `tracker_parsed` の更新、配信元は Crane の起動ログで確認できます。
 
 ### MCAP 録画
 
@@ -87,12 +83,7 @@ Compose の `ssl-log-recorder` は別の SSL ログです。`--minimal` では S
 [実機へ切り替える](#実機へ切り替える)手順で `sim` を `real`、`sim:=true` を `sim:=false` に変更します。
 Vision は 10006、Crane の受信先はシミュレーションと同じ `224.5.23.2:11010` です。
 
-- 既定では Crane と GC は従来どおり 11010 の外部配信を受けます。ローカルの ER-Force と SSL ログは 10010 です。
-- Duck 単独・併用では Duck が 11010 へマルチキャストします。単独なら GC と SSL ログも 11010、併用なら ER-Force・GC・SSL ログは 10010 です。
-
-**11010 の送信元は必ず 1 つ**にします。専用 LAN で既存の配信を停止したことを確認してから、
-`DUCK_REAL_EXCLUSIVE=1 ./scripts/docker-dev.sh real up -d` で Duck を含む構成を起動します。
-この指定は利用者の確認を示すだけで、既存の送信元を検出・停止したり、通信を隔離したりはしません。
+実機LANで Duck を追加する前に、配信してよいネットワークであることを確認してください。通常・最小・手動の起動モードは従来どおりです。
 
 ### Duck イメージの選び方
 
