@@ -6,7 +6,7 @@ output=${1:?使用法: bash scripts/scenario_test/prepare_recorder.sh 出力先 
 pull=always
 if [[ ${2:-} == --local-image && $# == 2 ]]; then
     pull=never
-elif (( $# != 1 )); then
+elif (($# != 1)); then
     echo "不明な引数: ${*:2}" >&2
     exit 2
 fi

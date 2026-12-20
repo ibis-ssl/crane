@@ -19,7 +19,7 @@ port=$((20000 + RANDOM % 30000))
     -vision-legacy-enabled=false -vision-tracker-enabled=false -referee-enabled=false >recorder.out 2>&1 &
 pid=$!
 
-for ((attempt=0; attempt<100; attempt++)); do
+for ((attempt = 0; attempt < 100; attempt++)); do
     if grep -q 'Recording ' recorder.out; then
         break
     fi
@@ -34,12 +34,12 @@ if ! grep -q 'Recording ' recorder.out; then
 fi
 
 # UDPで送った内容まで公式ログに含まれることを検査する。
-for ((attempt=0; attempt<10; attempt++)); do
+for ((attempt = 0; attempt < 10; attempt++)); do
     printf 'Crane_SSL_recorder_fixture' >"/dev/udp/127.0.0.1/$port"
     sleep 0.05
 done
 kill -INT "$pid"
-for ((attempt=0; attempt<100; attempt++)); do
+for ((attempt = 0; attempt < 100; attempt++)); do
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.05
 done
@@ -51,8 +51,8 @@ wait "$pid"
 pid=
 
 shopt -s nullglob
-official=( ./*.log.gz )
-other=( ./*.partial ./*.feedback )
+official=(./*.log.gz)
+other=(./*.partial ./*.feedback)
 [[ ${#official[@]} == 1 && ${#other[@]} == 0 ]]
 gzip -dc -- "${official[0]}" >unpacked
 cmp <(printf 'SSL_LOG_FILE\000\000\000\001') <(head -c 16 unpacked)
