@@ -34,14 +34,18 @@ check_recorder_inputs() {
         source=${input:-$(realpath "$(dirname "$file")/../config/ssl-recorder-feedback.example.json")}
         custom=${input:+ghcr.io/ibis-ssl/ssl-log-recorder:sha-0000000000000000000000000000000000000000}
         image=${custom:-ghcr.io/ibis-ssl/ssl-log-recorder:latest}
-        SSL_RECORDER_FEEDBACK_CONFIG="$input" SSL_LOG_RECORDER_IMAGE="$custom" \
+        if ! SSL_RECORDER_FEEDBACK_CONFIG="$input" SSL_LOG_RECORDER_IMAGE="$custom" \
             "${render[@]}" config --format json ssl-log-recorder |
-            jq -e --arg arg "$arg" --arg source "$source" --arg image "$image" '
-                .services["ssl-log-recorder"] |
-                .image == $image and .network_mode == "host" and .working_dir == "/logs" and
-                (.command | index($arg) != null) and
-                any(.volumes[]; .target == "/recorder/feedback.json" and .source == $source and
-                    .type == "bind" and .read_only and (.bind.create_host_path != true))' >/dev/null
+            sed -n '/^{/,$p' |
+            jq -es --arg arg "$arg" --arg source "$source" --arg image "$image" '
+                length == 1 and (.[0].services["ssl-log-recorder"] |
+                    .image == $image and .network_mode == "host" and .working_dir == "/logs" and
+                    (.command | index($arg) != null) and
+                    any(.volumes[]; .target == "/recorder/feedback.json" and .source == $source and
+                        .type == "bind" and .read_only and (.bind.create_host_path != true)))' >/dev/null; then
+            echo "SSLレコーダーの構成が不正: ${mode:-TIGERs}, feedback=$([[ -n $input ]] && echo on || echo off)" >&2
+            return 1
+        fi
     done
 }
 check_tracking() {
