@@ -117,7 +117,7 @@ export TRACKER_PORT=10010
 ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=duck tracker_port:="$TRACKER_PORT"
 ```
 
-Duck、ER-Force の公開出力、Game Controller、SSL レコーダーは同じ値を使います。Crane を別のシェルから起動する場合も同じ値を渡します。Vision Client は初回起動時にモード・ポート別の設定を作り、他の設定はそのまま引き継ぎます（既定以外の初回のみ `jq` が必要）。`11019` は非公開の自動審判用なので選べません。既定に戻すには `down` 後に `unset TRACKER_PORT` して通常どおり起動します。
+Duck、ER-Force の公開出力、Game Controller、SSL レコーダーは同じ値を使います。Crane を別のシェルから起動する場合も同じ値を渡します。Vision Client は初回起動時にモード・ポート別の設定を作り、他の設定はそのまま引き継ぎます（既定以外の初回のみ `jq` が必要）。`11019`（非公開の自動審判用）と、生 Vision の受信ポート（既定は sim `10020`、real `10006`）は選べません。既定に戻すには `down` 後に `unset TRACKER_PORT` して通常どおり起動します。
 
 現行の Vision Client の画面で選択・自動監視できるのは `11010` と `10010` です。選択中のポートに受信があれば両方が流れていても切り替えません。選択中の受信が途絶え、もう一方だけが流れると、そちらを選んで保存します。元の配信が戻っても現在の配信が続く間は戻りません。戻す場合は設定の Tracker で元の番号を選び、**Save** します。それ以外のポートは設定ファイルから受信できても画面の監視・選択の対象外です。Viewer の選択は Crane や SSL ログを変えません。
 

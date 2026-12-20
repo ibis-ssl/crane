@@ -132,6 +132,11 @@ else
     export DUCK_TRACKER_PROFILE=default VISION_PORT=10006 REFEREE_PORT=10003
 fi
 
+# 生Visionと追跡は同じマルチキャストグループを使うため、同じポートには配信できない。
+if [[ $TRACKER_PORT == "${VISION_PORT:-10020}" ]]; then
+    echo "TRACKER_PORT が生Visionのポート ($TRACKER_PORT) と同じです。別の番号を選んでください。" >&2
+    exit 2
+fi
 # 既定以外は元のViewer設定に書き込まない。モードと公開ポートごとに設定を保存する。
 client_template="docker/dev/ssl-vision-client-config.${MODE}.json"
 export CRANE_VISION_CLIENT_CONFIG="./ssl-vision-client-config.${MODE}.json"

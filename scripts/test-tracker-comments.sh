@@ -69,6 +69,13 @@ for port in 0 11019 65536 bad; do
     if TRACKER_PORT=$port wrapped sim up -d; then exit 1; fi
     grep -q 'TRACKER_PORT' out
 done
+for pair in 'sim 10020' 'real 10006'; do
+    read -r mode port <<<"$pair"
+    if TEST_BLOCK_ALL_DOCKER=true TRACKER_PORT=$port wrapped "$mode" up -d; then exit 1; fi
+    grep -q '生Visionのポート' out
+done
+if TEST_BLOCK_ALL_DOCKER=true VISION_PORT=23501 TRACKER_PORT=23501 wrapped sim up -d; then exit 1; fi
+grep -q '生Visionのポート' out
 set_comments 1 0
 if wrapped sim --tracker duck up -d; then exit 1; fi
 grep -q 'コメント' out
