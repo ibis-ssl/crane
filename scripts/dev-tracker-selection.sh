@@ -109,7 +109,10 @@ ensure_tracker_transition() {
 prepare_tracker_client() {
     local template=$1 target=$2 port=$3 tmp
     [[ ! -e $target ]] || return 0
-    command -v jq >/dev/null || { echo "公開ポートを変更する場合は jq が必要です。" >&2; return 1; }
+    command -v jq >/dev/null || {
+        echo "公開ポートを変更する場合は jq が必要です。" >&2
+        return 1
+    }
     mkdir -p -- "$(dirname "$target")" || return 1
     tmp=$(mktemp "${target}.XXXXXX") || return 1
     if jq -e --argjson port "$port" '.trackedPort = $port' "$template" >"$tmp" &&
