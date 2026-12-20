@@ -11,14 +11,21 @@
 
 ## SSLログレコーダーの更新と機体帰還の録画
 
-通常起動では `sim`／`real` とも `up` 時にイメージを取得します。レコーダーだけを更新するには、録画の区切りで次を実行します。実機では `sim` を `real` に変更してください。
-`pull` だけなら稼働中の録画は止まりません。下のコマンドは取得後にコンテナを再作成し、新しい録画を開始します。
+通常は、使うモード（`sim` または `real`）で起動するだけです。スクリプトは `up` 時にレコーダーのイメージを取得するので、別の更新操作は不要です。
+
+### 稼働中にレコーダーだけを更新する
+
+他のサービスはそのままでレコーダーを更新したいときだけ、録画の区切りで再作成します。次は **現在 `sim` で動いている場合**の例です。
 
 ```bash
 ./scripts/docker-dev.sh sim up -d --no-deps --force-recreate ssl-log-recorder
 ```
 
-既定は公式ログ（`.log.gz`）だけです。機体帰還も残す場合は、[設定例](../config/ssl-recorder-feedback.example.json)をコピーし、0番機の `base_address` だけを合わせます。機体番号の列挙は不要です。リポジトリの外に保存し、絶対パスを指定してから上の手順で再作成します。
+現在 `real` で動いているなら、このコマンドも `real` で実行します。更新のためにモードは切り替えません。`pull` はイメージを取得するだけで録画を止めません。上のコマンドはレコーダーを再作成するため、現在の録画が終わり、新しい録画が始まります。
+
+### 機体帰還を録画する
+
+既定では公式ログ（`.log.gz`）だけを記録します。機体帰還も残す場合は、[設定例](../config/ssl-recorder-feedback.example.json)をリポジトリの外にコピーし、0番機の `base_address` を使用環境に合わせます。機体番号の列挙は不要です。
 
 ```bash
 cp docker/config/ssl-recorder-feedback.example.json "$HOME/ssl-recorder-feedback.json"
@@ -26,7 +33,7 @@ cp docker/config/ssl-recorder-feedback.example.json "$HOME/ssl-recorder-feedback
 export SSL_RECORDER_FEEDBACK_CONFIG="$HOME/ssl-recorder-feedback.json"
 ```
 
-設定ファイルはコンテナの UID 1000 が読み取れ、保存先は同 UID が新規ファイルを作成できる権限にしてください。無効化は `unset SSL_RECORDER_FEEDBACK_CONFIG`（`.env` で指定した場合はその設定も削除）して再作成します。保存先は従来どおりリポジトリ直下です。`.feedback` は機体帰還、`.partial` は未完了のため、**外部に配布するのは完成した公式ログだけ**です。[ログ形式と対応付け](https://github.com/ibis-ssl/specs/blob/main/pc/match_feedback_log.md)を参照してください。
+設定ファイルはコンテナの UID 1000 が読み取れ、保存先は同 UID が新規ファイルを作成できる権限にしてください。設定後は通常起動で反映されます。稼働中のレコーダーに反映するときだけ、録画の区切りで[レコーダーを再作成](#稼働中にレコーダーだけを更新する)します。無効化する場合は `unset SSL_RECORDER_FEEDBACK_CONFIG` を実行し、`.env` にも指定していれば削除します。保存先は従来どおりリポジトリ直下です。`.feedback` は機体帰還、`.partial` は未完了のため、**外部に配布するのは完成した公式ログだけ**です。[ログ形式と対応付け](https://github.com/ibis-ssl/specs/blob/main/pc/match_feedback_log.md)を参照してください。
 
 配布先と版の固定方法は[録画経路の一覧](../README.md#sslログレコーダーを起動する経路)を参照してください。
 
