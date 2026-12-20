@@ -18,15 +18,15 @@ services:
   <<:
     - *erforce-tracking
     - *duck-tracking
-    - *standard-consumers  # GC と SSL ログ。外さない。
+    - *standard-consumers  # AutoRef・GC・SSL ログ。外さない。
 ```
 
 ```bash
-./scripts/docker-dev.sh sim config --services  # autoref-erforce と duck-tracker が表示される
+./scripts/docker-dev.sh sim config --services  # 「Composeで選択した追跡出力: Duck ER-Force」を確認
 ./scripts/docker-dev.sh sim up -d
 ```
 
-片方だけ起動したければ、不要な行の先頭に `#` を付けます。起動コマンドは変わりません。
+片方だけ使うには不要な追跡元の行に `#` を付けます。起動コマンドは変わりません。Duck だけを選んでも AutoRef は審判のために動き、内部追跡を Duck・GC・SSL ログの配信先に混ぜません。
 
 ### Crane が使う追跡元（1つだけ）
 

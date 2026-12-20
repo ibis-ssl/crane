@@ -1,8 +1,26 @@
 # 起動するトラッカーは services 先頭の2行で個別に選ぶ。Crane の受信元は tracker_source で別指定。
+x-tracker-layout: &tracker-layout
+  org.ibis-ssl.crane.tracker-layout: ${CRANE_TRACKER_LAYOUT:-compose}
+
+# 審判は常に1台。ER-Forceを公開しない場合もGCへの審判連携を維持し、内部追跡だけを別ポートに置く。
+x-autoref: &autoref
+  image: roboticserlangen/autoref:2025.1.0
+  network_mode: host
+  labels:
+    <<: *tracker-layout
+    org.ibis-ssl.crane.erforce-output: internal
+  command:
+    - --vision-port
+    - "${VISION_PORT:-10020}"
+    - --tracker-port
+    - "11019"
+    - --gc-port
+    - "${REFEREE_PORT:-11003}"
+
 x-standard-consumers: &standard-consumers
+  autoref-erforce: *autoref
   ssl-game-controller: &gc
-    labels: &tracker-layout
-      org.ibis-ssl.crane.tracker-layout: ${CRANE_TRACKER_LAYOUT:-compose}
+    labels: *tracker-layout
     image: robocupssl/ssl-game-controller:latest
     command:
       - -visionAddress
@@ -48,8 +66,10 @@ x-standard-consumers: &standard-consumers
 x-erforce-tracking: &erforce-tracking
   <<: *standard-consumers
   autoref-erforce:
-    labels: *tracker-layout
-    image: roboticserlangen/autoref:2025.1.0
+    <<: *autoref
+    labels:
+      <<: *tracker-layout
+      org.ibis-ssl.crane.erforce-output: public
     command:
       - --vision-port
       - "${VISION_PORT:-10020}"
@@ -57,7 +77,6 @@ x-erforce-tracking: &erforce-tracking
       - "${CRANE_ERFORCE_PORT:-${TRACKER_PORT:-11010}}"
       - --gc-port
       - "${REFEREE_PORT:-11003}"
-    network_mode: host
 
 # YAML のマージは先頭優先。ER-Force も選ぶと GC・SSL ログは ER-Force 側になる。
 x-duck-tracking: &duck-tracking
@@ -106,7 +125,7 @@ services:
   <<:
     - *erforce-tracking
     # - *duck-tracking
-    - *standard-consumers  # トラッカーを起動しなくても GC・SSL ログは通常どおり
+    - *standard-consumers  # AutoRef・GC・SSL ログ。外さない
 
   web-debugger:
     build:

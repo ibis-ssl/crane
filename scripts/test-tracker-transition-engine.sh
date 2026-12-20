@@ -31,7 +31,10 @@ x-inert: &inert
   labels:
     org.ibis-ssl.crane.tracker-layout: ${CRANE_TRACKER_LAYOUT:-compose}
 services:
-  autoref-erforce: *inert
+  autoref-erforce:
+    <<: *inert
+    labels:
+      org.ibis-ssl.crane.erforce-output: public
   # duck-tracker: *inert
   ssl-log-recorder: *inert
 YAML

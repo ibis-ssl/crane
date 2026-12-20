@@ -23,14 +23,14 @@ for er in 0 1; do for duck in 0 1; do
             if [[ $mode == sim ]]; then erport=11011; fi
             gc=$erport
         fi
-        if ((er)); then rec=$erport; fi
+        if ((er)); then rec=$erport; else erport=11019; fi
         bash scripts/docker-dev.sh "$mode" config --format json | sed -n '/^{/,$p' >selected.json
         jq -e --argjson er "$er" --argjson duck "$duck" --arg ep "$erport" --arg v "$vision" \
             --arg gc "224.5.23.2:$gc" --arg rec "224.5.23.2:$rec" '
             def opt($key): . as $cmd | $cmd[index($key)+1];
             .services | has("ssl-vision-client") and
-            (has("autoref-erforce") == ($er == 1)) and (has("duck-tracker") == ($duck == 1)) and
-            ($er == 0 or (.["autoref-erforce"].command | opt("--tracker-port") == $ep and opt("--vision-port") == $v)) and
+            has("autoref-erforce") and (.["autoref-erforce"].labels["org.ibis-ssl.crane.erforce-output"] == (if $er == 1 then "public" else "internal" end)) and (has("duck-tracker") == ($duck == 1)) and
+            (.["autoref-erforce"].command | opt("--tracker-port") == $ep and opt("--vision-port") == $v) and
             ($duck == 0 or (.["duck-tracker"].environment | .Tracker__SourceName == "duck-crane" and
                 .Tracker__Profiles__sim__Publish__Port == "11010" and .Tracker__Profiles__default__Publish__Port == "11010" and .VisionReceiver__Port == $v)) and
             (.["ssl-game-controller"].command | opt("-trackerAddress") == $gc) and
@@ -40,8 +40,8 @@ for er in 0 1; do for duck in 0 1; do
     # docker compose 単体でも、プロファイルではなく services のコメントが選択を決める。
     COMPOSE_PROFILES=tracker-duck "$COMPOSE_CLI" compose -f "$compose" config --format json >native.json
     jq -e --argjson er "$er" --argjson duck "$duck" '
-        .services | (has("autoref-erforce") == ($er == 1)) and (has("duck-tracker") == ($duck == 1)) and
-        ($er == 0 or $duck == 0 or
+        .services | has("autoref-erforce") and (.["autoref-erforce"].labels["org.ibis-ssl.crane.erforce-output"] == (if $er == 1 then "public" else "internal" end)) and (has("duck-tracker") == ($duck == 1)) and
+        ($duck == 0 or
           ((.["autoref-erforce"].command as $c | $c[($c|index("--tracker-port"))+1]) != .["duck-tracker"].environment.Tracker__Profiles__sim__Publish__Port))' native.json >/dev/null
 done; done
 set_comments 1 0

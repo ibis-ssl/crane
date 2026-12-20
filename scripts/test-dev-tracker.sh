@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 目的: dev Compose のコメントだけで Crane に追跡結果を送るサービスが切り替わることを調べる。
-# 期待: Duck は既定で無効。Duck 単独なら自動審判なし、併用なら審判と SSL ログは ER-Force 側に分ける。
+# 期待: Duck は既定で無効。Duck 単独でも自動審判は維持し、内部追跡は公開ポートから分ける。
 # docker compose config のみを使い、コンテナも実機通信も起動しない。
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -105,7 +105,7 @@ if [[ " $* " == *" ps "* && " $* " == *" --services "* ]]; then
     printf '%s\n' "${TEST_RUNNING_SERVICES:-}"
     exit 0
 fi
-if [[ " $* " == *" config --services "* ]]; then
+if [[ " $* " == *" config --services "* || " $* " == *" config autoref-erforce "* ]]; then
     exec "$COMPOSE_CLI" "$@"
 fi
 echo "stub: $*"
@@ -185,8 +185,8 @@ DUCK_TRACKER_IMAGE="$digest" resolved sim duck-tracker >fixed
 grep -Fq "image: $digest" fixed
 grep -q 'pull_policy: missing' fixed
 
-# 目的: Duck 単独では自動審判を起動せず、GC・SSL ログも Duck を購読する。
-# 期待: 併用時だけ ER-Force を追加し、実機はどちらも専用 LAN 確認前に止まる。
+# 目的: Duck 単独でも自動審判を維持し、GC・SSL ログは Duck を購読する。
+# 期待: 併用時だけ ER-Force の追跡結果を公開し、実機は専用 LAN 確認前に止まる。
 for selected in duck-tracking duck-only; do
     select_duck "$selected"
     check_recording_modes
@@ -195,7 +195,9 @@ for selected in duck-tracking duck-only; do
         bash scripts/docker-dev.sh "$mode" config --services >services
         [[ $(grep -cx duck-tracker services) == 1 ]]
         if [[ $selected == duck-only ]]; then
-            ! grep -qx autoref-erforce services || exit 1
+            grep -qx autoref-erforce services
+            resolved "$mode" autoref-erforce >private-ref
+            grep -A1 -- '--tracker-port' private-ref | grep -Fq '"11019"'
             check_tracking "$mode" none 11010
         fi
         if [[ $mode == sim ]]; then
@@ -230,11 +232,7 @@ for selected in duck-tracking duck-only; do
         fi
         PATH="$work/stub:$PATH" DUCK_REAL_EXCLUSIVE=1 bash scripts/docker-dev.sh "$mode" --minimal up >out 2>&1
         grep -q '^stub: .* duck-tracker' out
-        if [[ $selected == duck-only ]]; then
-            ! grep -q '^stub: .* autoref-erforce' out || exit 1
-        else
-            grep -q '^stub: .* autoref-erforce' out
-        fi
+        grep -q '^stub: .* autoref-erforce' out
     done
 done
 check_recorder_inputs "$root/docker/match-vs-tigers/docker-compose.yaml"

@@ -33,19 +33,34 @@ read_tracker_selection() {
     tracker_project_arguments
     local services er=false duck=false
     services=$("${compose[@]}" "${TRACKER_PROJECT_ARGS[@]}" config --services) || return 1
-    if grep -Fxq autoref-erforce <<<"$services"; then er=true; fi
+    # デフォルトと選択時で同じAutoRefコンテナを使う。サービスがあることと追跡の公開は別。
+    local autoref role
+    autoref=$("${compose[@]}" "${TRACKER_PROJECT_ARGS[@]}" config autoref-erforce) || return 1
+    # config が残す x-* テンプレートではなく、有効な services 以下のラベルだけを読む。
+    role=$(awk '/^services:$/ { services=1; next } /^[^ ]/ { services=0 }
+        services && $1 == "org.ibis-ssl.crane.erforce-output:" {print $2}' <<<"$autoref")
+    case "$role" in
+    public) er=true ;;
+    internal) ;;
+    *) echo "AutoRefの配信設定をComposeから特定できません。" >&2; return 1 ;;
+    esac
     if grep -Fxq duck-tracker <<<"$services"; then duck=true; fi
 
     export CRANE_DUCK_PORT=11010 CRANE_GC_TRACKER_PORT=11010 CRANE_SSL_TRACKER_PORT=11010
     CRANE_ERFORCE_PORT=11010
     if [[ $MODE == real ]]; then CRANE_ERFORCE_PORT=10010; fi
     CRANE_TRACKER_LAYOUT="$MODE"
+    local -a selected_outputs=()
     if [[ $MANUAL_TRACKER == true ]]; then
         CRANE_TRACKER_LAYOUT+=:manual
     else
-        if [[ $duck == true ]]; then CRANE_TRACKER_LAYOUT+=:duck; fi
+        if [[ $duck == true ]]; then
+            CRANE_TRACKER_LAYOUT+=:duck
+            selected_outputs+=(Duck)
+        fi
         if [[ $er == true ]]; then
             CRANE_TRACKER_LAYOUT+=:erforce
+            selected_outputs+=(ER-Force)
             if [[ $duck == true ]]; then
                 if [[ $MODE == sim ]]; then CRANE_ERFORCE_PORT=11011; fi
                 CRANE_GC_TRACKER_PORT=$CRANE_ERFORCE_PORT
@@ -53,6 +68,7 @@ read_tracker_selection() {
             CRANE_SSL_TRACKER_PORT=$CRANE_ERFORCE_PORT
         fi
     fi
+    CRANE_PUBLISHERS="${selected_outputs[*]:-なし}"
     export CRANE_ERFORCE_PORT CRANE_TRACKER_LAYOUT
 }
 

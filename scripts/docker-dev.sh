@@ -243,6 +243,7 @@ fi
 
 echo "=== Docker開発環境 ==="
 echo "モード: $MODE"
+echo "Composeで選択した追跡出力: $CRANE_PUBLISHERS"
 if [[ $MODE == "sim" ]]; then
     echo "シミュレータ: ER-Force"
 fi
