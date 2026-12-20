@@ -63,7 +63,9 @@ constexpr size_t MAX_ROBOT_NUM = 20;
 RVO2Planner::RVO2Planner(rclcpp::Node & node)
 : LocalPlannerBase("rvo2_local_planner", node),
   acceleration_factor("acceleration_factor", node, 1.5),
-  velocity_damping_gain("velocity_damping_gain", node, 0.5)
+  velocity_damping_gain("velocity_damping_gain", node, 0.5),
+  use_norm_braking("use_norm_braking", node, false),
+  final_approach_gain("final_approach_gain", node, 0.0)
 {
   crane::get_or_declare_parameter(node, "rvo_time_step", RVO_TIME_STEP);
   crane::get_or_declare_parameter(node, "rvo_neighbor_dist", RVO_NEIGHBOR_DIST);
@@ -269,7 +271,12 @@ auto RVO2Planner::computePreferredVelocityStage(
     return (abs_d > 1e-9) ? std::copysign(std::sqrt(2.0 * max_brk * abs_d), d) : 0.0;
   };
 
-  ctx.target_vel << brk_vel(position_diff.x()), brk_vel(position_diff.y());
+  if (use_norm_braking.getValue()) {
+    ctx.target_vel =
+      computeBrakingVelocityNorm(position_diff, max_brk, final_approach_gain.getValue());
+  } else {
+    ctx.target_vel << brk_vel(position_diff.x()), brk_vel(position_diff.y());
+  }
 
   const Vector2 current_vel(command.current_velocity.x, command.current_velocity.y);
   ctx.target_vel -= velocity_damping_gain.getValue() * current_vel;
