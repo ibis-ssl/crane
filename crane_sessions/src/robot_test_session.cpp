@@ -10,8 +10,31 @@ namespace crane
 {
 RobotTestSession::RobotTestSession(WorldModelWrapper::SharedPtr & world_model, rclcpp::Node & node)
 : SessionBase("robot_test_session", world_model),
-  topics_interface_(node.get_node_topics_interface())
+  topics_interface_(node.get_node_topics_interface()),
+  clock_(node.get_clock())
 {
+  last_external_command_time_.fill(rclcpp::Time(0, 0, clock_->get_clock_type()));
+  commands_sub_ = rclcpp::create_subscription<crane_msgs::msg::RobotCommands>(
+    topics_interface_, "/robot_commands", rclcpp::QoS(10),
+    [this](crane_msgs::msg::RobotCommands::ConstSharedPtr msg) {
+      std::lock_guard<std::mutex> lock(external_mutex_);
+      for (const auto & command : msg->robot_commands) {
+        if (command.robot_id >= last_external_command_time_.size()) {
+          continue;
+        }
+        // コマンドラッパーが付ける CommandSource（planner 名）が自分でないものは、外部の指令
+        bool own = false;
+        for (const auto & factor : command.planning_factors) {
+          if (factor.name == "CommandSource" && factor.value == "robot_test_session") {
+            own = true;
+          }
+        }
+        if (!own) {
+          last_external_command_time_[command.robot_id] = clock_->now();
+        }
+      }
+    });
+
   target_sub_ = rclcpp::create_subscription<crane_msgs::msg::RobotCommand>(
     topics_interface_, "/robot_test/target", rclcpp::QoS(1),
     [this](crane_msgs::msg::RobotCommand::ConstSharedPtr msg) {
@@ -32,6 +55,16 @@ RobotTestSession::RobotTestSession(WorldModelWrapper::SharedPtr & world_model, r
         }
       }
     });
+}
+
+auto RobotTestSession::hasRecentExternalCommand(uint8_t robot_id) const -> bool
+{
+  std::lock_guard<std::mutex> lock(external_mutex_);
+  if (robot_id >= last_external_command_time_.size()) {
+    return false;
+  }
+  const auto & t = last_external_command_time_[robot_id];
+  return t.nanoseconds() != 0 && (clock_->now() - t).seconds() < EXTERNAL_COMMAND_HOLD_SEC;
 }
 
 std::pair<SessionBase::Status, std::vector<crane_msgs::msg::RobotCommand>>
@@ -63,6 +96,11 @@ RobotTestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & 
         break;
       }
     }
+  }
+
+  // 外部から同じ機体へ指令が入っている間は、ターゲット未受信の停止も含めて自分の指令を出さない
+  if (hasRecentExternalCommand(actual_id)) {
+    return {SessionBase::Status::RUNNING, robot_commands};
   }
 
   if (!command_ || command_->getMsg().robot_id != actual_id) {
