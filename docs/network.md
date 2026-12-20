@@ -69,11 +69,13 @@ services:
 | 両方 | 11010 / 11010 | 11011 / 10010 | ER-Force |
 | なし | なし | なし | 11010 で待受（自動で起動しない） |
 
-コメントの変更を保存したら、シミュレーションはどの組み合わせでも次の1行で起動します。実機は後述の `real` の手順を使います。
+**シミュレーションでも実機でも、追跡元は同じ Compose のコメントで選択します。** 保存したら、起動先に合う行だけを実行します。実機で Duck を起動する場合は、先に[専用 LAN の送信元を確認](#実機のネットワーク)してください。`DUCK_REAL_EXCLUSIVE=1` はその確認済みを示すもので、追跡元の選択ではありません。
 
-```bash
-./scripts/docker-dev.sh sim up -d
-```
+| 起動先 | 実行するコマンド（1つだけ） |
+|---|---|
+| シミュレーション | `./scripts/docker-dev.sh sim up -d` |
+| 実機：Duck を選択した場合（併用を含む） | `DUCK_REAL_EXCLUSIVE=1 ./scripts/docker-dev.sh real up -d` |
+| 実機：Duck を選択していない場合 | `./scripts/docker-dev.sh real up -d` |
 
 併用時は同じ生 Vision を両方が受け、同じポートへ結果を送りません。Vision Client は通常どおり 11010 を表示し、GC と SSL ログは ER-Force の側を使います。通常構成では **Duck だけを選んでも ER-Force AutoRef は1台動きます**。AutoRef は生 Vision と審判情報を受け、反則判定を Game Controller に送ります。ER-Force を追跡元に選ばなかった場合も内部計算は続きますが、その追跡結果の送信先は専用ポート 11019 です。Crane・GC・SSL ログ・Vision Client はそこを購読しません。実機の ER-Force 単独では従来どおり GC は 11010、SSL ログは 10010 です。表は **起動スクリプト経由** の値です。スクリプトがモードと有効なサービスからポートを設定し、ネットワークの隔離・復元も行うため、生の `docker compose up` で代用しません。
 

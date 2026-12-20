@@ -21,11 +21,13 @@ services:
     - *standard-consumers  # AutoRef・GC・SSL ログ。外さない。
 ```
 
-片方だけ使う場合は、不要な追跡元の行に `#` を付けます。設定を保存したら、どの組み合わせでも次の1行で起動します。
+片方だけ使う場合は、不要な追跡元の行に `#` を付けます。**コメントによる選択はシミュレーションと実機で共通**です。設定を保存したら、起動先に合う行だけを実行します。実機で Duck を使うときは、先に[専用 LAN の送信元を確認](../../docs/network.md#実機のネットワーク)してください。
 
-```bash
-./scripts/docker-dev.sh sim up -d
-```
+| 起動先 | 実行するコマンド（1つだけ） |
+|---|---|
+| シミュレーション | `./scripts/docker-dev.sh sim up -d` |
+| 実機：Duck を選択した場合（併用を含む） | `DUCK_REAL_EXCLUSIVE=1 ./scripts/docker-dev.sh real up -d` |
+| 実機：Duck を選択していない場合 | `./scripts/docker-dev.sh real up -d` |
 
 Duck だけを選んでも AutoRef は審判のために動き、内部追跡を Duck・GC・SSL ログの配信先に混ぜません。
 
