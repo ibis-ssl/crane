@@ -30,6 +30,8 @@ limitations under the License.
   <arg name="position_control_config_version" default="2" description="位置制御設定パケットの版(2 か 3)。3 は全機の CM4 が対応してから"/>
   <arg name="robot_vision_hold_sec" default="0.15" description="ビジョンの更新が途切れても、最後の位置で利用可能とみなし続ける秒数"/>
   <arg name="robot_odom_fallback_sec" default="0.0" description="Atlas(4WS) でビジョンが robot_vision_hold_sec を超えて途切れたとき、feedback の odom 位置で利用可能のままにする上限秒数。0.0 で無効"/>
+  <arg name="tracker_stale_frames" default="0" description="Atlas(4WS) でトラッカーの速度が同一値のまま続いたフレーム数がこの値以上のとき、トラッカーの等速外挿とみなして位置を採用しない（外挿の始まりの位置とビジョン時刻を据え置く）。0 で無効"/>
+  <arg name="tracker_stale_min_speed" default="0.3" description="トラッカー外挿の検知を適用する最小速度 [m/s]。これ以下（停止中）では速度が同一でも外挿とみなさない"/>
   <!-- 経路追従の角の扱い。lateral_acceleration は planner の角の速度制限と、version 3 の設定パケット
        （CM4 の横加速度）の両方へ同じ値を渡す。lookahead_distance は version 3 で CM4 へ送る先読み距離。
        version 2 のときは CM4 が既定値（1.3 / 0.3）で動くので、これらは planner の計画にだけ効く -->
@@ -281,6 +283,8 @@ limitations under the License.
     <param name="field_geometry_config_path" value="$(var field_geometry_config_path)"/>
     <param name="robot_vision_hold_sec" value="$(var robot_vision_hold_sec)"/>
     <param name="robot_odom_fallback_sec" value="$(var robot_odom_fallback_sec)"/>
+    <param name="tracker_stale_frames" value="$(var tracker_stale_frames)"/>
+    <param name="tracker_stale_min_speed" value="$(var tracker_stale_min_speed)"/>
   </node>
 
   <!-- プレイ選択（試合状況に応じた戦略切り替え） -->

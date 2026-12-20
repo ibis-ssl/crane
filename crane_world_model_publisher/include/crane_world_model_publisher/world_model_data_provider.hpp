@@ -27,6 +27,7 @@
 #include <crane_msgs/msg/robot_info.hpp>
 #include <crane_msgs/msg/world_model.hpp>
 #include <crane_world_model_publisher/robot_odom_fallback.hpp>
+#include <crane_world_model_publisher/tracker_stale_detector.hpp>
 #include <crane_world_model_publisher/vision_ball_velocity_estimator.hpp>
 #include <deque>
 #include <functional>
@@ -236,6 +237,14 @@ private:
   };
   std::array<OdomFallbackState, 20> odom_fallback_state_{};
 
+  // トラッカーの等速外挿の検知（味方 4WS のみ）。tracker_stale_frames_ が 0 以下で無効（既定）。
+  int tracker_stale_frames_{0};
+  double tracker_stale_min_speed_{0.3};
+  std::array<TrackerStaleDetector, 20> tracker_stale_detectors_{};
+  // feedback から分かった味方の機体種別（4WS か）。processTrackedFrame は feedback を持たないため
+  // 最後に受信した値を覚えておく。未受信は 4WS でないものとして扱う。
+  std::array<bool, 20> our_robot_is_4ws_{};
+
   // エラー継続時間を算出するためのトラッキング用構造体
   struct ErrorTracker
   {
@@ -408,6 +417,11 @@ private:
   auto processTrackedFrame(const robocup_ssl_msgs::msg::TrackedFrame & tracked_frame) -> void;
   auto convertTrackedRobot(const robocup_ssl_msgs::msg::TrackedRobot & tracked_robot)
     -> crane_msgs::msg::RobotInfo;
+  // トラッカーの外挿を検知したロボットの位置・時刻を、外挿の始まりのものに据え置く
+  // （tracker_stale_frames_ > 0 の味方 4WS のみ）。
+  auto applyTrackerStaleHold(
+    crane_msgs::msg::RobotInfo & robot, const robocup_ssl_msgs::msg::TrackedFrame & tracked_frame,
+    const robocup_ssl_msgs::msg::TrackedRobot & tracked_robot, const rclcpp::Time & now) -> void;
 };
 }  // namespace crane
 

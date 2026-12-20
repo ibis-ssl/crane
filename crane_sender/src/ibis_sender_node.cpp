@@ -31,6 +31,7 @@
 #include "crane_sender/atlas_position_control.hpp"
 #include "crane_sender/latency_time.hpp"
 #include "crane_sender/robot_packet.h"
+#include "crane_sender/vision_observation.hpp"
 
 namespace crane
 {
@@ -624,6 +625,21 @@ private:
     freeifaddrs(interfaces);
   }
 
+  // Radxa へ送る観測位置。world model が odom 代用中なら最後の正常な観測、それ以外は current_pose。
+  std::pair<double, double> selectVisionObservation(const crane_msgs::msg::RobotCommand & command)
+  {
+    if (world_model) {
+      for (const auto & robot : world_model->getMsg().robot_info_ours) {
+        if (robot.id != command.robot_id) continue;
+        const bool stamp_valid = robot.vision.stamp.sec != 0 || robot.vision.stamp.nanosec != 0;
+        return vision_observation::selectObservationXY(
+          command.current_pose.x, command.current_pose.y, robot.pose.x, robot.pose.y,
+          robot.vision.pose.x, robot.vision.pose.y, stamp_valid);
+      }
+    }
+    return {command.current_pose.x, command.current_pose.y};
+  }
+
   RobotCommandV2 createRobotPacket(
     const crane_msgs::msg::RobotCommand & command, int counter,
     const std::vector<uint8_t> & available_ids)
@@ -643,8 +659,13 @@ private:
 
     packet.header = 0x00;
     packet.check_counter = counter;
-    packet.vision_global_pos[0] = command.current_pose.x;
-    packet.vision_global_pos[1] = command.current_pose.y;
+    {
+      // odom 代用中は、制御用の current_pose（odom）ではなく最後の正常な観測を送る。
+      // 経過時間は観測の時刻から計算しているので、この組で Radxa の移動量の加算が整合する。
+      auto [obs_x, obs_y] = selectVisionObservation(command);
+      packet.vision_global_pos[0] = obs_x;
+      packet.vision_global_pos[1] = obs_y;
+    }
     packet.vision_global_theta = command.current_pose.theta;
     packet.is_vision_available =
       std::count(available_ids.begin(), available_ids.end(), command.robot_id) == 1;

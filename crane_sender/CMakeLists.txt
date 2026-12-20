@@ -42,6 +42,7 @@ if (BUILD_TESTING)
   ament_auto_add_gtest(test_robot_packet test/test_robot_packet.cpp)
   ament_auto_add_gtest(test_atlas_pad_polar test/test_atlas_pad_polar.cpp)
   ament_auto_add_gtest(test_atlas_position_control test/test_atlas_position_control.cpp)
+  ament_auto_add_gtest(test_vision_observation test/test_vision_observation.cpp)
   # /world_model・/robot_commands を実際に流すので、動いている crane と混ざらないようドメインを分ける
   ament_auto_add_gtest(test_sender_callback test/test_sender_callback.cpp
     ENV ROS_DOMAIN_ID=87 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)

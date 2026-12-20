@@ -54,6 +54,13 @@ WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
   crane::get_or_declare_parameter(node, "feedback_stale_timeout_ms", feedback_stale_timeout_ms_);
   crane::get_or_declare_parameter(node, "robot_vision_hold_sec", robot_vision_hold_sec_);
   crane::get_or_declare_parameter(node, "robot_odom_fallback_sec", robot_odom_fallback_sec_);
+  crane::get_or_declare_parameter(node, "tracker_stale_frames", tracker_stale_frames_);
+  crane::get_or_declare_parameter(node, "tracker_stale_min_speed", tracker_stale_min_speed_);
+  for (auto & detector : tracker_stale_detectors_) {
+    detector.setConfig(
+      TrackerStaleConfig{
+        .stale_frames = tracker_stale_frames_, .min_speed = tracker_stale_min_speed_});
+  }
 
   // Initialize UDP receivers
 
@@ -493,6 +500,10 @@ crane_msgs::msg::WorldModel WorldModelDataProvider::getMsg()
     for (auto & robot : vision_robots) {
       if (auto it = feedback_map.find(robot.id); it != feedback_map.end()) {
         const auto & feedback = *it->second;
+        if (team_idx == our_team_index && robot.id < our_robot_is_4ws_.size()) {
+          our_robot_is_4ws_[robot.id] =
+            feedback.machine_type == crane_msgs::msg::RobotFeedback::MACHINE_TYPE_4WS;
+        }
         const auto feedback_age_ms =
           (current_time - rclcpp::Time(feedback.received_stamp)).seconds() * 1000.0;
         if (feedback_age_ms > static_cast<double>(feedback_stale_timeout_ms_)) {
@@ -661,10 +672,12 @@ auto WorldModelDataProvider::applyOdomFallback(
     return;
   }
 
-  // 位置だけを odom に置き換える。向きは最後のビジョン値のまま
+  // 制御用の位置（pose）だけを odom に置き換える。向きは最後のビジョン値のまま
   // （feedback の yaw_angle はフィールド座標の向きではない）。
-  robot.vision.pose.x = input.odom_x;
-  robot.vision.pose.y = input.odom_y;
+  // vision.pose / vision.stamp は「最後の正常な観測」のまま残す。sender は Radxa へ
+  // この観測と実際の経過時間を送る。Radxa(AtlasOdometry)は「観測 + 観測後の移動量」を odom として
+  // 返すので、odom を観測として送り返すと移動量が二重に足され、フィードバックの遅れ分だけ
+  // ずれが累積する。観測を固定すれば閉ループにならない。
   robot.pose.x = input.odom_x;
   robot.pose.y = input.odom_y;
   if (
@@ -1043,6 +1056,75 @@ auto WorldModelDataProvider::processTrackedFrame(
     auto & robot = robot_info_[team_index][robot_id];
     robot = convertTrackedRobot(tracked_robot);
     robot.vision.stamp = now;
+
+    // 味方 4WS のトラッカー外挿を検知したら、外挿の始まり（最後の正常な位置）に戻し、
+    // 時刻も据え置く。stamp が古いままなので、robot_vision_hold_sec_ を超えれば利用不可になり、
+    // robot_odom_fallback_sec_ > 0 なら odom 代用につながる。
+    const int our_team_index = (our_team_color_ == TeamColor::BLUE) ? 0 : 1;
+    if (
+      tracker_stale_frames_ > 0 && team_index == our_team_index &&
+      robot_id < our_robot_is_4ws_.size() && our_robot_is_4ws_[robot_id] &&
+      robot.available_vision) {
+      applyTrackerStaleHold(robot, tracked_frame, tracked_robot, now);
+    }
+  }
+}
+
+auto WorldModelDataProvider::applyTrackerStaleHold(
+  crane_msgs::msg::RobotInfo & robot, const robocup_ssl_msgs::msg::TrackedFrame & tracked_frame,
+  const robocup_ssl_msgs::msg::TrackedRobot & tracked_robot, const rclcpp::Time & now) -> void
+{
+  auto & detector = tracker_stale_detectors_[robot.id];
+
+  TrackerStaleSample sample;
+  sample.has_frame_id = tracked_frame.frame_number != 0 || tracked_frame.timestamp != 0.0;
+  sample.frame_number = tracked_frame.frame_number;
+  sample.frame_timestamp = tracked_frame.timestamp;
+  sample.recv_time_ns = now.nanoseconds();
+  sample.x = robot.pose.x;
+  sample.y = robot.pose.y;
+  sample.theta = tracked_robot.orientation;
+  sample.vx = robot.velocity.x;
+  sample.vy = robot.velocity.y;
+
+  const auto result = detector.update(sample);
+
+  if (result.event == TrackerStaleEvent::STARTED) {
+    RCLCPP_WARN_THROTTLE(
+      node.get_logger(), *node.get_clock(), 1000,
+      "ロボット%d: トラッカーの外挿を検知（速度 (%.2f, %.2f) m/s が %d フレーム同一）。"
+      "外挿の始まりの位置(%.3f, %.3f)に戻し、ビジョン時刻を据え置く",
+      robot.id, sample.vx, sample.vy, result.run_length, result.last_good.x, result.last_good.y);
+  } else if (result.event == TrackerStaleEvent::RECOVERED) {
+    RCLCPP_WARN_THROTTLE(
+      node.get_logger(), *node.get_clock(), 1000,
+      "ロボット%d: トラッカーの外挿から復帰（検出が戻った）。位置(%.3f, %.3f)を再び採用", robot.id,
+      sample.x, sample.y);
+  }
+
+  if (!result.stale) return;
+
+  // 外挿された位置・速度・時刻を捨て、外挿の始まりのものに据え置く。
+  const auto & good = result.last_good;
+  const rclcpp::Time good_stamp(good.recv_time_ns, now.get_clock_type());
+  robot.pose.x = good.x;
+  robot.pose.y = good.y;
+  robot.pose.theta = crane::normalizeAngle(good.theta);
+  robot.velocity.x = good.vx;
+  robot.velocity.y = good.vy;
+  robot.velocity_norm = static_cast<float>(std::hypot(good.vx, good.vy));
+  robot.vision.pose.x = good.x;
+  robot.vision.pose.y = good.y;
+  robot.vision.pose.theta = good.theta;
+  robot.vision.stamp = good_stamp;
+  // トラッカーの更新時刻も据え置く。進め続けると world_model_wrapper が available_tracker を
+  // 真のまま保ち、保持時間を超えても利用可能になってしまう。
+  robot.last_tracker_detection_stamp = good_stamp;
+
+  const double age = (now - good_stamp).seconds();
+  if (age < 0.0 || age > robot_vision_hold_sec_) {
+    robot.available_vision = false;
+    robot.available_tracker = false;
   }
 }
 
