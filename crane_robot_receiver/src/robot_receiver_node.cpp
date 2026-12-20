@@ -10,7 +10,9 @@
 #include <crane_msgs/msg/cm4_diagnostics.hpp>
 #include <crane_msgs/msg/robot_feedback.hpp>
 #include <crane_msgs/msg/robot_feedback_array.hpp>
+#include <crane_msgs/msg/robot_status_array.hpp>
 #include <crane_robot_receiver/cm4_diagnostics_protocol.hpp>
+#include <crane_robot_receiver/cm4_status_protocol.hpp>
 #include <crane_robot_receiver/robot_feedback_aggregation.hpp>
 #include <crane_utils/parameter.hpp>
 #include <deque>
@@ -326,6 +328,56 @@ private:
   rclcpp::Clock clock_;
 };
 
+// CM4 共通状態パケット（224.5.20.(100+N):(50200+N)、55B）の受信。
+// 最新の1件だけ保持し、到着時刻で鮮度を判定する（古い値を新しい値として繰り返さない）。
+class Cm4StatusReceiver
+{
+public:
+  Cm4StatusReceiver(
+    asio::io_context & io_ctx, const std::string & host, const int port, const int robot_id)
+  : robot_id(robot_id),
+    receiver_(std::make_unique<crane::AsyncUdpReceiver>(io_ctx, host, port, protocol::BUFFER_SIZE)),
+    clock_(RCL_ROS_TIME)
+  {
+    receiver_->startReceive(
+      [this](const std::vector<char> & buf, size_t size) { onReceive(buf, size); });
+  }
+
+  // asio スレッドから呼ばれる
+  void onReceive(const std::vector<char> & buf, size_t size)
+  {
+    namespace status = crane::robot_receiver::cm4_status;
+    const auto stamp = clock_.now();
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (status::validate(buf, size) != status::Validation::Ok) {
+      ++discarded_count_;
+      return;
+    }
+    latest_ = std::make_pair(stamp, status::decode(buf));
+  }
+
+  auto latest() -> std::optional<std::pair<rclcpp::Time, crane::robot_receiver::cm4_status::Packet>>
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return latest_;
+  }
+
+  auto discardedCount() -> uint32_t
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return discarded_count_;
+  }
+
+  const int robot_id;
+
+private:
+  std::unique_ptr<crane::AsyncUdpReceiver> receiver_;
+  std::mutex mutex_;
+  std::optional<std::pair<rclcpp::Time, crane::robot_receiver::cm4_status::Packet>> latest_;
+  uint32_t discarded_count_ = 0;
+  rclcpp::Clock clock_;
+};
+
 class RobotReceiverNode : public rclcpp::Node
 {
   // receivers のソケットより後に破棄されるよう、receivers より先に宣言する
@@ -344,7 +396,11 @@ public:
     int cm4_diagnostics_port_base = crane::get_or_declare_parameter(
       this, "cm4_diagnostics_port_base", crane::robot_receiver::cm4_diagnostics::PORT_BASE);
 
+    int cm4_status_port_base = crane::get_or_declare_parameter(
+      this, "cm4_status_port_base", crane::robot_receiver::cm4_status::PORT_BASE);
+
     publisher = create_publisher<crane_msgs::msg::RobotFeedbackArray>("/robot_feedback", 10);
+    status_publisher = create_publisher<crane_msgs::msg::RobotStatusArray>("/robot_status", 10);
     cm4_diagnostics_publisher =
       create_publisher<crane_msgs::msg::Cm4Diagnostics>("/cm4_diagnostics", 100);
     RCLCPP_INFO(get_logger(), "Listening for robot feedbacks (max_robot_id: %d)", max_robot_id);
@@ -374,6 +430,19 @@ public:
         RCLCPP_WARN(
           get_logger(), "Failed to listen on %s:%d (cm4 diagnostics) for robot %d: %s", ip.c_str(),
           port, i, e.what());
+      }
+    }
+
+    for (int i = 0; i <= max_robot_id; i++) {
+      std::string ip = std::format("{}.{}", ip_base, i + ip_offset);
+      int port = cm4_status_port_base + i;
+      try {
+        cm4_status_receivers.push_back(
+          std::make_shared<Cm4StatusReceiver>(asio_ctx_.io_context, ip, port, i));
+      } catch (const std::exception & e) {
+        RCLCPP_WARN(
+          get_logger(), "Failed to listen on %s:%d (cm4 status) for robot %d: %s", ip.c_str(), port,
+          i, e.what());
       }
     }
 
@@ -450,6 +519,7 @@ public:
       }
       publisher->publish(msg);
       publishCm4Diagnostics();
+      publishRobotStatus(now);
     });
   }
 
@@ -465,6 +535,8 @@ public:
   std::vector<std::shared_ptr<RobotFeedbackReceiver>> receivers;
   std::vector<std::shared_ptr<Cm4DiagnosticsReceiver>> cm4_diagnostics_receivers;
   rclcpp::Publisher<crane_msgs::msg::Cm4Diagnostics>::SharedPtr cm4_diagnostics_publisher;
+  std::vector<std::shared_ptr<Cm4StatusReceiver>> cm4_status_receivers;
+  rclcpp::Publisher<crane_msgs::msg::RobotStatusArray>::SharedPtr status_publisher;
 
   rclcpp::Publisher<crane_msgs::msg::RobotFeedbackArray>::SharedPtr publisher;
 
@@ -548,6 +620,66 @@ private:
       warnNewDiscards(*receiver);
     }
   }
+
+  // 到着から 100 ms 未満の最新状態だけを配信する（/robot_feedback と同じ鮮度規則）
+  void publishRobotStatus(const rclcpp::Time & now)
+  {
+    using std::chrono::operator""ms;
+    crane_msgs::msg::RobotStatusArray array;
+    for (auto & receiver : cm4_status_receivers) {
+      warnNewStatusDiscards(*receiver, now);
+      const auto latest = receiver->latest();
+      if (!latest) continue;
+      const auto & [stamp, p] = *latest;
+      if ((now - stamp) >= 100ms) continue;
+
+      crane_msgs::msg::RobotStatus m;
+      m.received_stamp = stamp;
+      m.robot_id = receiver->robot_id;
+      m.version = p.version;
+      m.machine_type = p.machine_type;
+      m.hardware_flags = p.hardware_flags;
+      m.has_local_camera =
+        (p.hardware_flags & crane::robot_receiver::cm4_status::HARDWARE_FLAG_LOCAL_CAMERA) != 0;
+      m.position_x = p.position_x;
+      m.position_y = p.position_y;
+      m.velocity_x = p.velocity_x;
+      m.velocity_y = p.velocity_y;
+      m.yaw = p.yaw;
+      m.ball_detect = p.ball_detect != 0;
+      m.error_id = p.error_id;
+      m.error_info = p.error_info;
+      m.error_value = p.error_value;
+      m.battery_voltage = p.battery_voltage;
+      m.capacitor_voltage = p.capacitor_voltage;
+      m.drive_motor_temp = p.drive_motor_temp;
+      m.steering_motor_temp = p.steering_motor_temp;
+      m.fet_temp = p.fet_temp;
+      m.coil_temp = p.coil_temp;
+      m.drive_motor_current = p.drive_motor_current;
+      m.status_age_ms = static_cast<float>((now - stamp).nanoseconds() * 1e-6);
+      array.status.push_back(m);
+    }
+    status_publisher->publish(array);
+  }
+
+  // 前回の警告以降に増えた破棄だけを、機体ごとに 10 秒に 1 回まで通知する
+  void warnNewStatusDiscards(Cm4StatusReceiver & receiver, const rclcpp::Time & now)
+  {
+    using std::chrono_literals::operator""s;
+    const auto discarded = receiver.discardedCount();
+    auto & state = cm4_status_discard_state_[receiver.robot_id];
+    if (discarded == state.reported) return;
+    if (state.reported != 0 && (now - state.last_warn) < 10s) return;
+    RCLCPP_WARN(
+      get_logger(),
+      "robot %d: CM4 共通状態パケットを %u 件破棄しました（長さが 55B でない、version が 1 でない、"
+      "機種が未定義、または数値が有限でない。累計 %u）",
+      receiver.robot_id, discarded - state.reported, discarded);
+    state.reported = discarded;
+    state.last_warn = now;
+  }
+  std::map<int, DiscardWarnState> cm4_status_discard_state_;
 
   rclcpp::TimerBase::SharedPtr timer;
 
