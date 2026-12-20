@@ -69,11 +69,10 @@ services:
 | 両方 | 11010 / 11010 | 11011 / 10010 | ER-Force |
 | なし | なし | なし | 11010 で待受（自動で起動しない） |
 
-どの組合せも起動コマンドは同じです。配信元の選択をコマンド引数や環境変数に書く必要はありません。
+コメントの変更を保存したら、シミュレーションはどの組み合わせでも次の1行で起動します。実機は後述の `real` の手順を使います。
 
 ```bash
-./scripts/docker-dev.sh sim config --services   # 先頭の「Composeで選択した追跡出力」を確認
-./scripts/docker-dev.sh sim up -d               # 実機は後述の real 手順
+./scripts/docker-dev.sh sim up -d
 ```
 
 併用時は同じ生 Vision を両方が受け、同じポートへ結果を送りません。Vision Client は通常どおり 11010 を表示し、GC と SSL ログは ER-Force の側を使います。通常構成では **Duck だけを選んでも ER-Force AutoRef は1台動きます**。AutoRef は生 Vision と審判情報を受け、反則判定を Game Controller に送ります。ER-Force を追跡元に選ばなかった場合も内部計算は続きますが、その追跡結果の送信先は専用ポート 11019 です。Crane・GC・SSL ログ・Vision Client はそこを購読しません。実機の ER-Force 単独では従来どおり GC は 11010、SSL ログは 10010 です。表は **起動スクリプト経由** の値です。スクリプトがモードと有効なサービスからポートを設定し、ネットワークの隔離・復元も行うため、生の `docker compose up` で代用しません。
@@ -81,6 +80,10 @@ services:
 運転中の構成を変える場合は、録画の区切りで、**今のコメントのまま** `./scripts/docker-dev.sh sim down` で停止してから編集します。異なる選択の配信元・GC・SSL ログが動いていれば、新しい構成の起動は自動停止せずに中断します。別プロジェクト・別ホストの送信元は検出しません。Crane の受信元だけを変えるときは Compose の停止・編集は不要です。
 
 `--manual-tracker` はホストで別に動かす開発モードです。通常の Duck 単独構成とは異なり、Compose 側のトラッカーと AutoRef の起動を省きます。
+
+#### 設定だけを確認する（任意）
+
+起動前に選択内容を見たいときは `./scripts/docker-dev.sh sim config --services` を実行し、先頭の「Composeで選択した追跡出力」を確認します。このコマンドは設定を表示するだけで、追跡元の選択も起動もしません。
 
 ### 併用中に Crane の追跡元だけを選ぶ
 
