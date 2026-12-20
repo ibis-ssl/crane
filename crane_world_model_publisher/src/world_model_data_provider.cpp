@@ -322,8 +322,7 @@ auto WorldModelDataProvider::on_udp_timer() -> void
       robocup_ssl::TrackerWrapperPacket wrapper_packet;
       if (
         wrapper_packet.ParseFromString(tracker_packet.data) && wrapper_packet.has_tracked_frame() &&
-        (config_.tracker_source_name == "*" ||
-         wrapper_packet.source_name() == config_.tracker_source_name)) {
+        acceptsTracker(wrapper_packet)) {
         auto tracked_frame_msg = parseTrackedFrameFromWrapper(wrapper_packet);
         latest_tracked_frame = tracked_frame_msg;
         has_tracked_frame_updated_ = true;
@@ -340,6 +339,23 @@ auto WorldModelDataProvider::on_udp_timer() -> void
 
   // 設定ファイルで初期化済みでも、Vision geometry受信後の更新を反映するため毎周期評価する
   updateGeometryIfNeeded();
+}
+
+auto WorldModelDataProvider::acceptsTracker(const robocup_ssl::TrackerWrapperPacket & packet) -> bool
+{
+  const auto & uuid = packet.uuid();
+  const auto & name = packet.source_name();
+  if (config_.tracker_source_name != "*" && name != config_.tracker_source_name) {
+    return false;
+  }
+  if (uuid.empty() && name.empty()) {
+    return false;  // 共通ポートでは識別子のない送信元を区別できない。
+  }
+  if (!active_tracker_source_) {
+    active_tracker_source_.emplace(uuid, name);
+    RCLCPP_INFO(node.get_logger(), "Tracker source: %s (UUID: %s)", name.c_str(), uuid.c_str());
+  }
+  return active_tracker_source_->first == uuid && active_tracker_source_->second == name;
 }
 
 auto WorldModelDataProvider::updateGeometryIfNeeded() -> void

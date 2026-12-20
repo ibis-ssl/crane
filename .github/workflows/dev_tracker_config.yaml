@@ -5,7 +5,7 @@ on:
       - 'docker/dev/**'
       - 'scripts/docker-dev.sh'
       - 'scripts/*tracker*.sh'
-      - 'scripts/tests/tracker_vision_probe.cpp'
+      - 'scripts/tests/tracker_*_probe.cpp'
       - '.github/workflows/dev_tracker_config.yaml'
   workflow_dispatch:
 permissions:
@@ -29,5 +29,5 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install protobuf compiler for the synthetic Vision probe
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
-      - name: Verify AutoRef registration and isolated tracked output with the actual images
+      - name: Verify shared tracker recording, single-source logs and AutoRef registration with the actual images
         run: bash scripts/test-tracker-autoref-live.sh

@@ -19,14 +19,14 @@ x-autoref: &autoref
 
 x-standard-consumers: &standard-consumers
   autoref-erforce: *autoref
-  ssl-game-controller: &gc
+  ssl-game-controller:
     labels: *tracker-layout
     image: robocupssl/ssl-game-controller:latest
     command:
       - -visionAddress
       - 224.5.23.2:${VISION_PORT:-10020}
       - -trackerAddress
-      - 224.5.23.2:${CRANE_GC_TRACKER_PORT:-11010}
+      - 224.5.23.2:11010
       - -publishAddress
       - 224.5.23.1:11003
       - -address
@@ -35,7 +35,7 @@ x-standard-consumers: &standard-consumers
       - ./config:/config:rw
     network_mode: host
 
-  ssl-log-recorder: &recorder
+  ssl-log-recorder:
     labels: *tracker-layout
     image: ${SSL_LOG_RECORDER_IMAGE:-ghcr.io/ibis-ssl/ssl-log-recorder:latest}
     pull_policy: ${SSL_LOG_RECORDER_PULL_POLICY:-always}
@@ -64,7 +64,6 @@ x-standard-consumers: &standard-consumers
       - "-feedback-config=${SSL_RECORDER_FEEDBACK_CONFIG:+/recorder/feedback.json}"
 
 x-erforce-tracking: &erforce-tracking
-  <<: *standard-consumers
   autoref-erforce:
     <<: *autoref
     labels:
@@ -78,7 +77,7 @@ x-erforce-tracking: &erforce-tracking
       - --gc-port
       - "${REFEREE_PORT:-11003}"
 
-# YAML のマージは先頭優先。ER-Force も選ぶと GC・SSL ログは ER-Force 側になる。
+# 公開する両トラッカーは同じ宛先へ送る。Crane は名前で選び、SSL ログには両方を残す。
 x-duck-tracking: &duck-tracking
   duck-tracker:
     labels: *tracker-layout
@@ -91,33 +90,9 @@ x-duck-tracking: &duck-tracking
       Tracker__SourceName: duck-crane
       Tracker__ActiveProfileName: ${DUCK_TRACKER_PROFILE:-sim}
       Tracker__Profiles__sim__Publish__MulticastAddress: 224.5.23.2
-      Tracker__Profiles__sim__Publish__Port: "${CRANE_DUCK_PORT:-11011}"
+      Tracker__Profiles__sim__Publish__Port: "11010"
       Tracker__Profiles__default__Publish__MulticastAddress: 224.5.23.2
-      Tracker__Profiles__default__Publish__Port: "${CRANE_DUCK_PORT:-11011}"
-
-  ssl-game-controller:
-    <<: *gc
-    command:
-      - -visionAddress
-      - 224.5.23.2:${VISION_PORT:-10020}
-      - -trackerAddress
-      - 224.5.23.2:${CRANE_GC_TRACKER_PORT:-11011}
-      - -publishAddress
-      - 224.5.23.1:11003
-      - -address
-      - :8081
-
-  ssl-log-recorder:
-    <<: *recorder
-    command:
-      - -referee-address
-      - "224.5.23.1:${REFEREE_PORT:-11003}"
-      - -vision-address
-      - "224.5.23.2:${VISION_PORT:-10020}"
-      - -vision-tracker-address
-      - "224.5.23.2:${CRANE_SSL_TRACKER_PORT:-11011}"
-      - -vision-legacy-enabled=false
-      - "-feedback-config=${SSL_RECORDER_FEEDBACK_CONFIG:+/recorder/feedback.json}"
+      Tracker__Profiles__default__Publish__Port: "11010"
 
 services:
   # 起動したい各行をコメント解除する。2行とも有効にすれば両方、両方コメントなら配信元なし。

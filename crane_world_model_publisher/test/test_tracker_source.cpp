@@ -18,7 +18,13 @@ namespace
 using boost::asio::ip::udp;
 using namespace std::chrono_literals;
 
-class TrackerSourceTest : public ::testing::TestWithParam<std::string>
+struct SourceCase
+{
+  std::string selected;
+  std::string first;
+};
+
+class TrackerSourceTest : public ::testing::TestWithParam<SourceCase>
 {
 protected:
   static void SetUpTestSuite() { rclcpp::init(0, nullptr); }
@@ -35,7 +41,8 @@ TEST_P(TrackerSourceTest, AcceptsOnlyTheSelectedFramesOnLoopback)
   const auto endpoint = reserve.local_endpoint();
   udp::socket sender(io, udp::endpoint(localhost, 0));
   reserve.close();
-  const auto & selected = GetParam();
+  const auto & [selected, first] = GetParam();
+  const auto & expected = selected.empty() ? first : selected;
 
   rclcpp::NodeOptions options;
   std::vector<rclcpp::Parameter> params{
@@ -52,9 +59,9 @@ TEST_P(TrackerSourceTest, AcceptsOnlyTheSelectedFramesOnLoopback)
   rclcpp::Node node("test_tracker_source", options);
   crane::WorldModelDataProvider provider(node);
 
-  auto send = [&](const std::string & source, int id) {
+  auto send = [&](const std::string & source, int id, const std::string & uuid) {
     robocup_ssl::TrackerWrapperPacket packet;
-    packet.set_uuid("test-" + source);
+    packet.set_uuid(uuid);
     if (!source.empty()) {
       packet.set_source_name(source);
     }
@@ -70,10 +77,14 @@ TEST_P(TrackerSourceTest, AcceptsOnlyTheSelectedFramesOnLoopback)
     sender.send_to(boost::asio::buffer(packet.SerializeAsString()), endpoint);
   };
 
-  send("duck-crane", 1);
-  send("ER-FORCE", 2);
-  send("", 3);
-  send(selected, 4);
+  auto uuid = [](const std::string & source) { return "test-" + source; };
+  send("", 6, "");  // 無名かつ UUID なしは既定の受信元としても採用しない。
+  send(first, 0, uuid(first));
+  send("duck-crane", 1, uuid("duck-crane"));
+  send("ER-FORCE", 2, uuid("ER-FORCE"));
+  send("", 3, uuid(""));
+  send(expected, 5, "second-producer-with-the-same-name");
+  send(expected, 4, uuid(expected));
 
   const auto & blue = provider.getRobotInfo(0);
   const auto deadline = std::chrono::steady_clock::now() + 2s;
@@ -82,11 +93,16 @@ TEST_P(TrackerSourceTest, AcceptsOnlyTheSelectedFramesOnLoopback)
     std::this_thread::sleep_for(1ms);
   }
   ASSERT_TRUE(blue.at(4).available_tracker);
-  EXPECT_EQ(blue.at(1).available_tracker, selected.empty() || selected == "duck-crane");
-  EXPECT_EQ(blue.at(2).available_tracker, selected.empty() || selected == "ER-FORCE");
-  EXPECT_EQ(blue.at(3).available_tracker, selected.empty());
+  EXPECT_EQ(blue.at(1).available_tracker, expected == "duck-crane");
+  EXPECT_EQ(blue.at(2).available_tracker, expected == "ER-FORCE");
+  EXPECT_EQ(blue.at(3).available_tracker, expected.empty());
+  EXPECT_FALSE(blue.at(5).available_tracker);
+  EXPECT_FALSE(blue.at(6).available_tracker);
 }
 
 INSTANTIATE_TEST_SUITE_P(
-  Sources, TrackerSourceTest, ::testing::Values("duck-crane", "ER-FORCE", ""));
+  Sources, TrackerSourceTest,
+  ::testing::Values(
+    SourceCase{"duck-crane", "ER-FORCE"}, SourceCase{"ER-FORCE", "duck-crane"},
+    SourceCase{"", "duck-crane"}, SourceCase{"", "ER-FORCE"}, SourceCase{"", ""}));
 }  // namespace

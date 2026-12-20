@@ -33,11 +33,9 @@ check() {
     }
 }
 for sim in true false; do
-    erport=10010
-    [[ $sim == false ]] || erport=11011
     check '11010/*' sim:="$sim"
     check '11010/duck-crane' sim:="$sim" tracker_source:=duck
-    check "$erport/ER-FORCE" sim:="$sim" tracker_source:=erforce
+    check '11010/ER-FORCE' sim:="$sim" tracker_source:=erforce
     check '23500/*' sim:="$sim" tracker_source:=port tracker_port:=23500
     check '23500/duck-crane' sim:="$sim" tracker_source:=duck tracker_port:=23500
     check '23500/ER-FORCE' sim:="$sim" tracker_source:=erforce tracker_port:=23500

@@ -66,7 +66,7 @@ services:
 |---|---|---|---|
 | `erforce-tracking` | なし | 11010 / 10010 | ER-Force |
 | `duck-tracking` | 11010 / 11010 | なし | Duck |
-| 両方 | 11010 / 11010 | 11011 / 10010 | ER-Force |
+| 両方 | 11010 / 11010 | 11010 / 11010 | Duck と ER-Force（1つの公式ログ） |
 | なし | なし | なし | 11010 で待受（自動で起動しない） |
 
 **シミュレーションでも実機でも、追跡元は同じ Compose のコメントで選択します。** 保存したら、起動先に合う行だけを実行します。実機で Duck を起動する場合は、先に[専用 LAN の送信元を確認](#実機のネットワーク)してください。`DUCK_REAL_EXCLUSIVE=1` はその確認済みを示すもので、追跡元の選択ではありません。
@@ -77,7 +77,9 @@ services:
 | 実機：Duck を選択した場合（併用を含む） | `DUCK_REAL_EXCLUSIVE=1 ./scripts/docker-dev.sh real up -d` |
 | 実機：Duck を選択していない場合 | `./scripts/docker-dev.sh real up -d` |
 
-併用時は同じ生 Vision を両方が受け、同じポートへ結果を送りません。Vision Client は通常どおり 11010 を表示し、GC と SSL ログは ER-Force の側を使います。通常構成では **Duck だけを選んでも ER-Force AutoRef は1台動きます**。AutoRef は生 Vision と審判情報を受け、反則判定を Game Controller に送ります。ER-Force を追跡元に選ばなかった場合も内部計算は続きますが、その追跡結果の送信先は専用ポート 11019 です。Crane・GC・SSL ログ・Vision Client はそこを購読しません。実機の ER-Force 単独では従来どおり GC は 11010、SSL ログは 10010 です。表は **起動スクリプト経由** の値です。スクリプトがモードと有効なサービスからポートを設定し、ネットワークの隔離・復元も行うため、生の `docker compose up` で代用しません。
+併用時は、Duck と ER-Force が同じ生 Vision を受け、両方とも `224.5.23.2:11010` に追跡結果を配信します。パケット内の `uuid` と `source_name` で配信元を判別できます。SSL レコーダーはパケットを選別せず、**両方の結果を1つの公式ログにそのまま記録**します。
+
+通常構成では **Duck だけを選んでも ER-Force AutoRef は1台動きます**。反則判定は Game Controller に送り、非公開の追跡結果だけを内部用の 11019 に送ります。Crane・GC・SSL ログ・Vision Client は 11019 を購読しません。表は `docker-dev.sh` を使った場合の値です。実機とシミュレーションでネットワークの設定も切り替えるため、生の `docker compose up` で代用しません。
 
 運転中の構成を変える場合は、録画の区切りで、**今のコメントのまま** `./scripts/docker-dev.sh sim down` で停止してから編集します。異なる選択の配信元・GC・SSL ログが動いていれば、新しい構成の起動は自動停止せずに中断します。別プロジェクト・別ホストの送信元は検出しません。Crane の受信元だけを変えるときは Compose の停止・編集は不要です。
 
@@ -89,7 +91,7 @@ services:
 
 ### 併用中に Crane の追跡元だけを選ぶ
 
-併用構成では Duck と ER-Force が同じ Vision を受け取り、別のポートに結果を配信します。Crane を起動するときに、次の **どちらか一方**を実行します。切り替えるときは Crane だけを終了してもう一方で起動します。
+Crane は共通ポート上の名前から、世界モデルに使う追跡元を一つ選びます。次の **どちらか一方**を実行してください（実機は `sim:=false`）。切り替えるときは Crane だけを再起動します。
 
 ```bash
 ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=duck
@@ -100,12 +102,14 @@ ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=erforce
 | `tracker_source` | sim の受信ポート | real の受信ポート | 受け付ける `source_name` |
 |---|---:|---:|---|
 | `duck` | 11010 | 11010 | `duck-crane` |
-| `erforce` | 11011 | 10010 | `ER-FORCE` |
-| `port`（省略時） | 11010 | 11010 | 不問。従来の番号指定・名前のない送信元にも対応 |
+| `erforce` | 11010 | 11010 | `ER-FORCE` |
+| `port`（省略時） | 11010 | 11010 | 最初の有効な配信元に固定。名前なしでも UUID があれば使用 |
 
-`tracker_port:=番号` は上表のポートを上書きします。たとえば ER-Force 単独の sim で名前も確認するには `tracker_source:=erforce tracker_port:=11010` です。名前指定時は別名・名前なしのパケットを捨て、選択元が止まっても他方に乗り換えません。同じ名前の送信元が複数ある場合は別ポートに分けてください。
+名前を指定すると、該当する最初の追跡フレームの UUID と名前を固定し、別の配信元を取り込みません。指定しない場合も最初の1系統だけを使い、どちらが先になるかは保証しません。選択した配信元が停止しても自動では乗り換えません。配信元の再起動で UUID が変わったときは Crane も再起動してください。
 
-この引数で変わるのは Crane の `/world_model` が使う入力だけです。併用時の Game Controller と SSL ログは引き続き ER-Force、Vision Client の既定表示は 11010（Duck）です。ER-Force の自動審判の判定や ROS の録画有無は変わりません。
+`tracker_port:=番号` は受信ポートの上書きです。実機で **ER-Force だけ**を起動した場合にそのローカル出力を使うには、`tracker_source:=erforce tracker_port:=10010` と指定します。
+
+この指定で変わるのは Crane の `/world_model` だけです。Game Controller の使用元、Vision Client の表示元はそれぞれ別に選べます。Crane の選択によらず SSL ログには公開した全配信元が残り、自動審判と ROS の録画設定も変わりません。
 
 シミュレーションの Vision は `224.5.23.2:10020` です。受信は `/world_model` の `delay_checkpoints` で
 `tracker_udp_received` と `tracker_parsed` の更新を確認します。座標だけでは Vision による代替表示と区別できません。
@@ -124,12 +128,12 @@ Compose の `ssl-log-recorder` は別の SSL ログです。`--minimal` では S
 ### 実機のネットワーク
 
 [実機へ切り替える](#実機へ切り替える)手順で `sim` を `real`、`sim:=true` を `sim:=false` に変更します。
-Vision は 10006、Crane の既定の受信先はシミュレーションと同じ `224.5.23.2:11010` です。`tracker_source:=erforce` なら 10010 を受信します。
+Vision は 10006、Crane の既定の受信先はシミュレーションと同じ `224.5.23.2:11010` です。
 
 - 既定では Crane と GC は従来どおり 11010 の外部配信を受けます。ローカルの ER-Force と SSL ログは 10010 です。
-- Duck 単独・併用では Duck が 11010 へマルチキャストします。単独なら GC と SSL ログは 11010、AutoRef の内部追跡は 11019。併用なら ER-Force・GC・SSL ログは 10010 です。
+- Duck 単独・併用では公開先は共通の 11010 です。Duck 単独では AutoRef の内部追跡だけが 11019 に出ます。併用では ER-Force も 11010 に出し、SSL ログには両方が残ります。
 
-**使用する各ポートの送信元は必ず 1 つ**にします。専用 LAN で 11010（併用では 10010 も）に他の配信がないことを確認してから、
+**専用 LAN で、11010 に起動対象以外のトラッカーが配信していないことを確認してから**、
 `DUCK_REAL_EXCLUSIVE=1 ./scripts/docker-dev.sh real up -d` で Duck を含む構成を起動します。
 この指定は利用者の確認を示すだけで、既存の送信元を検出・停止したり、通信を隔離したりはしません。AutoRef は sim では 11003、real では 10003 の審判パケットの送信元へ TCP 10007 で接続します。11019 は別ポートであり、実機 LAN への送出自体を止めるものではありません。
 

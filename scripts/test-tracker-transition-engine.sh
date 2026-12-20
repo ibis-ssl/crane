@@ -38,7 +38,7 @@ services:
   # duck-tracker: *inert
   ssl-log-recorder: *inert
 YAML
-CRANE_TRACKER_LAYOUT=sim:duck:erforce "${base[@]}" up -d ssl-log-recorder
+CRANE_TRACKER_LAYOUT=sim:duck:erforce:shared "${base[@]}" up -d ssl-log-recorder
 before=$("${base[@]}" ps -q ssl-log-recorder)
 [[ -n $before ]]
 for mode in 'sim up -d' 'sim --manual-tracker up -d' 'sim --minimal up -d' 'sim up -d --scale ssl-log-recorder=1' 'sim create'; do

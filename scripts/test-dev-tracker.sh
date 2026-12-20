@@ -14,7 +14,7 @@ compose=docker/dev/docker-compose.yaml
 cp "$root/$compose" "$compose"
 cp "$root/scripts/docker-dev.sh" "$root/scripts/dev-tracker-selection.sh" scripts/
 unset DOCKER_CONTEXT DUCK_TRACKER_IMAGE DUCK_TRACKER_REVISION COMPOSE_PROFILES
-unset CRANE_TRACKER_LAYOUT CRANE_ERFORCE_PORT CRANE_DUCK_PORT CRANE_GC_TRACKER_PORT CRANE_SSL_TRACKER_PORT
+unset CRANE_TRACKER_LAYOUT CRANE_ERFORCE_PORT CRANE_SSL_TRACKER_PORT
 unset TRACKER_PORT VISION_PORT REFEREE_PORT DUCK_REAL_EXCLUSIVE
 unset SSL_LOG_RECORDER_IMAGE SSL_RECORDER_FEEDBACK_CONFIG SSL_LOG_RECORDER_PULL_POLICY
 export DOCKER_HOST="unix://$work/no-daemon.sock"
@@ -145,8 +145,8 @@ select_duck() {
     fi
 }
 select_duck duck-tracking
-check_tracking sim 11011 11011
-check_tracking real 10010 10010
+check_tracking sim 11010 11010
+check_tracking real 11010 11010
 local_command sim down
 grep -q '^stub: .* down$' out
 local_command real stop

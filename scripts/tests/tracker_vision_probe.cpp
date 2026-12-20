@@ -1,4 +1,4 @@
-// 本物の2つのトラッカーに共有Visionを送り、Duck公開ポートと審判内部ポートを照合する。
+// 生Visionに含めた青7番が公開・内部それぞれの正しい追跡元から返るか調べる。
 #include <arpa/inet.h>
 #include <net/if.h>
 #include <sys/socket.h>
@@ -116,9 +116,9 @@ void send_frame(int fd, const sockaddr_in & dest, const robocup_ssl::SSL_Wrapper
 struct Stream
 {
   int fd;
-  const char * expected;
-  int matching = 0;
-  int robot_frames = 0;
+  int allowed;  // bit 0: Duck, bit 1: ER-Force
+  std::array<int, 2> packets{};
+  std::array<int, 2> blue7{};
 
   bool read_available()
   {
@@ -128,41 +128,53 @@ struct Stream
       if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return true;
       checked(n, "receive tracked");
       robocup_ssl::TrackerWrapperPacket p;
-      if (!p.ParseFromArray(buf.data(), static_cast<int>(n)) || p.source_name() != expected) {
-        std::cerr << "unexpected source on " << expected << " port: " << p.source_name() << '\n';
+      if (!p.ParseFromArray(buf.data(), static_cast<int>(n))) return false;
+      const int index = p.source_name() == "duck-crane" ? 0 : p.source_name() == "ER-FORCE" ? 1 : -1;
+      if (index < 0 || !(allowed & (1 << index)) || p.uuid().empty()) {
+        std::cerr << "unexpected source: " << p.source_name() << " allowed=" << allowed << '\n';
         return false;
       }
-      ++matching;
+      ++packets[index];
       for (const auto & r : p.tracked_frame().robots()) {
         if (r.robot_id().id() == 7 && r.robot_id().team() == robocup_ssl::BLUE) {
-          ++robot_frames;
+          ++blue7[index];
           break;
         }
       }
     }
   }
+
+  bool complete() const
+  {
+    for (int i = 0; i < 2; ++i)
+      if ((allowed & (1 << i)) && blue7[i] < 10) return false;
+    return true;
+  }
 };
 }  // namespace
 
-int main()
+int main(int argc, char ** argv)
 {
+  if (argc != 2) return 2;
+  const std::string mode = argv[1];
+  const int public_sources = mode == "duck" ? 1 : mode == "erforce" ? 2 : mode == "both" ? 3 : 0;
+  if (!public_sources) return 2;
   const int tx = checked(socket(AF_INET, SOCK_DGRAM, 0), "sender");
   const auto dest = address(10020, inet_addr(group));
   const auto geo = geometry();
-  std::array<Stream, 2> streams{{{receiver(11010), "duck-crane"}, {receiver(11019), "ER-FORCE"}}};
+  std::array<Stream, 2> streams{{{receiver(11010), public_sources}, {receiver(11019), mode == "duck" ? 2 : 0}}};
   for (unsigned i = 0; i < 1800; ++i) {
     if (i % 25 == 0) send_frame(tx, dest, geo);
     send_frame(tx, dest, detection(i));
     std::this_thread::sleep_for(20ms);
     for (auto & stream : streams)
       if (!stream.read_available()) return 1;
-    if (i >= 200 && streams[0].robot_frames >= 10 && streams[1].robot_frames >= 10) break;
+    if (i >= 200 && streams[0].complete() && streams[1].complete()) break;
   }
-  bool ok = true;
-  for (const auto & stream : streams) {
-    std::cout << stream.expected << ": packets=" << stream.matching
-              << " blue7_frames=" << stream.robot_frames << '\n';
-    ok = ok && stream.robot_frames >= 10;
+  for (size_t i = 0; i < streams.size(); ++i) {
+    std::cout << mode << " UDP " << (i ? 11019 : 11010) << " packets/blue7: Duck="
+              << streams[i].packets[0] << '/' << streams[i].blue7[0]
+              << " ER-Force=" << streams[i].packets[1] << '/' << streams[i].blue7[1] << '\n';
   }
-  return ok ? 0 : 1;
+  return streams[0].complete() && streams[1].complete() ? 0 : 1;
 }

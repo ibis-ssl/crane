@@ -52,20 +52,15 @@ limitations under the License.
   <let name="feedback_subscribe_port_stride" value="0" unless="$(var sim)"/>
 
   <!-- 共通設定 -->
-  <arg name="tracker_source" default="port" description="Crane の追跡元。併用時は duck / erforce、従来のポート受信は port">
+  <arg name="tracker_source" default="port" description="Crane が使う追跡元。duck / erforce で名前を指定。port は最初の送信元に固定">
     <choice value="port"/>
     <choice value="duck"/>
     <choice value="erforce"/>
   </arg>
-  <let name="tracker_default_port" value="11010"/>
   <let name="tracker_source_name" value="*"/>
   <let name="tracker_source_name" value="duck-crane" if="$(equals $(var tracker_source) duck)"/>
-  <group scoped="false" if="$(equals $(var tracker_source) erforce)">
-    <let name="tracker_default_port" value="11011" if="$(var sim)"/>
-    <let name="tracker_default_port" value="10010" unless="$(var sim)"/>
-    <let name="tracker_source_name" value="ER-FORCE"/>
-  </group>
-  <arg name="tracker_port" default="$(var tracker_default_port)" description="SSL-Tracker の受信ポート。明示した場合は選択元の既定ポートより優先"/>
+  <let name="tracker_source_name" value="ER-FORCE" if="$(equals $(var tracker_source) erforce)"/>
+  <arg name="tracker_port" default="11010" description="SSL-Tracker の受信ポート。実機の ER-Force 単独でローカル追跡を使う場合は10010"/>
   <let name="ibis_target_address" value="127.0.0.1"/>
   <let name="ibis_target_port" value="12345"/>
   <!-- cm4_sim の機体別受信ポートの基準（機体 N は 12400 + N） -->
