@@ -59,7 +59,8 @@ int main(int argc, char ** argv)
     for (const auto & r : p.tracked_frame().robots()) {
       if (r.robot_id().team() == robocup_ssl::BLUE && r.robot_id().id() == 7) {
         if (argc == 3 && entry.blue7 == 0) {
-          std::ofstream sample(std::string(argv[2]) + "/" + p.source_name() + ".packet", std::ios::binary);
+          std::ofstream sample(
+            std::string(argv[2]) + "/" + p.source_name() + ".packet", std::ios::binary);
           if (!sample.write(bytes.data(), bytes.size())) return 1;
         }
         ++entry.blue7;
