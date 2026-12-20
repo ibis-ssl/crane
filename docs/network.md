@@ -112,7 +112,7 @@ ros2 launch crane_bringup crane.launch.xml sim:=false planner:=visibility_graph
 
 [ibis_sender_node](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/src/ibis_sender_node.cpp) は 1 秒ごとにパラメータを読み直し、[位置制御設定パケット](https://github.com/ibis-ssl/specs/blob/main/common/config_packet.md)を送ります。受理範囲を外れた値はデータグラムごと捨てられるので、範囲は specs で確認してください。
 
-- `position_control.kp` / `ki` / `kd`: PID ゲイン（`ki` / `kd` の既定は `0.0` で P 制御）。移動中は速度上限に張り付いて積分が止まるので、`ki` は到達後の定常偏差を消すためのもの。追従を速くしたいときは `kp` を上げる
+- `position_control.kp` / `ki` / `kd`: PID ゲイン（`ki` / `kd` の既定は `0.0` で P 制御）。移動中は速度上限に張り付いて積分が止まるので、`ki` は到達後の定常偏差を消すためのもの。追従を速くしたいときは `kp` を上げる。launch の既定は `kp` 12・`deceleration` 6.5 m/s²（launch 引数 `position_control_kp`・`position_control_deceleration`）。8番機の実機で、CM4 の遅延補償（`--latency-comp-ms 100`）と組み合わせて確認した値（[結果](logs/2026-12-20_orion8-latency-compensation-result.md)）で、遅延補償のない CM4 や Atlas では行き過ぎるので下げる。`deceleration` は Main の減速上限（`robot_acceleration.deceleration_high`）とは別の launch 引数
 - `position_control.deceleration`: 最大減速度 [m/s²]
 - `position_control.tolerance`: 目標到達の許容誤差 [m]
 - `position_control.config_port`: 宛先ポート
