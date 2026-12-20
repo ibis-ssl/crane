@@ -210,7 +210,6 @@ limitations under the License.
     <param name="latency_ms" value="$(var sender_latency_ms)"/>
     <param name="kick_power_limit_straight" value="$(var sender_kick_power_limit_straight)"/>
     <param name="kick_power_limit_chip" value="1.0"/>
-    <param name="atlas_pad_polar.robot_ids" value="$(var atlas_pad_polar_robot_ids)"/>
     <param name="atlas_pad_polar.use_path" value="$(var atlas_use_path)"/>
     <param name="position_control.kp" value="2.0"/>
     <!-- CM4 側 PID の積分・微分ゲイン。0 = P 制御（従来の挙動）。
