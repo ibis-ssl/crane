@@ -121,6 +121,11 @@ esac
 compose=(docker compose -f "$COMPOSE_FILE")
 if [[ $MODE == "sim" ]]; then
     compose+=(--profile sim-erforce)
+    export TRACKER_PORT=11011 DUCK_TRACKER_PROFILE=sim
+    export CRANE_VISION_CLIENT_CONFIG=./ssl-vision-client-config.json
+else
+    export TRACKER_PORT=11010 DUCK_TRACKER_PROFILE=default VISION_PORT=10006 REFEREE_PORT=10003
+    export CRANE_VISION_CLIENT_CONFIG=./ssl-vision-client-config.real.json
 fi
 
 # コメントで有効な配信元を Compose 自身に解決させる。起動の引数に選択状態を持たない。
@@ -176,7 +181,6 @@ if [[ $MANUAL_TRACKER == true ]]; then
     fi
     DOCKER_ARGS=(up "${DOCKER_ARGS[@]}")
 
-    export TRACKER_PORT=11010
     running_services=$("${compose[@]}" ps --all --status running --status restarting --status paused --services) || exit 1
     if grep -xEq 'duck-tracker|autoref-erforce' <<<"$running_services"; then
         echo "既存のトラッカーを停止してから再実行してください。./scripts/docker-dev.sh sim ps --all で確認し、対象だけを docker stop <コンテナ名> で停止します。" >&2
@@ -274,12 +278,6 @@ if [[ $ENABLE_ROBOT_MANAGER == "true" ]]; then
     export ROBOT_MANAGER_ENABLED=1
 else
     export ROBOT_MANAGER_ENABLED=0
-fi
-
-if [[ $MODE == "sim" ]]; then
-    export DUCK_TRACKER_PROFILE=sim
-else
-    export VISION_PORT=10006 REFEREE_PORT=10003 TRACKER_PORT=10010 DUCK_TRACKER_PROFILE=default
 fi
 
 # 公開済みの main だけ毎回確認し、ローカル版は取得しない。

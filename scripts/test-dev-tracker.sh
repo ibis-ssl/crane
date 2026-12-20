@@ -12,9 +12,10 @@ cp "$root/docker/config/ssl-recorder-feedback.example.json" docker/config/
 cp "$root/docker/config/ssl-recorder-feedback.example.json" "$work/field feedback.json"
 compose=docker/dev/docker-compose.yaml
 cp "$root/$compose" "$compose"
+cp "$root"/docker/dev/ssl-vision-client-config*.json docker/dev/
 cp "$root/scripts/docker-dev.sh" "$root/scripts/dev-tracker-selection.sh" scripts/
 unset DOCKER_CONTEXT DUCK_TRACKER_IMAGE DUCK_TRACKER_REVISION COMPOSE_PROFILES
-unset CRANE_TRACKER_LAYOUT CRANE_ERFORCE_PORT CRANE_SSL_TRACKER_PORT
+unset CRANE_TRACKER_LAYOUT CRANE_VISION_CLIENT_CONFIG
 unset TRACKER_PORT VISION_PORT REFEREE_PORT
 unset SSL_LOG_RECORDER_IMAGE SSL_RECORDER_FEEDBACK_CONFIG SSL_LOG_RECORDER_PULL_POLICY
 export DOCKER_HOST="unix://$work/no-daemon.sock"
@@ -66,7 +67,7 @@ check_tracking() {
         resolved "$mode" autoref-erforce >ref
         grep -A1 -- '--tracker-port' ref | grep -Fq "\"$tracker\""
     else
-        tracker=11010
+        tracker=$gc
     fi
     resolved "$mode" ssl-game-controller >controller
     resolved "$mode" ssl-log-recorder >recorder
@@ -78,8 +79,8 @@ for mode in sim real; do
     ! grep -qx duck-tracker services || exit 1
     check_recorder_inputs "$compose" "$mode"
 done
-check_tracking sim 11010 11010
-check_tracking real 10010 11010
+check_tracking sim 11011 11011
+check_tracking real 11010 11010
 
 # local の版未指定で未選択の起動や停止まで拒否しない。実際に起動はしない。
 # サービス名だけ本物の Compose で解決し、ネットワーク設定と操作コマンドは記録だけにする。
@@ -145,7 +146,7 @@ select_duck() {
     fi
 }
 select_duck duck-tracking
-check_tracking sim 11010 11010
+check_tracking sim 11011 11011
 check_tracking real 11010 11010
 local_command sim down
 grep -q '^stub: .* down$' out
@@ -165,7 +166,8 @@ for mode in sim real; do
     grep -qx autoref-erforce services
     [[ $(grep -cx duck-tracker services) == 1 ]]
     resolved "$mode" duck-tracker >"resolved_${mode}"
-    grep -q 'Publish__Port: "11010"' "resolved_${mode}"
+    public=11011; if [[ $mode == real ]]; then public=11010; fi
+    grep -Fq "Publish__Port: \"$public\"" "resolved_${mode}"
     grep -q 'image: ghcr.io/ibis-ssl/duck-tracker:main' "resolved_${mode}"
     grep -q 'pull_policy: always' "resolved_${mode}"
 done
@@ -197,8 +199,9 @@ for selected in duck-tracking duck-only; do
         if [[ $selected == duck-only ]]; then
             grep -qx autoref-erforce services
             resolved "$mode" autoref-erforce >private-ref
-            grep -A1 -- '--tracker-port' private-ref | grep -Fq '"11011"'
-            check_tracking "$mode" none 11010
+            grep -A1 -- '--tracker-port' private-ref | grep -Fq '"11019"'
+            public=11011; if [[ $mode == real ]]; then public=11010; fi
+            check_tracking "$mode" none "$public"
         fi
         if [[ $mode == sim ]]; then
             local_command sim up -d --no-deps --force-recreate ssl-log-recorder

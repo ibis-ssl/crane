@@ -14,27 +14,24 @@ set_comments() {
 for er in 0 1; do for duck in 0 1; do
     set_comments "$er" "$duck"
     for mode in sim real; do
-        erport=11010 gc=11010 rec=11010 vision=10020
-        if [[ $mode == real ]]; then
-            erport=10010
-            vision=10006
-        fi
-        if ((er && duck)); then
-            erport=11010
-        fi
-        if ((er)); then rec=$erport; else erport=11011; fi
+        public=11011 vision=10020 referee=11003
+        if [[ $mode == real ]]; then public=11010 vision=10006 referee=10003; fi
+        erport=11019
+        if ((er)); then erport=$public; fi
         bash scripts/docker-dev.sh "$mode" config --format json | sed -n '/^{/,$p' >selected.json
         jq -e --argjson er "$er" --argjson duck "$duck" --arg ep "$erport" --arg v "$vision" \
-            --arg gc "224.5.23.2:$gc" --arg rec "224.5.23.2:$rec" '
+            --arg port "$public" --arg addr "224.5.23.2:$public" '
             def opt($key): . as $cmd | $cmd[index($key)+1];
             .services | has("ssl-vision-client") and
             has("autoref-erforce") and (.["autoref-erforce"].labels["org.ibis-ssl.crane.erforce-output"] == (if $er == 1 then "public" else "internal" end)) and (has("duck-tracker") == ($duck == 1)) and
             (.["autoref-erforce"].command | opt("--tracker-port") == $ep and opt("--vision-port") == $v) and
             ($duck == 0 or (.["duck-tracker"].environment | .Tracker__SourceName == "duck-crane" and
-                .Tracker__Profiles__sim__Publish__Port == "11010" and .Tracker__Profiles__default__Publish__Port == "11010" and .VisionReceiver__Port == $v)) and
-            (.["ssl-game-controller"].command | opt("-trackerAddress") == $gc) and
-            (.["ssl-log-recorder"].command | opt("-vision-tracker-address") == $rec)' selected.json >/dev/null
-        if ((er && duck)); then [[ $erport == "$rec" && $erport == 11010 ]]; fi
+                .Tracker__Profiles__sim__Publish__Port == $port and .Tracker__Profiles__default__Publish__Port == $port and .VisionReceiver__Port == $v)) and
+            (.["ssl-game-controller"].command | opt("-trackerAddress") == $addr) and
+            (.["ssl-log-recorder"].command | opt("-vision-tracker-address") == $addr)' selected.json >/dev/null
+        client=$(jq -er '.services["ssl-vision-client"].volumes[] | select(.target=="/config.json" and .type=="bind") | .source' selected.json)
+        jq -e --argjson p "$public" --argjson v "$vision" --argjson r "$referee" \
+            '.trackedPort==$p and .visionPort==$v and .refereePort==$r' "$client" >/dev/null
     done
     # docker compose 単体でも、プロファイルではなく services のコメントが選択を決める。
     COMPOSE_PROFILES=tracker-duck "$COMPOSE_CLI" compose -f "$compose" config --format json >native.json
@@ -73,7 +70,15 @@ if wrapped sim run autoref-erforce; then exit 1; fi
 grep -q '一時複製せず' out
 if wrapped sim up --scale autoref-erforce=2; then exit 1; fi
 grep -q '複数個' out
-export TEST_ACTIVE_STATE='ssl-log-recorder|sim:erforce'
+# 選択の組合せが同じ旧ラベルの録画も、公開先が変わるので止めない。
+for state in 'sim sim:erforce' 'sim sim:manual' 'real real:erforce'; do
+    read -r network old <<<"$state"
+    export TEST_ACTIVE_STATE="ssl-log-recorder|$old"
+    args=("$network"); if [[ $old == sim:manual ]]; then args+=(--manual-tracker); fi
+    if wrapped "${args[@]}" up -d; then exit 1; fi
+    grep -q '自動停止はしません' out
+done
+export TEST_ACTIVE_STATE='ssl-log-recorder|sim:11011:erforce'
 wrapped sim up --watch
 grep -Fq ' up --watch' out
 wrapped sim up -d --no-deps --force-recreate ssl-log-recorder

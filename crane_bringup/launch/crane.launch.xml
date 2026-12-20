@@ -60,7 +60,9 @@ limitations under the License.
   <let name="tracker_source_name" value="*"/>
   <let name="tracker_source_name" value="duck-crane" if="$(equals $(var tracker_source) duck)"/>
   <let name="tracker_source_name" value="ER-FORCE" if="$(equals $(var tracker_source) erforce)"/>
-  <arg name="tracker_port" default="11010" description="SSL-Tracker の受信ポート。実機の ER-Force 単独でローカル追跡を使う場合は10010"/>
+  <let name="default_tracker_port" value="11010"/>
+  <let name="default_tracker_port" value="11011" if="$(var sim)"/>
+  <arg name="tracker_port" default="$(var default_tracker_port)" description="SSL-Tracker の受信ポート。sim は11011、実機は11010"/>
   <let name="ibis_target_address" value="127.0.0.1"/>
   <let name="ibis_target_port" value="12345"/>
   <!-- cm4_sim の機体別受信ポートの基準（機体 N は 12400 + N） -->

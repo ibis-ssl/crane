@@ -33,9 +33,10 @@ check() {
     }
 }
 for sim in true false; do
-    check '11010/*' sim:="$sim"
-    check '11010/duck-crane' sim:="$sim" tracker_source:=duck
-    check '11010/ER-FORCE' sim:="$sim" tracker_source:=erforce
+    public=11010; if [[ $sim == true ]]; then public=11011; fi
+    check "$public/*" sim:="$sim"
+    check "$public/duck-crane" sim:="$sim" tracker_source:=duck
+    check "$public/ER-FORCE" sim:="$sim" tracker_source:=erforce
     check '23500/*' sim:="$sim" tracker_source:=port tracker_port:=23500
     check '23500/duck-crane' sim:="$sim" tracker_source:=duck tracker_port:=23500
     check '23500/ER-FORCE' sim:="$sim" tracker_source:=erforce tracker_port:=23500

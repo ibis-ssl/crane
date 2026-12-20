@@ -49,10 +49,8 @@ read_tracker_selection() {
     esac
     if grep -Fxq duck-tracker <<<"$services"; then duck=true; fi
 
-    export CRANE_SSL_TRACKER_PORT=11010
-    CRANE_ERFORCE_PORT=11010
-    if [[ $MODE == real ]]; then CRANE_ERFORCE_PORT=10010; fi
-    CRANE_TRACKER_LAYOUT="$MODE"
+    # 公開ポートが異なる旧構成の録画を、同じ選択として再作成しない。
+    CRANE_TRACKER_LAYOUT="$MODE:$TRACKER_PORT"
     local -a selected_outputs=()
     if [[ $MANUAL_TRACKER == true ]]; then
         CRANE_TRACKER_LAYOUT+=:manual
@@ -64,16 +62,10 @@ read_tracker_selection() {
         if [[ $er == true ]]; then
             CRANE_TRACKER_LAYOUT+=:erforce
             selected_outputs+=(ER-Force)
-            if [[ $duck == true ]]; then
-                # 公開パケットを1つの公式ログに収録する。旧分離構成の録画とは区別する。
-                CRANE_ERFORCE_PORT=11010
-                CRANE_TRACKER_LAYOUT+=:shared
-            fi
-            CRANE_SSL_TRACKER_PORT=$CRANE_ERFORCE_PORT
         fi
     fi
     CRANE_PUBLISHERS="${selected_outputs[*]:-なし}"
-    export CRANE_ERFORCE_PORT CRANE_TRACKER_LAYOUT
+    export CRANE_TRACKER_LAYOUT
 }
 
 ensure_tracker_transition() {

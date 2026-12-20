@@ -49,18 +49,19 @@ cd ~/ibis_ws/src/crane
 ./scripts/docker-dev.sh sim ps
 ```
 
-`--manual-tracker` は、通常の `sim up` から `duck-tracker` と `autoref-erforce` だけを除きます。Vision Client は [localhost:8082](http://localhost:8082) で開けます。Compose ファイルの編集は不要です。Game Controller と SSL ログ記録の追跡入力は、ホストの Duck が配信する `11010` に揃います。図には通信経路を確認するための主要サービスだけを載せています。
+`--manual-tracker` は、通常の `sim up` から `duck-tracker` と `autoref-erforce` だけを除きます。Vision Client は [localhost:8082](http://localhost:8082) で開けます。Compose ファイルの編集は不要です。Game Controller、SSL ログ記録、Vision Client は、ホストの Duck の追跡結果を `11011` で受けます。図には通信経路を確認するための主要サービスだけを載せています。
 
-同じプロジェクトで通常構成のトラッカー・GC・SSL ログが動いていると、手動構成への切り替えは自動停止せずに中断します。`./scripts/docker-dev.sh sim ps --all` で稼働状況を確認し、録画を終了して通常構成を明示的に停止してから、手動モードで起動します。別プロジェクトやホスト上のトラッカーは検出しないため、`11010` に配信するのは Duck 1つにします。起動時はマルチキャストをホスト内に隔離し、必要に応じて `sudo` の入力を求めます。
+同じプロジェクトで通常構成のトラッカー・GC・SSL ログが動いていると、手動構成への切り替えは自動停止せずに中断します。`./scripts/docker-dev.sh sim ps --all` で稼働状況を確認し、録画を終了して通常構成を明示的に停止してから、手動モードで起動します。別プロジェクトやホスト上のトラッカーは検出しないため、`11011` に配信するのは Duck 1つにします。起動時はマルチキャストをホスト内に隔離し、必要に応じて `sudo` の入力を求めます。
 
 ### ターミナル2：Duck を Release で起動する
 
 ```bash
 cd ~/Duck
-dotnet run --project Tracker/Tracker.RuntimeHost -c Release --no-launch-profile -- --profile sim
+Tracker__Profiles__sim__Publish__Port=11011 \
+  dotnet run --project Tracker/Tracker.RuntimeHost -c Release --no-launch-profile -- --profile sim
 ```
 
-`-c Release` を付けて、Debug ビルドのまま試走しないようにします。これはビルド構成の指定で、公開操作ではありません。Duck の `sim` プロファイルは `224.5.23.2:10020` の Vision を受け、`224.5.23.2:11010` に追跡結果を配信します。[Duck の設定確認](https://github.com/ibis-ssl/Duck/blob/main/Tracker/Design/RuntimeHost/runtime-host-plan.md#起動せずに設定を確認する)
+`-c Release` を付けて、Debug ビルドのまま試走しないようにします。これはビルド構成の指定で、公開操作ではありません。Duck は `224.5.23.2:10020` の Vision を受け、上記の設定で公開先 `224.5.23.2:11011` に配信します。[Duck の設定確認](https://github.com/ibis-ssl/Duck/blob/main/Tracker/Design/RuntimeHost/runtime-host-plan.md#起動せずに設定を確認する)
 
 ### ターミナル3：Crane を起動する
 
@@ -87,11 +88,11 @@ ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph r
 |---|---|---|
 | Vision → Duck / Crane | `224.5.23.2:10020` | `224.5.23.2:10006` |
 | Referee → Crane | `224.5.23.1:11003` | `224.5.23.1:10003` |
-| Tracker → Crane | `224.5.23.2:11010` | `224.5.23.2:11010` |
+| Tracker → Crane | `224.5.23.2:11011` | `224.5.23.2:11010` |
 
 ### Crane が受け取るトラッカーを指定する
 
-この手順の `--manual-tracker` はホストの Duck だけを `224.5.23.2:11010` に配信します。Crane の起動引数を省略すれば従来どおりこの宛先を使います。Docker で両方の配信元を使う場合は、シミュレーションでも実機でも Compose の `*erforce-tracking` と `*duck-tracking` の両方を有効にします。起動は[接続先ごとの手順](network.md#compose-で配信元を選ぶ)に従ってください。Crane だけを `tracker_source:=duck` または `tracker_source:=erforce` で切り替える場合は、[併用時の起動手順とポート表](network.md#併用中に-crane-の追跡元だけを選ぶ)を使ってください。
+手動モードのシミュレーションではホストの Duck だけが `224.5.23.2:11011` に配信します。Crane は `sim:=true` でこのポートを使うので、`tracker_port` の指定は不要です。Docker で両方の配信元を使う場合は、シミュレーションでも実機でも Compose の `*erforce-tracking` と `*duck-tracking` の両方を有効にします。起動は[接続先ごとの手順](network.md#compose-で配信元を選ぶ)に従ってください。Crane だけを `tracker_source:=duck` または `tracker_source:=erforce` で切り替える場合は、[併用時の起動手順とポート表](network.md#併用中に-crane-の追跡元だけを選ぶ)を使ってください。
 
 実機でソース版の Duck を使う場合は、専用 LAN で既存の `11010` の送信元が止まっていることを確認します。Vision と Referee は上の表の実機設定を使います。Duck の既定の出力ポートは `10010` なので、`Tracker__Profiles__default__Publish__Port` で `11010` を指定します。
 

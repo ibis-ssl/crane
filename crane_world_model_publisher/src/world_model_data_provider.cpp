@@ -46,7 +46,7 @@ WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
   crane::get_or_declare_parameter(node, "confidence_threshold", config_.confidence_threshold);
   // Tracker/legacy切替パラメータ
   config_.tracker_address = crane::get_or_declare_parameter(node, "tracker_address", "224.5.23.2");
-  config_.tracker_port = crane::get_or_declare_parameter(node, "tracker_port", 10010);
+  config_.tracker_port = crane::get_or_declare_parameter(node, "tracker_port", 11010);
   crane::get_or_declare_parameter(node, "tracker_source_name", config_.tracker_source_name);
   use_udp_detection_ = crane::get_or_declare_parameter(node, "use_udp_detection", false);
   crane::get_or_declare_parameter(node, "feedback_stale_timeout_ms", feedback_stale_timeout_ms_);

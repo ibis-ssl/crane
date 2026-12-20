@@ -13,7 +13,7 @@ x-autoref: &autoref
     - --vision-port
     - "${VISION_PORT:-10020}"
     - --tracker-port
-    - "11011"
+    - "11019"
     - --gc-port
     - "${REFEREE_PORT:-11003}"
 
@@ -26,7 +26,7 @@ x-standard-consumers: &standard-consumers
       - -visionAddress
       - 224.5.23.2:${VISION_PORT:-10020}
       - -trackerAddress
-      - 224.5.23.2:11010
+      - 224.5.23.2:${TRACKER_PORT:-11011}
       - -publishAddress
       - 224.5.23.1:11003
       - -address
@@ -59,7 +59,7 @@ x-standard-consumers: &standard-consumers
       - -vision-address
       - "224.5.23.2:${VISION_PORT:-10020}"
       - -vision-tracker-address
-      - "224.5.23.2:${CRANE_SSL_TRACKER_PORT:-${TRACKER_PORT:-11010}}"
+      - "224.5.23.2:${TRACKER_PORT:-11011}"
       - -vision-legacy-enabled=false
       - "-feedback-config=${SSL_RECORDER_FEEDBACK_CONFIG:+/recorder/feedback.json}"
 
@@ -73,7 +73,7 @@ x-erforce-tracking: &erforce-tracking
       - --vision-port
       - "${VISION_PORT:-10020}"
       - --tracker-port
-      - "${CRANE_ERFORCE_PORT:-${TRACKER_PORT:-11010}}"
+      - "${TRACKER_PORT:-11011}"
       - --gc-port
       - "${REFEREE_PORT:-11003}"
 
@@ -90,9 +90,9 @@ x-duck-tracking: &duck-tracking
       Tracker__SourceName: duck-crane
       Tracker__ActiveProfileName: ${DUCK_TRACKER_PROFILE:-sim}
       Tracker__Profiles__sim__Publish__MulticastAddress: 224.5.23.2
-      Tracker__Profiles__sim__Publish__Port: "11010"
+      Tracker__Profiles__sim__Publish__Port: "${TRACKER_PORT:-11011}"
       Tracker__Profiles__default__Publish__MulticastAddress: 224.5.23.2
-      Tracker__Profiles__default__Publish__Port: "11010"
+      Tracker__Profiles__default__Publish__Port: "${TRACKER_PORT:-11011}"
 
 services:
   # 起動したい各行をコメント解除する。2行とも有効にすれば両方、両方コメントなら配信元なし。
@@ -192,7 +192,7 @@ services:
       - -address
       - :8082
     volumes:
-      - ./ssl-vision-client-config.json:/config.json:rw
+      - ${CRANE_VISION_CLIENT_CONFIG:-./ssl-vision-client-config.json}:/config.json:rw
     network_mode: host
 
   ssl-status-board:
@@ -216,7 +216,7 @@ services:
   #     - --refereeAddress
   #     - 224.5.23.1:11003
   #     - --trackerAddress
-  #     - 224.5.23.2:11010
+  #     - 224.5.23.2:${TRACKER_PORT:-11011}
   #   network_mode: host
 
   voicevox:

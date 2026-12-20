@@ -157,15 +157,19 @@ struct Stream
 
 int main(int argc, char ** argv)
 {
-  if (argc != 2) return 2;
+  if (argc != 3) return 2;
+  const std::string network = argv[2];
+  if (network != "sim" && network != "real") return 2;
+  const int public_port = network == "sim" ? 11011 : 11010;
+  constexpr int internal_port = 11019;
   const std::string mode = argv[1];
   const int public_sources = mode == "duck" ? 1 : mode == "erforce" ? 2 : mode == "both" ? 3 : 0;
   if (!public_sources) return 2;
   const int tx = checked(socket(AF_INET, SOCK_DGRAM, 0), "sender");
-  const auto dest = address(10020, inet_addr(group));
+  const auto dest = address(network == "sim" ? 10020 : 10006, inet_addr(group));
   const auto geo = geometry();
   std::array<Stream, 2> streams{
-    {{receiver(11010), public_sources}, {receiver(11011), mode == "duck" ? 2 : 0}}};
+    {{receiver(public_port), public_sources}, {receiver(internal_port), mode == "duck" ? 2 : 0}}};
   for (unsigned i = 0; i < 1800; ++i) {
     if (i % 25 == 0) send_frame(tx, dest, geo);
     send_frame(tx, dest, detection(i));
@@ -175,7 +179,7 @@ int main(int argc, char ** argv)
     if (i >= 200 && streams[0].complete() && streams[1].complete()) break;
   }
   for (size_t i = 0; i < streams.size(); ++i) {
-    std::cout << mode << " UDP " << (i ? 11011 : 11010)
+    std::cout << network << "/" << mode << " UDP " << (i ? internal_port : public_port)
               << " packets/blue7: Duck=" << streams[i].packets[0] << '/' << streams[i].blue7[0]
               << " ER-Force=" << streams[i].packets[1] << '/' << streams[i].blue7[1] << '\n';
   }

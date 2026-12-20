@@ -86,7 +86,7 @@ struct ProcessorConfig
     vision_port(10020),
     confidence_threshold(0.3),
     tracker_address("224.5.23.2"),
-    tracker_port(10010)
+    tracker_port(11010)
   {
   }
 };

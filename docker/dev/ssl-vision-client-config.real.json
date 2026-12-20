@@ -1,0 +1,8 @@
+{
+  "visionPort": 10006,
+  "trackedPort": 11010,
+  "refereePort": 10003,
+  "simAddress": "127.0.0.1",
+  "autoBallPlacementEnabled": true,
+  "autoCenterAfterGoalEnabled": true
+}
