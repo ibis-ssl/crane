@@ -10,7 +10,10 @@ awk '{print} /<arg name="tracker_port"/ {found=1; exit} END {if (!found) exit 1}
 # 本番 XML にプロセス等が後から足された場合は、テストに混入する前に止める。
 while IFS= read -r tag; do
     case "$tag" in '<launch' | '<arg' | '<choice' | '<let' | '<group') ;;
-    *) echo "予期しない launch 要素: $tag" >&2; exit 1 ;;
+    *)
+        echo "予期しない launch 要素: $tag" >&2
+        exit 1
+        ;;
     esac
 done < <(grep -oE '<[[:alpha:]][[:alnum:]_-]*' "$file")
 cat >>"$file" <<'XML'
@@ -18,12 +21,20 @@ cat >>"$file" <<'XML'
 </launch>
 XML
 check() {
-    local expected=$1; shift
-    if ! ros2 launch "$file" "$@" >"$work/output" 2>&1; then cat "$work/output"; return 1; fi
-    grep -Fq "CRANE_TRACKER_TEST=$expected" "$work/output" || { cat "$work/output"; return 1; }
+    local expected=$1
+    shift
+    if ! ros2 launch "$file" "$@" >"$work/output" 2>&1; then
+        cat "$work/output"
+        return 1
+    fi
+    grep -Fq "CRANE_TRACKER_TEST=$expected" "$work/output" || {
+        cat "$work/output"
+        return 1
+    }
 }
 for sim in true false; do
-    erport=10010; [[ $sim == false ]] || erport=11011
+    erport=10010
+    [[ $sim == false ]] || erport=11011
     check '11010/*' sim:="$sim"
     check '11010/duck-crane' sim:="$sim" tracker_source:=duck
     check "$erport/ER-FORCE" sim:="$sim" tracker_source:=erforce

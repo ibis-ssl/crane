@@ -163,14 +163,35 @@ done
 # 追加の明示選択はネイティブ Compose プロファイル。古いアンカーの選択と独立する。
 cp "$root/$compose" "$compose"
 for mode in sim real; do
-    if [[ $mode == sim ]]; then vision=10020; erport=11011; else vision=10006; erport=10010; fi
+    if [[ $mode == sim ]]; then
+        vision=10020
+        erport=11011
+    else
+        vision=10006
+        erport=10010
+    fi
     for layout in duck erforce both reverse repeated; do
         case "$layout" in
-        duck) args=(--tracker duck); aux=11010 ;;
-        erforce) args=(--tracker erforce); aux=$erport ;;
-        both) args=(--tracker duck --tracker erforce); aux=$erport ;;
-        reverse) args=(--tracker erforce --tracker duck); aux=$erport ;;
-        repeated) args=(--tracker duck --tracker duck); aux=11010 ;;
+        duck)
+            args=(--tracker duck)
+            aux=11010
+            ;;
+        erforce)
+            args=(--tracker erforce)
+            aux=$erport
+            ;;
+        both)
+            args=(--tracker duck --tracker erforce)
+            aux=$erport
+            ;;
+        reverse)
+            args=(--tracker erforce --tracker duck)
+            aux=$erport
+            ;;
+        repeated)
+            args=(--tracker duck --tracker duck)
+            aux=11010
+            ;;
         esac
         named() { bash scripts/docker-dev.sh "$mode" "${args[@]}" "$@"; }
         selected_service() { named config "$1" | sed -n '/^services:$/,/^[^ ]/p'; }

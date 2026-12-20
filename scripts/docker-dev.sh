@@ -52,7 +52,10 @@ while [[ $# -gt 0 ]]; do
         case ${2:-} in
         duck) SELECT_DUCK=true ;;
         erforce) SELECT_ERFORCE=true ;;
-        *) echo "--tracker には duck または erforce を指定してください（複数指定可）。" >&2; exit 2 ;;
+        *)
+            echo "--tracker には duck または erforce を指定してください（複数指定可）。" >&2
+            exit 2
+            ;;
         esac
         shift 2
         ;;
