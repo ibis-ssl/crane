@@ -11,6 +11,7 @@
 - エラー表示は記録から10秒を超えると非表示になり、診断がOKへ戻った項目はエラーマップから削除される。
 
 - **CM4診断パケット**: `224.5.20.(100+N):(50300+N)` の100バイト（version 1）を `robot_receiver_node` が復号して `/cm4_diagnostics`（[`Cm4Diagnostics`](https://github.com/ibis-ssl/crane/blob/develop/crane_msgs/msg/Cm4Diagnostics.msg)）へ出す。制御には使わず、bag に記録して停止理由や実効の設定を調べるために使う。配置は [specs](https://github.com/ibis-ssl/specs/blob/main/common/motion_control_packets.md#cm4-診断パケット)（実装待ち）が正本で、ここへ書き写さない。長さが100バイトでないものと version が1でないものは破棄する。
+- **CM4 共通状態パケット**: `224.5.20.(100+N):(50200+N)` の55バイト（version 1）を `robot_receiver_node` が復号して `/robot_status`（[`RobotStatusArray`](https://github.com/ibis-ssl/crane/blob/develop/crane_msgs/msg/RobotStatusArray.msg)）へ出す。配置は [specs](https://github.com/ibis-ssl/specs/blob/main/common/cm4_status_packet.md) が正本で、ここへ書き写さない。長さが55バイトでないもの・version が1でないもの・`machine_type` が未定義のもの・数値が有限でないものは破棄し、機体ごとに10秒に1回まで警告する。到着から100 ms 以上経った状態は配信しない（古い値を繰り返さない）。`/robot_feedback`（生フィードバック）の経路とは独立で、制御入力にはまだ使わない（CM4 側は実装待ち）。診断は `/robot_status` が新しければ電圧とエラーはそれを優先し、無ければ生フィードバックを使う。`communication` の判定は生フィードバック基準のまま。
 
 ## トピックガイド
 

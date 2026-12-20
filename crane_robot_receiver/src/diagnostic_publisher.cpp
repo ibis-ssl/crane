@@ -6,9 +6,11 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
 #include <crane_msgs/msg/ping_status_array.hpp>
 #include <crane_msgs/msg/robot_feedback_array.hpp>
+#include <crane_msgs/msg/robot_status_array.hpp>
 #include <crane_robot_receiver/diagnostic_publisher.hpp>
 #include <crane_utils/parameter.hpp>
 #include <crane_utils/time.hpp>
@@ -31,6 +33,35 @@ auto findOwnFeedback(const crane_msgs::msg::RobotFeedbackArray & feedback_msg, u
     feedback_msg.feedback,
     [robot_id](const crane_msgs::msg::RobotFeedback & msg) { return msg.robot_id == robot_id; });
   return feedback == feedback_msg.feedback.end() ? nullptr : &*feedback;
+}
+
+// 共通状態（/robot_status）の自機分。配信側が 100 ms 未満のものだけを流すが、
+// 受信が止まった後に最後の配列が残るので、ここでも status_age_ms ではなく
+// 到着時刻（received_stamp）から鮮度を確かめる。
+constexpr double STATUS_MAX_AGE_MS = 100.0;
+auto findOwnStatus(
+  const crane_msgs::msg::RobotStatusArray & status_msg, uint8_t robot_id, const rclcpp::Time & now)
+  -> const crane_msgs::msg::RobotStatus *
+{
+  auto status = ranges::find_if(
+    status_msg.status,
+    [robot_id](const crane_msgs::msg::RobotStatus & msg) { return msg.robot_id == robot_id; });
+  if (status == status_msg.status.end()) {
+    return nullptr;
+  }
+  const auto age_ms =
+    (now - rclcpp::Time(status->received_stamp, now.get_clock_type())).seconds() * 1e3;
+  return age_ms < STATUS_MAX_AGE_MS ? &*status : nullptr;
+}
+
+// 温度 0 は未取得・非搭載を含むので除いて最高値を返す。1 つも無ければ 0
+auto maxReportedTemperature(const crane_msgs::msg::RobotStatus & status) -> int
+{
+  int result = 0;
+  for (const auto t : status.drive_motor_temp) result = std::max<int>(result, t);
+  for (const auto t : status.steering_motor_temp) result = std::max<int>(result, t);
+  for (const auto t : status.coil_temp) result = std::max<int>(result, t);
+  return std::max<int>(result, status.fet_temp);
 }
 
 // フィードバックが無いときの summary。シミュレーションでは OK、実機では WARN
@@ -88,8 +119,13 @@ auto RobotData::isRobotDetected(const WorldModelWrapper & world_model, bool requ
 auto RobotData::initializeDiagnostics(
   rclcpp::Node * node, WorldModelWrapper * world_model, bool sim_mode,
   crane_msgs::msg::PingStatusArray * latest_ping_msg,
-  crane_msgs::msg::RobotFeedbackArray * latest_feedback_msg) -> void
+  crane_msgs::msg::RobotFeedbackArray * latest_feedback_msg,
+  crane_msgs::msg::RobotStatusArray * latest_status_msg) -> void
 {
+  // 共通状態を使わない呼び出し（テスト等）では空の配列を指す
+  if (latest_status_msg == nullptr) {
+    latest_status_msg = &empty_status_;
+  }
   updater = std::make_unique<diagnostic_updater::Updater>(node);
   updater->setHardwareID(fmt::format("robot_{:02d}", robot_id));
 
@@ -116,35 +152,46 @@ auto RobotData::initializeDiagnostics(
 
   add(
     "communication", false,
-    [this, node, sim_mode, latest_ping_msg,
-     latest_feedback_msg](diagnostic_updater::DiagnosticStatusWrapper & stat) {
+    [this, node, sim_mode, latest_ping_msg, latest_feedback_msg,
+     latest_status_msg](diagnostic_updater::DiagnosticStatusWrapper & stat) {
       communicationDiagnosticCallback(
-        stat, *latest_ping_msg, *latest_feedback_msg, node->now(), sim_mode);
+        stat, *latest_ping_msg, *latest_feedback_msg, *latest_status_msg, node->now(), sim_mode);
     });
   add(
     "battery", true,
-    [this, node, sim_mode,
-     latest_feedback_msg](diagnostic_updater::DiagnosticStatusWrapper & stat) {
-      batteryDiagnosticCallback(stat, *latest_feedback_msg, node->now(), sim_mode);
+    [this, node, sim_mode, latest_feedback_msg,
+     latest_status_msg](diagnostic_updater::DiagnosticStatusWrapper & stat) {
+      batteryDiagnosticCallback(
+        stat, *latest_feedback_msg, *latest_status_msg, node->now(), sim_mode);
     });
   add(
     "robot_error", true,
-    [this, node, sim_mode,
-     latest_feedback_msg](diagnostic_updater::DiagnosticStatusWrapper & stat) {
-      robotErrorDiagnosticCallback(stat, *latest_feedback_msg, node->now(), sim_mode);
+    [this, node, sim_mode, latest_feedback_msg,
+     latest_status_msg](diagnostic_updater::DiagnosticStatusWrapper & stat) {
+      robotErrorDiagnosticCallback(
+        stat, *latest_feedback_msg, *latest_status_msg, node->now(), sim_mode);
     });
 }
 
 auto RobotData::communicationDiagnosticCallback(
   diagnostic_updater::DiagnosticStatusWrapper & stat,
   const crane_msgs::msg::PingStatusArray & ping_msg,
-  const crane_msgs::msg::RobotFeedbackArray & feedback_msg, const rclcpp::Time & now_time,
+  const crane_msgs::msg::RobotFeedbackArray & feedback_msg,
+  const crane_msgs::msg::RobotStatusArray & status_msg, const rclcpp::Time & now_time,
   bool sim_mode) -> void
 {
   auto ping = ranges::find_if(ping_msg.ping, [this](const crane_msgs::msg::PingStatus & msg) {
     return msg.robot_id == robot_id;
   });
   const auto * feedback = findOwnFeedback(feedback_msg, robot_id);
+  // 共通状態の有無は表示だけに使う。判定は従来どおり生フィードバック基準で、
+  // 共通状態が無い（CM4 が未配信）ことを通信断とは扱わない
+  const auto * status = findOwnStatus(status_msg, robot_id, now_time);
+  const auto add_status_stats = [status](diagnostic_updater::DiagnosticStatusWrapper & stat) {
+    if (status) {
+      stat.add("status_age_ms", status->status_age_ms);
+    }
+  };
 
   constexpr double FEEDBACK_WARN_AGE_MS = 100.0;
   constexpr double FEEDBACK_ERROR_AGE_MS = 250.0;
@@ -178,6 +225,7 @@ auto RobotData::communicationDiagnosticCallback(
     if (ping != ping_msg.ping.end()) {
       stat.add("ping_ms", ping->ping_ms);
     }
+    add_status_stats(stat);
 
     if (level > 0) {
       updateErrorMap("communication", message, level, now_time);
@@ -211,11 +259,14 @@ auto RobotData::communicationDiagnosticCallback(
 
 auto RobotData::batteryDiagnosticCallback(
   diagnostic_updater::DiagnosticStatusWrapper & stat,
-  const crane_msgs::msg::RobotFeedbackArray & feedback_msg, const rclcpp::Time & now_time,
+  const crane_msgs::msg::RobotFeedbackArray & feedback_msg,
+  const crane_msgs::msg::RobotStatusArray & status_msg, const rclcpp::Time & now_time,
   bool sim_mode) -> void
 {
   const auto * feedback = findOwnFeedback(feedback_msg, robot_id);
-  if (!feedback) {
+  // 共通状態があればそちらの電圧を優先し、無ければ従来どおり生フィードバックを使う
+  const auto * status = findOwnStatus(status_msg, robot_id, now_time);
+  if (!feedback && !status) {
     summarizeMissingFeedback(stat, sim_mode, "battery");
     removeError("battery");
     return;
@@ -224,10 +275,12 @@ auto RobotData::batteryDiagnosticCallback(
   std::string message;
   int level;
 
-  if (feedback->voltage[0] < 22.0) {
+  const double voltage = status ? status->battery_voltage : feedback->voltage[0];
+
+  if (voltage < 22.0) {
     message = "Low battery voltage";
     level = diagnostic_msgs::msg::DiagnosticStatus::ERROR;
-  } else if (feedback->voltage[0] < 23.0) {
+  } else if (voltage < 23.0) {
     message = "Battery voltage medium";
     level = diagnostic_msgs::msg::DiagnosticStatus::WARN;
   } else {
@@ -236,7 +289,11 @@ auto RobotData::batteryDiagnosticCallback(
   }
 
   stat.summary(level, message);
-  stat.add("voltage", feedback->voltage[0]);
+  stat.add("voltage", voltage);
+  if (status) {
+    stat.add("capacitor_voltage", status->capacitor_voltage);
+    stat.add("max_temperature", maxReportedTemperature(*status));
+  }
 
   if (level > 0) {
     updateErrorMap("battery", message, level, now_time);
@@ -247,23 +304,29 @@ auto RobotData::batteryDiagnosticCallback(
 
 auto RobotData::robotErrorDiagnosticCallback(
   diagnostic_updater::DiagnosticStatusWrapper & stat,
-  const crane_msgs::msg::RobotFeedbackArray & feedback_msg, const rclcpp::Time & now_time,
+  const crane_msgs::msg::RobotFeedbackArray & feedback_msg,
+  const crane_msgs::msg::RobotStatusArray & status_msg, const rclcpp::Time & now_time,
   bool sim_mode) -> void
 {
   const auto * feedback = findOwnFeedback(feedback_msg, robot_id);
-  if (!feedback) {
+  const auto * status = findOwnStatus(status_msg, robot_id, now_time);
+  if (!feedback && !status) {
     summarizeMissingFeedback(stat, sim_mode, "robot error");
     removeError("robot_error");
     return;
   }
 
-  if (feedback->error_id != 0 || feedback->error_info != 0) {
-    std::string error_str = utils::convertErrorDataToStr(feedback->error_id, feedback->error_info);
+  const uint16_t error_id = status ? status->error_id : feedback->error_id;
+  const uint16_t error_info = status ? status->error_info : feedback->error_info;
+  const float error_value = status ? status->error_value : feedback->error_value;
+
+  if (error_id != 0 || error_info != 0) {
+    std::string error_str = utils::convertErrorDataToStr(error_id, error_info);
     stat.summary(diagnostic_msgs::msg::DiagnosticStatus::ERROR, error_str);
 
-    stat.add("error_id", feedback->error_id);
-    stat.add("error_info", feedback->error_info);
-    stat.add("error_value", feedback->error_value);
+    stat.add("error_id", error_id);
+    stat.add("error_info", error_info);
+    stat.add("error_value", error_value);
     stat.add("error_description", error_str);
 
     updateErrorMap(
@@ -295,6 +358,10 @@ DiagnosticPublisherNode::DiagnosticPublisherNode() : Node("diagnostic_publisher_
     "/robot_feedback", 10,
     [this](const crane_msgs::msg::RobotFeedbackArray & msg) { feedbackMessageCallback(msg); });
 
+  status_subscription = create_subscription<crane_msgs::msg::RobotStatusArray>(
+    "/robot_status", 10,
+    [this](const crane_msgs::msg::RobotStatusArray & msg) { statusMessageCallback(msg); });
+
   timer = this->create_wall_timer(std::chrono::seconds(1), [this]() {
     for (auto & robot_data : robots_data) {
       if (robot_data->updater) {
@@ -312,7 +379,8 @@ auto DiagnosticPublisherNode::initializeRobots(int max_robot_id) -> void
   for (int i = 0; i <= max_robot_id; ++i) {
     robots_data.emplace_back(std::make_shared<RobotData>(i));
     robots_data.back()->initializeDiagnostics(
-      this, world_model.get(), sim_mode_, &latest_ping_msg, &latest_feedback_msg);
+      this, world_model.get(), sim_mode_, &latest_ping_msg, &latest_feedback_msg,
+      &latest_status_msg);
   }
 }
 
@@ -326,6 +394,12 @@ auto DiagnosticPublisherNode::feedbackMessageCallback(
   const crane_msgs::msg::RobotFeedbackArray & msg) -> void
 {
   latest_feedback_msg = msg;
+}
+
+auto DiagnosticPublisherNode::statusMessageCallback(const crane_msgs::msg::RobotStatusArray & msg)
+  -> void
+{
+  latest_status_msg = msg;
 }
 
 auto DiagnosticPublisherNode::visualizeRobotErrors() -> void

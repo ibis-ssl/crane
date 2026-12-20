@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
 #include <crane_msgs/msg/ping_status_array.hpp>
@@ -65,6 +66,18 @@ auto makeFeedback(uint8_t robot_id) -> crane_msgs::msg::RobotFeedback
   return feedback;
 }
 
+auto makeStatus(uint8_t robot_id, const rclcpp::Time & stamp) -> crane_msgs::msg::RobotStatus
+{
+  crane_msgs::msg::RobotStatus status;
+  status.robot_id = robot_id;
+  status.received_stamp = stamp;
+  status.status_age_ms = 10.0;
+  status.battery_voltage = 24.0F;
+  status.capacitor_voltage = 60.0F;
+  status.fet_temp = 45;
+  return status;
+}
+
 auto makePing(uint8_t robot_id) -> crane_msgs::msg::PingStatus
 {
   crane_msgs::msg::PingStatus ping;
@@ -107,7 +120,7 @@ protected:
     world_model->update(makeWorldModel(detection));
     robot_data = std::make_unique<RobotData>(ROBOT_ID);
     robot_data->initializeDiagnostics(
-      node.get(), world_model.get(), sim_mode, &ping_msg, &feedback_msg);
+      node.get(), world_model.get(), sim_mode, &ping_msg, &feedback_msg, &status_msg);
     // 事前に全種類のエラーを入れておき、OK 側の分岐で消えることも確かめる
     for (const auto & type : {"communication", "battery", "robot_error"}) {
       robot_data->updateErrorMap(type, "stale", DiagnosticStatus::ERROR, node->now());
@@ -173,6 +186,7 @@ protected:
   std::optional<diagnostic_msgs::msg::DiagnosticArray> received;
   crane_msgs::msg::PingStatusArray ping_msg;
   crane_msgs::msg::RobotFeedbackArray feedback_msg;
+  crane_msgs::msg::RobotStatusArray status_msg;
   std::unique_ptr<RobotData> robot_data;
 };
 
@@ -271,6 +285,55 @@ TEST_F(DiagnosticPublisherTest, HealthyFeedback)
     statuses[1].values, (std::vector<std::pair<std::string, std::string>>{{"voltage", "24"}}));
   EXPECT_EQ(statuses[2].values.size(), 0u);
   EXPECT_EQ(errorTypes(), ErrorTypes{});
+}
+
+TEST_F(DiagnosticPublisherTest, FreshStatusIsPreferredForBatteryAndError)
+{
+  // 生フィードバックは正常、共通状態は低電圧とエラー → 共通状態の値が使われる
+  feedback_msg.feedback.push_back(makeFeedback(ROBOT_ID));
+  auto status = makeStatus(ROBOT_ID, node->now());
+  status.battery_voltage = 21.0F;
+  status.error_id = 100;
+  status.error_info = 0x0001;
+  status_msg.status.push_back(status);
+  const auto statuses = run(false, Detection{.vision = true});
+  ASSERT_EQ(statuses.size(), 3u);
+  EXPECT_EQ(statuses[1].level, DiagnosticStatus::ERROR);
+  EXPECT_EQ(statuses[1].message, "Low battery voltage");
+  const auto has = [](const Status & s, const std::string & key) {
+    return std::any_of(
+      s.values.begin(), s.values.end(), [&](const auto & kv) { return kv.first == key; });
+  };
+  EXPECT_TRUE(has(statuses[1], "capacitor_voltage"));
+  EXPECT_TRUE(has(statuses[1], "max_temperature"));
+  EXPECT_EQ(statuses[2].level, DiagnosticStatus::ERROR);
+  EXPECT_EQ(statuses[2].message, utils::convertErrorDataToStr(100, 0x0001));
+}
+
+TEST_F(DiagnosticPublisherTest, StaleStatusFallsBackToFeedback)
+{
+  feedback_msg.feedback.push_back(makeFeedback(ROBOT_ID));
+  auto status = makeStatus(ROBOT_ID, node->now() - rclcpp::Duration::from_seconds(1.0));
+  status.battery_voltage = 21.0F;
+  status.error_id = 100;
+  status.error_info = 0x0001;
+  status_msg.status.push_back(status);
+  const auto statuses = run(false, Detection{.vision = true});
+  ASSERT_EQ(statuses.size(), 3u);
+  EXPECT_EQ(statuses[1].level, DiagnosticStatus::OK);
+  EXPECT_EQ(
+    statuses[1].values, (std::vector<std::pair<std::string, std::string>>{{"voltage", "24"}}));
+  EXPECT_EQ(statuses[2].level, DiagnosticStatus::OK);
+}
+
+TEST_F(DiagnosticPublisherTest, StatusOnlyWithoutFeedback)
+{
+  status_msg.status.push_back(makeStatus(ROBOT_ID, node->now()));
+  const auto statuses = run(false, Detection{.vision = true, .feedback = true});
+  ASSERT_EQ(statuses.size(), 3u);
+  EXPECT_EQ(statuses[1].level, DiagnosticStatus::OK);
+  EXPECT_EQ(statuses[1].message, "Battery voltage high");
+  EXPECT_EQ(statuses[2].message, "No error");
 }
 
 TEST_F(DiagnosticPublisherTest, DegradedFeedbackWithErrors)
