@@ -24,19 +24,18 @@ printf '#include <unistd.h>\nint main(void) { for (;;) pause(); }\n' | cc -stati
 printf 'FROM scratch\nCOPY hold /hold\nENTRYPOINT ["/hold"]\n' >build/Dockerfile
 docker build --network=none -t "$image" build >/dev/null
 cat >docker/dev/docker-compose.yaml <<'YAML'
+x-inert: &inert
+  image: ${TEST_RECORDER_IMAGE}
+  network_mode: none
+  read_only: true
+  labels:
+    org.ibis-ssl.crane.tracker-layout: ${CRANE_TRACKER_LAYOUT:-compose}
 services:
-  ssl-log-recorder:
-    image: ${TEST_RECORDER_IMAGE}
-    network_mode: none
-    read_only: true
+  autoref-erforce: *inert
+  # duck-tracker: *inert
+  ssl-log-recorder: *inert
 YAML
-cat >docker/dev/compose.tracker-selection.yaml <<'YAML'
-services:
-  ssl-log-recorder:
-    labels:
-      org.ibis-ssl.crane.tracker-layout: ${CRANE_TRACKER_LAYOUT}
-YAML
-CRANE_TRACKER_LAYOUT=sim:erforce "${base[@]}" -f docker/dev/compose.tracker-selection.yaml up -d
+CRANE_TRACKER_LAYOUT=sim:duck:erforce "${base[@]}" up -d ssl-log-recorder
 before=$("${base[@]}" ps -q ssl-log-recorder)
 [[ -n $before ]]
 for mode in 'sim up -d' 'sim --manual-tracker up -d' 'sim --minimal up -d' 'sim up -d --scale ssl-log-recorder=1' 'sim create'; do
@@ -49,7 +48,9 @@ for mode in 'sim up -d' 'sim --manual-tracker up -d' 'sim --minimal up -d' 'sim 
     [[ $("${base[@]}" ps -q ssl-log-recorder) == "$before" ]]
     [[ $(docker inspect -f '{{.State.Running}}' "$before") == true ]]
 done
-bash scripts/docker-dev.sh sim --tracker erforce up -d --no-deps --force-recreate ssl-log-recorder
+sed -i 's/^  # duck-tracker:/  duck-tracker:/' docker/dev/docker-compose.yaml
+bash scripts/docker-dev.sh sim up -d --no-deps --force-recreate ssl-log-recorder
 after=$("${base[@]}" ps -q ssl-log-recorder)
 [[ -n $after && $after != "$before" ]]
+[[ $("${base[@]}" ps --services --status running) == ssl-log-recorder ]]
 echo 'Docker Engine: 5 通りの別構成への切替で稼働中コンテナを維持・同一選択の明示更新だけを実行'

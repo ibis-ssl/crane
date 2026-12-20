@@ -51,7 +51,7 @@ cd ~/ibis_ws/src/crane
 
 `--manual-tracker` は、通常の `sim up` から `duck-tracker` と `autoref-erforce` だけを除きます。Vision Client は [localhost:8082](http://localhost:8082) で開けます。Compose ファイルの編集は不要です。Game Controller と SSL ログ記録の追跡入力は、ホストの Duck が配信する `11010` に揃います。図には通信経路を確認するための主要サービスだけを載せています。
 
-同じ Compose プロジェクトにトラッカーが起動している場合は、既存の環境を勝手に止めずに起動を中断します。`./scripts/docker-dev.sh sim ps --all` で該当するコンテナ名を確認し、`docker stop <コンテナ名>` でそのトラッカーだけを止めてから起動コマンドをやり直します。別プロジェクトやホスト上のトラッカーは検出しないため、`11010` に配信するのは Duck 1つにします。起動時はマルチキャストをホスト内に隔離し、必要に応じて `sudo` の入力を求めます。
+同じプロジェクトで通常構成のトラッカー・GC・SSL ログが動いていると、手動構成への切り替えは自動停止せずに中断します。`./scripts/docker-dev.sh sim ps --all` で稼働状況を確認し、録画を終了して通常構成を明示的に停止してから、手動モードで起動します。別プロジェクトやホスト上のトラッカーは検出しないため、`11010` に配信するのは Duck 1つにします。起動時はマルチキャストをホスト内に隔離し、必要に応じて `sudo` の入力を求めます。
 
 ### ターミナル2：Duck を Release で起動する
 
@@ -75,7 +75,7 @@ ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph r
 
 終了時は Crane、Duck の順に Ctrl+C で止め、Crane のリポジトリで `./scripts/docker-dev.sh sim down` を実行します。
 
-通常の Docker 起動で ER-Force と Duck を切り替える場合は、[`docker/dev/docker-compose.yaml` の `services` 先頭](../docker/dev/docker-compose.yaml)で構成を1つ選びます。[選択肢と配信先](network.md)を参照してください。手動モードでは、ホストの Duck を起動するためにこの切り替えは不要です。
+通常の Docker 起動で ER-Force と Duck を切り替える場合は、[`docker/dev/docker-compose.yaml` の `services` 先頭](../docker/dev/docker-compose.yaml)で、起動したいトラッカーの行だけコメントを外します。両方を有効にもできます。[選択肢と配信先](network.md)を参照してください。手動モードでは、ホストの Duck を起動するためにこの切り替えは不要です。
 
 ## 4. 実機に切り替える
 
@@ -91,7 +91,7 @@ ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph r
 
 ### Crane が受け取るトラッカーを指定する
 
-この手順の `--manual-tracker` はホストの Duck だけを `224.5.23.2:11010` に配信します。Crane の起動引数を省略すれば従来どおりこの宛先を使います。Docker の配信元は `./scripts/docker-dev.sh sim --tracker duck --tracker erforce up -d` で両方起動できます。Crane だけを `tracker_source:=duck` または `tracker_source:=erforce` で切り替える場合は、[併用時の起動手順とポート表](network.md#併用中に-crane-の追跡元だけを選ぶ)を使ってください。
+この手順の `--manual-tracker` はホストの Duck だけを `224.5.23.2:11010` に配信します。Crane の起動引数を省略すれば従来どおりこの宛先を使います。Docker で両方の配信元を起動するには Compose の `*erforce-tracking` と `*duck-tracking` の両方を有効にし、通常どおり `./scripts/docker-dev.sh sim up -d` を実行します。Crane だけを `tracker_source:=duck` または `tracker_source:=erforce` で切り替える場合は、[併用時の起動手順とポート表](network.md#併用中に-crane-の追跡元だけを選ぶ)を使ってください。
 
 実機でソース版の Duck を使う場合は、専用 LAN で既存の `11010` の送信元が止まっていることを確認します。Vision と Referee は上の表の実機設定を使います。Duck の既定の出力ポートは `10010` なので、`Tracker__Profiles__default__Publish__Port` で `11010` を指定します。
 

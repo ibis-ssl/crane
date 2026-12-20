@@ -52,27 +52,35 @@ Docker開発・シナリオ・対戦テストの起動スクリプトは隔離�
 
 ### Compose で配信元を選ぶ
 
-| 起動したい配信元 | コマンド（シミュレーション） | GC・SSL ログの追跡元 |
-|---|---|---|
-| Duck | `./scripts/docker-dev.sh sim --tracker duck up -d` | Duck |
-| ER-Force | `./scripts/docker-dev.sh sim --tracker erforce up -d` | ER-Force |
-| Duck と ER-Force | `./scripts/docker-dev.sh sim --tracker duck --tracker erforce up -d` | ER-Force |
+[`docker/dev/docker-compose.yaml`](../docker/dev/docker-compose.yaml) の `services:` の先頭で、起動したいトラッカーの行だけコメントを外します。初期状態は ER-Force のみです。下は両方を起動する例です。
 
-`--tracker` は Docker Compose の独立した `tracker-duck` / `tracker-erforce` プロファイルを有効にします。順序は問いません。たとえば次のように、Compose の設定を先に選んでおくこともできます。
-
-```bash
-export COMPOSE_PROFILES=tracker-duck,tracker-erforce
-./scripts/docker-dev.sh sim config --services   # 起動せず、両方が含まれることを確認
-./scripts/docker-dev.sh sim up -d
+```yaml
+services:
+  <<:
+    - *erforce-tracking
+    - *duck-tracking
+    - *standard-consumers  # GC と SSL ログのため、この行は残す
 ```
 
-Duck は sim/real ともに 11010、明示選択した ER-Force は sim 11011・real 10010 に配信します。両方に同じ Vision が届きます。Duck 単独では ER-Force の自動審判は起動しません。Vision Client はどの通常構成でも起動し、既定の追跡ポートは 11010 です。ER-Force だけを明示選択した場合は Vision Client の追跡ポートを上記の ER-Force 側に合わせます。
+| コメントを外す行 | Duck 出力 sim / real | ER-Force 出力 sim / real | SSL ログの追跡元 |
+|---|---|---|---|
+| `erforce-tracking` | なし | 11010 / 10010 | ER-Force |
+| `duck-tracking` | 11010 / 11010 | なし | Duck |
+| 両方 | 11010 / 11010 | 11011 / 10010 | ER-Force |
+| なし | なし | なし | 11010 で待受（自動で起動しない） |
 
-配信元の集合や sim/real を変更する前は、今の構成で録画を終了してから停止します。たとえば両方を起動した場合は `./scripts/docker-dev.sh sim --tracker duck --tracker erforce down` です。異なる構成のサービスが稼働中ならスクリプトは起動を中止し、自動停止・二重配信はしません。別のホスト・プロジェクト・手動起動の送信元は、このチェックの対象外です。**Crane がどちらを使うかだけを変える場合は Compose を止めません。**
+どの組合せも起動コマンドは同じです。配信元の選択をコマンド引数や環境変数に書く必要はありません。
 
-同じ構成で録画ツールだけを更新する場合は、録画を終了してから現在の `--tracker` 指定に `up -d --no-deps --force-recreate ssl-log-recorder` を続けます。トラッカーや Game Controller は起動し直しません。
+```bash
+./scripts/docker-dev.sh sim config --services   # 起動せず、選んだサービスを確認
+./scripts/docker-dev.sh sim up -d               # 実機は後述の real 手順
+```
 
-`--tracker` も該当する `COMPOSE_PROFILES` も指定しない場合は、[従来の Compose 構成](../docker/dev/docker-compose.yaml) のままです。既定の ER-Force 単独 sim では 11010 を使います。`--manual-tracker` は配信元を別途起動するモードなので、明示選択とは併用しません。
+併用時は同じ生 Vision を両方が受け、同じポートへ結果を送りません。Vision Client は通常どおり 11010 を表示し、GC と SSL ログは ER-Force の側を使います。Duck 単独では ER-Force の自動審判は起動しません。実機の ER-Force 単独では従来どおり GC は 11010、SSL ログは 10010 です。表は **起動スクリプト経由** の値です。スクリプトがモードと有効なサービスからポートを設定し、ネットワークの隔離・復元も行うため、生の `docker compose up` で代用しません。
+
+運転中の構成を変える場合は、録画の区切りで、**今のコメントのまま** `./scripts/docker-dev.sh sim down` で停止してから編集します。異なる選択の配信元・GC・SSL ログが動いていれば、新しい構成の起動は自動停止せずに中断します。旧版から移行するときも同様です。別プロジェクト・別ホストの送信元は検出しません。Crane の受信元だけを変えるときは Compose の停止・編集は不要です。
+
+同じ構成でレコーダーだけを更新するときは、録画の区切りで `./scripts/docker-dev.sh sim up -d --no-deps --force-recreate ssl-log-recorder` を実行します。`--manual-tracker` は従来どおり、ホストのトラッカー用に Compose の配信元を起動しません。
 
 ### 併用中に Crane の追跡元だけを選ぶ
 
@@ -90,7 +98,7 @@ ros2 launch crane_bringup crane.launch.xml sim:=true tracker_source:=erforce
 | `erforce` | 11011 | 10010 | `ER-FORCE` |
 | `port`（省略時） | 11010 | 11010 | 不問。従来の番号指定・名前のない送信元にも対応 |
 
-`tracker_port:=番号` は上表のポートを上書きします。たとえば `--tracker` なしの従来の ER-Force 単独 sim で名前も確認するには `tracker_source:=erforce tracker_port:=11010` です。名前指定時は別名・名前なしのパケットを捨て、選択元が止まっても他方に乗り換えません。同じ名前の送信元が複数ある場合は別ポートに分けてください。
+`tracker_port:=番号` は上表のポートを上書きします。たとえば ER-Force 単独の sim で名前も確認するには `tracker_source:=erforce tracker_port:=11010` です。名前指定時は別名・名前なしのパケットを捨て、選択元が止まっても他方に乗り換えません。同じ名前の送信元が複数ある場合は別ポートに分けてください。
 
 この引数で変わるのは Crane の `/world_model` が使う入力だけです。併用時の Game Controller と SSL ログは引き続き ER-Force、Vision Client の既定表示は 11010（Duck）です。ER-Force の自動審判の判定や ROS の録画有無は変わりません。
 
@@ -111,7 +119,7 @@ Compose の `ssl-log-recorder` は別の SSL ログです。`--minimal` では S
 ### 実機のネットワーク
 
 [実機へ切り替える](#実機へ切り替える)手順で `sim` を `real`、`sim:=true` を `sim:=false` に変更します。
-Vision は 10006、Crane の既定の受信先はシミュレーションと同じ `224.5.23.2:11010` です。併用時に ER-Force を選んだ場合だけ、上表の 10010 を受信します。
+Vision は 10006、Crane の既定の受信先はシミュレーションと同じ `224.5.23.2:11010` です。`tracker_source:=erforce` なら 10010 を受信します。
 
 - 既定では Crane と GC は従来どおり 11010 の外部配信を受けます。ローカルの ER-Force と SSL ログは 10010 です。
 - Duck 単独・併用では Duck が 11010 へマルチキャストします。単独なら GC と SSL ログも 11010、併用なら ER-Force・GC・SSL ログは 10010 です。

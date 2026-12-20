@@ -1,13 +1,12 @@
 #!/bin/bash
 # Docker開発環境の起動スクリプト
 # Usage:
-#   ./scripts/docker-dev.sh [sim|real] [--tracker duck|erforce]... [--minimal | --manual-tracker] [--robot-manager|--no-debug] [docker-compose-args...]
+#   ./scripts/docker-dev.sh [sim|real] [--minimal | --manual-tracker] [--robot-manager|--no-debug] [docker-compose-args...]
 #
 # Examples:
 #   ./scripts/docker-dev.sh                     # sim環境(ER-Force)
 #   ./scripts/docker-dev.sh --minimal           # 最小構成(シミュレータ + GCのみ)
 #   ./scripts/docker-dev.sh -d                  # sim環境(バックグラウンド)
-#   ./scripts/docker-dev.sh sim --tracker duck --tracker erforce up -d # 両方の配信元を起動
 #   ./scripts/docker-dev.sh --robot-manager     # robot-managerあり(sim環境)
 #   ./scripts/docker-dev.sh sim --manual-tracker up -d # トラッカーはホストで別起動
 #   ./scripts/docker-dev.sh down                # 停止
@@ -26,8 +25,6 @@ MODE="sim"
 ENABLE_ROBOT_MANAGER=""
 MINIMAL=false
 MANUAL_TRACKER=false
-SELECT_DUCK=false
-SELECT_ERFORCE=false
 DOCKER_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -40,6 +37,10 @@ while [[ $# -gt 0 ]]; do
         MODE="sim"
         shift
         ;;
+    --tracker | --tracker=*)
+        echo "配信元は docker/dev/docker-compose.yaml の services でコメントを切り替えてください。" >&2
+        exit 2
+        ;;
     --minimal)
         MINIMAL=true
         shift
@@ -47,17 +48,6 @@ while [[ $# -gt 0 ]]; do
     --manual-tracker)
         MANUAL_TRACKER=true
         shift
-        ;;
-    --tracker)
-        case ${2:-} in
-        duck) SELECT_DUCK=true ;;
-        erforce) SELECT_ERFORCE=true ;;
-        *)
-            echo "--tracker には duck または erforce を指定してください（複数指定可）。" >&2
-            exit 2
-            ;;
-        esac
-        shift 2
         ;;
     --no-debug)
         ENABLE_ROBOT_MANAGER=false
@@ -122,20 +112,18 @@ detect_compose_command() {
 COMPOSE_COMMAND="$(detect_compose_command)"
 
 compose=(docker compose -f "$COMPOSE_FILE")
-source "$SCRIPT_DIR/dev-tracker-selection.sh"
-read_tracker_profiles
-if [[ $SELECT_DUCK == true || $SELECT_ERFORCE == true ]]; then
-    # 生産側は独立したネイティブ Compose プロファイル。受信側 tracker_source とは別。
-    configure_tracker_selection
-fi
 if [[ $MODE == "sim" ]]; then
     compose+=(--profile sim-erforce)
 fi
 
+# コメントで有効な配信元を Compose 自身に解決させる。起動の引数に選択状態を持たない。
+source "$SCRIPT_DIR/dev-tracker-selection.sh"
+read_tracker_selection
+
 # 変更を伴わない照会や、他のサービスだけの起動を Duck のガードで止めない。
 targets_duck() {
     local services arg targeted=false
-    services=$("${compose[@]}" config --services) || exit 1
+    services=$("${compose[@]}" "${TRACKER_PROJECT_ARGS[@]}" config --services) || exit 1
     grep -qx duck-tracker <<<"$services" || return 1
     if [[ $MINIMAL == true && $COMPOSE_COMMAND == up ]]; then
         return 0
@@ -147,7 +135,7 @@ targets_duck() {
         arg=$1
         shift
         case "$arg" in
-        "$COMPOSE_COMMAND" | -d | --detach | --no-deps) continue ;;
+        "$COMPOSE_COMMAND" | -d | --detach | --no-deps | --force-recreate) continue ;;
         -p | --project-name | --attach | --no-attach)
             (($#)) || return 0
             shift
@@ -181,14 +169,14 @@ if [[ $MANUAL_TRACKER == true ]]; then
     fi
     DOCKER_ARGS=(up "${DOCKER_ARGS[@]}")
 
-    export TRACKER_PORT=11010 DUCK_AUTOREF_PORT=11010
+    export TRACKER_PORT=11010
     running_services=$("${compose[@]}" ps --all --status running --status restarting --status paused --services) || exit 1
     if grep -xEq 'duck-tracker|autoref-erforce' <<<"$running_services"; then
         echo "既存のトラッカーを停止してから再実行してください。./scripts/docker-dev.sh sim ps --all で確認し、対象だけを docker stop <コンテナ名> で停止します。" >&2
         exit 1
     fi
 
-    services=$("${compose[@]}" config --services) || exit 1
+    services=$("${compose[@]}" "${TRACKER_PROJECT_ARGS[@]}" config --services) || exit 1
     manual_services=()
     while IFS= read -r service; do
         case "$service" in
@@ -287,11 +275,8 @@ fi
 
 if [[ $MODE == "sim" ]]; then
     export DUCK_TRACKER_PROFILE=sim
-    if [[ $MANUAL_TRACKER == false ]]; then
-        export DUCK_AUTOREF_PORT=11011
-    fi
 else
-    export VISION_PORT=10006 REFEREE_PORT=10003 TRACKER_PORT=10010 DUCK_TRACKER_PROFILE=default DUCK_AUTOREF_PORT=10010
+    export VISION_PORT=10006 REFEREE_PORT=10003 TRACKER_PORT=10010 DUCK_TRACKER_PROFILE=default
 fi
 
 # 公開済みの main だけ毎回確認し、ローカル版は取得しない。
@@ -315,8 +300,8 @@ if [[ $MINIMAL == "true" ]] && [[ $COMPOSE_COMMAND == "up" ]]; then
     else
         DOCKER_ARGS+=("ssl-game-controller" "ssl-vision-client" "web-debugger")
     fi
-    services=$("${compose[@]}" config --services)
-    if grep -qx autoref-erforce <<<"$services" && { [[ $MODE == sim || $SELECT_ERFORCE == true ]] || grep -qx duck-tracker <<<"$services"; }; then
+    services=$("${compose[@]}" "${TRACKER_PROJECT_ARGS[@]}" config --services)
+    if grep -qx autoref-erforce <<<"$services" && { [[ $MODE == sim ]] || grep -qx duck-tracker <<<"$services"; }; then
         DOCKER_ARGS+=("autoref-erforce")
     fi
     if grep -qx duck-tracker <<<"$services"; then

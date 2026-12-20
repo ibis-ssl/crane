@@ -76,6 +76,9 @@ scenario_test_env/
 ssl-log-recorder
 ssl-go-tools/
 *.log.gz
+*.log.gz.partial
+*.feedback
+*.feedback.partial
 
 # crane.launch.xml の ros2 bag record が生成する記録（1回で数百MB〜数GB）
 rosbag2_*/

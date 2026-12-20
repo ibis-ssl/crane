@@ -4,6 +4,13 @@
 
 実機ロボットやシミュレータからのフィードバック（RobotFeedback）を受信し、Ping応答、バッテリー電圧、ハードウェアエラーの健全性監視および診断情報を配信するパッケージです。
 
+## feedback の受信（購読 unicast）
+
+- 生feedback（128B）は multicast ではなく **購読 unicast**。`robot_receiver_node` が CM4 の `192.168.20.(100+N):12360` へ購読パケット（6B、TTL 5 s）を 1 秒ごとに送り、同じソケット（`0.0.0.0:(port_base+N)`）で受ける。配置は [specs](https://github.com/ibis-ssl/specs/blob/main/common/feedback_subscription.md) が正本。ノード終了時は購読を解除する。
+- sim（`sim:=true`）は同一ホストで cm4_sim の `127.0.0.1:50100+N` と衝突しないよう、受信ポート基準を `50900`、購読先を `127.0.0.1:(12360+N)` にする（launch が `port_base` / `subscribe_host` / `subscribe_port_stride` を渡す）。
+- パラメータ: `port_base`、`feedback_bind_address`、`cm4_ip_base`、`subscribe_host`、`subscribe_port`、`subscribe_port_stride`、`subscribe_interval_ms`、`subscribe_ttl_s`。
+- 診断（50300）・状態（50200）・駆動状態（50400）は従来どおり multicast。
+
 ## 固有の制約
 
 - **循環参照回避**: 診断入力には `available_vision` 等のみを参照し、診断結果の `available_hardware` に依存させないこと。

@@ -1,82 +1,7 @@
-# scripts/docker-dev.sh のトラッカー構成選択と切り替え前確認。
-read_tracker_profiles() {
-    local -a profiles=()
-    local profile env_duck=false env_erforce=false
-    IFS=, read -r -a profiles <<<"${COMPOSE_PROFILES:-}"
-    for profile in "${profiles[@]}"; do
-        case "$profile" in
-        tracker-duck) env_duck=true ;;
-        tracker-erforce) env_erforce=true ;;
-        esac
-    done
-    if [[ $SELECT_DUCK == false && $SELECT_ERFORCE == false ]]; then
-        SELECT_DUCK=$env_duck
-        SELECT_ERFORCE=$env_erforce
-    elif [[ ($env_duck == true && $SELECT_DUCK == false) || ($env_erforce == true && $SELECT_ERFORCE == false) ]]; then
-        echo "COMPOSE_PROFILES と --tracker の選択が異なります。" >&2
-        return 2
-    fi
-}
-
-configure_tracker_selection() {
-    if [[ $MANUAL_TRACKER == true ]]; then
-        echo "--manual-tracker と --tracker は併用できません。" >&2
-        return 2
-    fi
-    # 外部の profile/compose ファイルで宣言した集合と実際の起動集合を食い違わせない。
-    case ",${COMPOSE_PROFILES:-}," in
-    *,\*,*)
-        echo "トラッカーの選択は --tracker にまとめてください。" >&2
-        return 2
-        ;;
-    esac
-    local arg
-    for arg in "${DOCKER_ARGS[@]}"; do
-        case "$arg" in
-        -f | -f?* | --file | --file=* | --profile | --profile=*)
-            echo "--tracker と --file / --profile は併用できません。" >&2
-            return 2
-            ;;
-        esac
-    done
-    compose+=(-f docker/dev/compose.tracker-selection.yaml)
-    if [[ $MODE == sim ]]; then
-        export DUCK_AUTOREF_PORT=11011
-    else
-        export DUCK_AUTOREF_PORT=10010
-    fi
-    CRANE_TRACKER_LAYOUT="$MODE"
-    export CRANE_AUX_TRACKER_PORT=11010
-    if [[ $SELECT_DUCK == true ]]; then
-        compose+=(--profile tracker-duck)
-        CRANE_TRACKER_LAYOUT+=:duck
-    fi
-    if [[ $SELECT_ERFORCE == true ]]; then
-        compose+=(--profile tracker-erforce)
-        CRANE_TRACKER_LAYOUT+=:erforce
-        export CRANE_AUX_TRACKER_PORT="$DUCK_AUTOREF_PORT"
-    fi
-    export CRANE_TRACKER_LAYOUT
-}
-
-ensure_tracker_transition() {
-    local named=false
-    [[ $SELECT_DUCK == false && $SELECT_ERFORCE == false ]] || named=true
-    # 配信元 / 購読者を起動・再作成する可能性のある操作だけを監査する。
-    # 表示・pull・利用者自身が選んだ停止操作には Docker の照会を追加しない。
-    case "$COMPOSE_COMMAND" in
-    up) ;;
-    create | run | start | restart | unpause | watch | scale)
-        if [[ $named == true ]]; then
-            echo "選択した配信設定を反映するには --tracker と up を使用してください。" >&2
-            return 2
-        fi
-        ;;
-    *) return 0 ;;
-    esac
-
-    local -a project_args=() active_states=(--status running --status restarting --status paused)
-    local arg containers id state service layout after_command=false
+# docker-dev.sh の sim / real 切替。配信元を選ぶ正本は Compose の services。
+tracker_project_arguments() {
+    TRACKER_PROJECT_ARGS=()
+    local arg after_command=false
     set -- "${DOCKER_ARGS[@]}"
     while (($#)); do
         arg=$1
@@ -90,7 +15,7 @@ ensure_tracker_transition() {
                 return 2
             fi
             (($#)) || return 2
-            project_args+=("$arg" "$1")
+            TRACKER_PROJECT_ARGS+=("$arg" "$1")
             shift
             ;;
         -p?* | --project-name=* | --project-directory=* | --workdir=* | --env-file=* | -f?* | --file=*)
@@ -98,31 +23,62 @@ ensure_tracker_transition() {
                 echo "プロジェクト指定は Compose サブコマンドの前に置いてください。" >&2
                 return 2
             fi
-            project_args+=("$arg")
+            TRACKER_PROJECT_ARGS+=("$arg")
             ;;
-        --scale | --scale=* | --remove-orphans)
-            if [[ $named == true ]]; then
-                echo "--tracker 起動では配信元の多重化や他サービスの削除は行いません。" >&2
-                return 2
+        esac
+    done
+}
+
+read_tracker_selection() {
+    tracker_project_arguments
+    local services er=false duck=false
+    services=$("${compose[@]}" "${TRACKER_PROJECT_ARGS[@]}" config --services) || return 1
+    if grep -Fxq autoref-erforce <<<"$services"; then er=true; fi
+    if grep -Fxq duck-tracker <<<"$services"; then duck=true; fi
+
+    export CRANE_DUCK_PORT=11010 CRANE_GC_TRACKER_PORT=11010 CRANE_SSL_TRACKER_PORT=11010
+    CRANE_ERFORCE_PORT=11010
+    if [[ $MODE == real ]]; then CRANE_ERFORCE_PORT=10010; fi
+    CRANE_TRACKER_LAYOUT="$MODE"
+    if [[ $MANUAL_TRACKER == true ]]; then
+        CRANE_TRACKER_LAYOUT+=:manual
+    else
+        if [[ $duck == true ]]; then CRANE_TRACKER_LAYOUT+=:duck; fi
+        if [[ $er == true ]]; then
+            CRANE_TRACKER_LAYOUT+=:erforce
+            if [[ $duck == true ]]; then
+                if [[ $MODE == sim ]]; then CRANE_ERFORCE_PORT=11011; fi
+                CRANE_GC_TRACKER_PORT=$CRANE_ERFORCE_PORT
             fi
+            CRANE_SSL_TRACKER_PORT=$CRANE_ERFORCE_PORT
+        fi
+    fi
+    export CRANE_ERFORCE_PORT CRANE_TRACKER_LAYOUT
+}
+
+ensure_tracker_transition() {
+    local -a active_states=(--status running --status restarting --status paused)
+    case "$COMPOSE_COMMAND" in
+    up | create | run | unpause | watch | scale) ;;
+    start | restart) active_states=() ;;
+    *) return 0 ;;
+    esac
+    local arg containers id state service layout
+    for arg in "${DOCKER_ARGS[@]}"; do
+        case "$arg" in
+        --scale=duck-tracker=* | --scale=autoref-erforce=* | duck-tracker=* | autoref-erforce=*)
+            echo "配信元は Compose の2行で選んでください。同じ配信先に複数個を起動しません。" >&2
+            return 2
             ;;
         duck-tracker | autoref-erforce)
-            # 非選択のプロファイルでもサービス名指定では暗黙に起動し得る。
-            if [[ $named == true ]] && { [[ $arg == duck-tracker && $SELECT_DUCK == false ]] ||
-                [[ $arg == autoref-erforce && $SELECT_ERFORCE == false ]]; }; then
-                echo "$arg は --tracker で選択されていません。" >&2
+            if [[ $COMPOSE_COMMAND == run ]]; then
+                echo "トラッカーを一時複製せず、コメントで選んだ構成を up してください。" >&2
                 return 2
             fi
             ;;
         esac
     done
-    # start/restart は停止済みコンテナの古い配信設定もそのまま再開する。
-    if [[ $COMPOSE_COMMAND == start || $COMPOSE_COMMAND == restart ]]; then active_states=(); fi
-
-    # プロジェクト内の稼働中・再起動中・一時停止中の配信元と購読者を確認する。
-    # 別構成の残存配信による同一ポートへの混在や、動作中の録画の自動再作成を避ける。
-    containers=$("${compose[@]}" "${project_args[@]}" --profile '*' ps --all --orphans \
-        "${active_states[@]}" -q) || return 1
+    containers=$("${compose[@]}" "${TRACKER_PROJECT_ARGS[@]}" --profile '*' ps --all --orphans "${active_states[@]}" -q) || return 1
     for id in $containers; do
         state=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}|{{index .Config.Labels "org.ibis-ssl.crane.tracker-layout"}}' "$id") || return 1
         service=${state%%|*}
@@ -131,8 +87,8 @@ ensure_tracker_transition() {
         duck-tracker | autoref-erforce | ssl-game-controller | ssl-log-recorder) ;;
         *) continue ;;
         esac
-        if [[ $named == true && $layout == "$CRANE_TRACKER_LAYOUT" ]] || [[ $named == false && -z $layout ]]; then continue; fi
-        echo "稼働中の $service ($id) は選択と異なります。対象を明示的に停止してから再実行してください。自動停止はしません。" >&2
+        if [[ $layout == "$CRANE_TRACKER_LAYOUT" ]]; then continue; fi
+        echo "稼働中または再開対象の $service ($id) は選択と異なります。録画を終了し、該当コンテナを明示的に停止してください。自動停止はしません。" >&2
         return 1
     done
 }

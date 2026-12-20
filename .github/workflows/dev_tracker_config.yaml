@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
-      - name: Resolve tracker profiles without starting any containers
+      - name: Resolve the commented tracker selections without starting containers
         run: bash scripts/test-dev-tracker.sh
 
       - name: Protect a running recorder through the real Docker Engine
