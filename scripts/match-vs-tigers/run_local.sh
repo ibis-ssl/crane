@@ -30,6 +30,11 @@ echo ""
 cd "${COMPOSE_DIR}"
 export CRANE_TAG
 docker compose pull ssl-log-recorder
+recorder_image=$(docker compose config --images ssl-log-recorder)
+if ! docker image inspect "$recorder_image" >/dev/null; then
+    echo "SSLレコーダーのイメージがローカルにありません: $recorder_image" >&2
+    exit 1
+fi
 
 # 既存のコンテナをクリーンアップ
 echo "既存のコンテナをクリーンアップ中..."

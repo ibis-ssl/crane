@@ -6,6 +6,7 @@ on:
       - 'docker/match-vs-tigers/docker-compose.yaml'
       - 'docker/scenario/docker-compose*.yaml'
       - 'scripts/match-vs-tigers/run_local.sh'
+      - 'scripts/test-tigers-recorder-preflight.sh'
       - 'scripts/scenario_test/run_test.sh'
       - 'scripts/scenario_test/prepare_recorder.sh'
       - 'scripts/test-scenario-recorder.sh'
@@ -26,6 +27,8 @@ jobs:
       - uses: actions/checkout@v5
       - name: Verify tracker selection and recorder configuration without starting containers
         run: bash scripts/test-dev-tracker.sh
+      - name: Verify TIGERs updates fail before stopping or clearing an existing match
+        run: bash scripts/test-tigers-recorder-preflight.sh
 
   scenario_recorder:
     runs-on: ubuntu-latest
