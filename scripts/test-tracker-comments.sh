@@ -15,12 +15,15 @@ for er in 0 1; do for duck in 0 1; do
     set_comments "$er" "$duck"
     for mode in sim real; do
         erport=11010 gc=11010 rec=11010 vision=10020
-        if [[ $mode == real ]]; then erport=10010; vision=10006; fi
-        if (( er && duck )); then
+        if [[ $mode == real ]]; then
+            erport=10010
+            vision=10006
+        fi
+        if ((er && duck)); then
             if [[ $mode == sim ]]; then erport=11011; fi
             gc=$erport
         fi
-        if (( er )); then rec=$erport; fi
+        if ((er)); then rec=$erport; fi
         bash scripts/docker-dev.sh "$mode" config --format json | sed -n '/^{/,$p' >selected.json
         jq -e --argjson er "$er" --argjson duck "$duck" --arg ep "$erport" --arg v "$vision" \
             --arg gc "224.5.23.2:$gc" --arg rec "224.5.23.2:$rec" '
@@ -32,7 +35,7 @@ for er in 0 1; do for duck in 0 1; do
                 .Tracker__Profiles__sim__Publish__Port == "11010" and .Tracker__Profiles__default__Publish__Port == "11010" and .VisionReceiver__Port == $v)) and
             (.["ssl-game-controller"].command | opt("-trackerAddress") == $gc) and
             (.["ssl-log-recorder"].command | opt("-vision-tracker-address") == $rec)' selected.json >/dev/null
-        if (( er && duck )); then [[ $erport != 11010 ]]; fi
+        if ((er && duck)); then [[ $erport != 11010 ]]; fi
     done
     # docker compose 単体でも、プロファイルではなく services のコメントが選択を決める。
     COMPOSE_PROFILES=tracker-duck "$COMPOSE_CLI" compose -f "$compose" config --format json >native.json
@@ -49,7 +52,10 @@ export TEST_ACTIVE_IDS=active-recorder TEST_ACTIVE_STATE='ssl-log-recorder|sim:d
 for op in 'up -d' '--manual-tracker up -d' '--minimal up -d ssl-vision-client' 'up -d --scale web-debugger=1' \
     '-p another up' '--workdir . up' 'create' 'start' 'restart' 'watch' 'unpause'; do
     read -ra args <<<"$op"
-    if wrapped sim "${args[@]}"; then echo "録画中に許可した操作: $op" >&2; exit 1; fi
+    if wrapped sim "${args[@]}"; then
+        echo "録画中に許可した操作: $op" >&2
+        exit 1
+    fi
     grep -q '自動停止はしません' out
 done
 if wrapped sim run autoref-erforce; then exit 1; fi
