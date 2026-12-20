@@ -7,17 +7,38 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
-mkdir -p docker/dev scripts
+mkdir -p docker/dev docker/config scripts
+cp "$root/docker/config/ssl-recorder-feedback.example.json" docker/config/
+cp "$root/docker/config/ssl-recorder-feedback.example.json" "$work/field feedback.json"
 compose=docker/dev/docker-compose.yaml
 cp "$root/$compose" "$compose"
 cp "$root/scripts/docker-dev.sh" scripts/
 unset DOCKER_CONTEXT DUCK_TRACKER_IMAGE DUCK_TRACKER_REVISION COMPOSE_PROFILES
 unset TRACKER_PORT VISION_PORT REFEREE_PORT DUCK_REAL_EXCLUSIVE
+unset SSL_LOG_RECORDER_IMAGE SSL_RECORDER_FEEDBACK_CONFIG
 export DOCKER_HOST="unix://$work/no-daemon.sock"
 
 # x- で始まる未選択の定義を除き、実際に起動するサービスの設定だけを検査する。
 resolved() {
     bash scripts/docker-dev.sh "$1" config "$2" | sed -n '/^services:$/,/^[^ ]/p'
+}
+# Composeで展開した引数と読取専用マウントを対にして検証する。実機通信は不要。
+check_recorder_inputs() {
+    local file=$1 input arg source image custom
+    for input in "" "$work/field feedback.json"; do
+        arg="-feedback-config=${input:+/recorder/feedback.json}"
+        source=${input:-$(realpath "$(dirname "$file")/../config/ssl-recorder-feedback.example.json")}
+        custom=${input:+ghcr.io/ibis-ssl/ssl-log-recorder:sha-0000000000000000000000000000000000000000}
+        image=${custom:-ghcr.io/ibis-ssl/ssl-log-recorder:latest}
+        SSL_RECORDER_FEEDBACK_CONFIG="$input" SSL_LOG_RECORDER_IMAGE="$custom" \
+            docker compose --env-file /dev/null -f "$file" config --format json ssl-log-recorder |
+            jq -e --arg arg "$arg" --arg source "$source" --arg image "$image" '
+                .services["ssl-log-recorder"] |
+                .image == $image and .network_mode == "host" and .working_dir == "/logs" and
+                (.command | index($arg) != null) and
+                any(.volumes[]; .target == "/recorder/feedback.json" and .source == $source and
+                    .type == "bind" and .read_only and (.bind.create_host_path != true))' >/dev/null
+    done
 }
 check_tracking() {
     local mode=$1 tracker=$2 gc=$3
@@ -36,6 +57,7 @@ for mode in sim real; do
     bash scripts/docker-dev.sh "$mode" config --services >services
     ! grep -qx duck-tracker services || exit 1
 done
+check_recorder_inputs "$compose"
 check_tracking sim 11010 11010
 check_tracking real 10010 11010
 
@@ -113,6 +135,7 @@ grep -q 'pull_policy: missing' fixed
 # 期待: 併用時だけ ER-Force を追加し、実機はどちらも専用 LAN 確認前に止まる。
 for selected in duck-tracking duck-only; do
     select_duck "$selected"
+    check_recorder_inputs "$compose"
     for mode in sim real; do
         bash scripts/docker-dev.sh "$mode" config --services >services
         [[ $(grep -cx duck-tracker services) == 1 ]]
@@ -153,4 +176,5 @@ for selected in duck-tracking duck-only; do
         fi
     done
 done
-echo 'dev Compose のトラッカー選択: OK'
+check_recorder_inputs "$root/docker/match-vs-tigers/docker-compose.yaml"
+echo 'dev Compose のトラッカー選択とSSLログレコーダーの設定: OK'

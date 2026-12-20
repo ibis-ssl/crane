@@ -218,14 +218,13 @@ jobs:
       - name: Get SSL log file
         if: always()
         run: |
-          echo "ssl-logsディレクトリの内容:"
-          ls -la docker/match-vs-tigers/ssl-logs/ || echo "ディレクトリが見つかりません"
-          # ssl-log-recorderコンテナが作成したファイルはpacker:root所有で600パーミッション
-          # runnerユーザーが読めるように権限を変更
-          sudo chmod -R a+r docker/match-vs-tigers/ssl-logs/ 2>/dev/null || true
+          # 元のアクセス権は変えず、完成した公式ログだけを配布用にコピーする。
           mkdir -p ssl-logs-artifact
-          cp docker/match-vs-tigers/ssl-logs/* ssl-logs-artifact/ 2>/dev/null || echo "SSLログファイルが見つかりません"
-          ls -la ssl-logs-artifact/ || true
+          src=docker/match-vs-tigers/ssl-logs
+          if [[ -d $src ]]; then
+            find "$src" -maxdepth 1 -type f \( -name '*.log' -o -name '*.log.gz' \) \
+              -exec sudo install -m 0644 -t ssl-logs-artifact -- {} +
+          fi
 
       - name: Upload match result
         if: env.RESULT_EXISTS == 'true'

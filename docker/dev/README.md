@@ -9,6 +9,28 @@
 ./scripts/docker-dev.sh down
 ```
 
+## SSLログレコーダーの更新と機体帰還の録画
+
+レコーダーだけを更新するには、録画の区切りで次を実行します。実機では両方の `sim` を `real` に変更してください。
+`pull` だけでは稼働中のコンテナは変わりません。再作成すると現在の録画を終了し、新しいファイルへの録画を開始します。
+
+```bash
+./scripts/docker-dev.sh sim pull ssl-log-recorder
+./scripts/docker-dev.sh sim up -d --no-deps --force-recreate ssl-log-recorder
+```
+
+既定は公式ログ（`.log.gz`）だけです。機体帰還も残す場合は、[設定例](../config/ssl-recorder-feedback.example.json)をコピーし、0番機の `base_address` だけを合わせます。機体番号の列挙は不要です。リポジトリの外に保存し、絶対パスを指定してから上の手順で再作成します。
+
+```bash
+cp docker/config/ssl-recorder-feedback.example.json "$HOME/ssl-recorder-feedback.json"
+# base_address が使用環境と異なる場合はコピーを編集する
+export SSL_RECORDER_FEEDBACK_CONFIG="$HOME/ssl-recorder-feedback.json"
+```
+
+設定ファイルはコンテナの UID 1000 が読み取れる権限にします。無効化は `unset SSL_RECORDER_FEEDBACK_CONFIG`（`.env` で指定した場合はその設定も削除）して再作成します。保存先は従来どおりリポジトリ直下です。`.feedback` は機体帰還、`.partial` は未完了のため、**外部に配布するのは完成した公式ログだけ**です。[ログ形式と対応付け](https://github.com/ibis-ssl/specs/blob/main/pc/match_feedback_log.md)を参照してください。
+
+配布元は [ibis-ssl のレコーダー](https://github.com/ibis-ssl/ssl-go-tools) です。既定は `ghcr.io/ibis-ssl/ssl-log-recorder:latest`。版を固定する場合は `SSL_LOG_RECORDER_IMAGE` に同じイメージの `sha-<40桁のコミット>` タグ付き参照またはダイジェスト付き参照を設定します。初回配布前や読み取り権限がない場合は取得できません。
+
 ## 運用上の注意
 
 - simではマルチキャストをループバックへ限定し、物理インターフェースへの送出をiptablesで遮断する。ルート設定だけでは直接送出するツールを防げず、過去にアクセスポイントが過負荷で停止した。起動スクリプトの隔離確認を省略しない。realでは隔離を解除してから起動する。設定手順は[Docker運用](../../docs/docker.md)を参照する。

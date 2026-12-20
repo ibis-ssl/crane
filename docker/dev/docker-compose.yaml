@@ -27,7 +27,7 @@ x-erforce-tracking: &erforce-tracking
     network_mode: host
 
   ssl-log-recorder: &recorder
-    image: robocupssl/ssl-log-recorder:latest
+    image: ${SSL_LOG_RECORDER_IMAGE:-ghcr.io/ibis-ssl/ssl-log-recorder:latest}
     container_name: crane-ssl-log-recorder
     network_mode: host
     restart: "no"
@@ -35,6 +35,12 @@ x-erforce-tracking: &erforce-tracking
     stop_grace_period: 30s
     volumes:
       - ../../:/logs
+      - type: bind
+        source: ${SSL_RECORDER_FEEDBACK_CONFIG:-../config/ssl-recorder-feedback.example.json}
+        target: /recorder/feedback.json
+        read_only: true
+        bind:
+          create_host_path: false
     working_dir: /logs
     command:
       - -referee-address
@@ -44,6 +50,7 @@ x-erforce-tracking: &erforce-tracking
       - -vision-tracker-address
       - "224.5.23.2:${TRACKER_PORT:-11010}"
       - -vision-legacy-enabled=false
+      - &recorder-feedback "-feedback-config=${SSL_RECORDER_FEEDBACK_CONFIG:+/recorder/feedback.json}"
 
 # 併用時、審判と SSL ログには ER-Force の追跡結果を渡す。
 x-duck-tracking: &duck-tracking
@@ -93,6 +100,7 @@ x-duck-tracking: &duck-tracking
       - -vision-tracker-address
       - "224.5.23.2:${DUCK_AUTOREF_PORT:-11011}"
       - -vision-legacy-enabled=false
+      - *recorder-feedback
 
 # Duck 単独では ER-Force の自動審判は起動しない。
 x-duck-only: &duck-only
@@ -108,6 +116,7 @@ x-duck-only: &duck-only
       - -vision-tracker-address
       - "224.5.23.2:11010"
       - -vision-legacy-enabled=false
+      - *recorder-feedback
 
 services:
   # 3 行のうち 1 行を選択。上から ER-Force のみ、Duck のみ、Duck + ER-Force 自動審判。

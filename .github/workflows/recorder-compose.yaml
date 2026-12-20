@@ -1,0 +1,21 @@
+name: SSL recorder Compose
+on:
+  pull_request:
+    paths:
+      - 'docker/dev/docker-compose.yaml'
+      - 'docker/match-vs-tigers/docker-compose.yaml'
+      - 'docker/config/ssl-recorder-feedback.example.json'
+      - 'scripts/docker-dev.sh'
+      - 'scripts/test-dev-tracker.sh'
+      - '.github/workflows/recorder-compose.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify tracker selection and recorder configuration without starting containers
+        run: bash scripts/test-dev-tracker.sh
