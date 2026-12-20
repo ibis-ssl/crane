@@ -51,7 +51,8 @@ echo ""
 
 # Docker Composeサービスを起動
 echo "Docker Composeサービスを起動中..."
-docker compose up -d
+# レコーダーは試合の片付け前に取得済み。ここでは他のサービスの取得設定を変えない。
+SSL_LOG_RECORDER_PULL_POLICY=never docker compose up -d
 
 echo "✓ サービスを起動しました"
 echo ""

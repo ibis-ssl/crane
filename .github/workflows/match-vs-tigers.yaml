@@ -168,7 +168,6 @@ jobs:
           chmod 777 docker/match-vs-tigers/ssl-logs
           mkdir -p docker/match-vs-tigers/crane-rosbag
           chmod 777 docker/match-vs-tigers/crane-rosbag
-          docker compose -f docker/match-vs-tigers/docker-compose.yaml pull ssl-log-recorder
           docker compose -f docker/match-vs-tigers/docker-compose.yaml up -d
         env:
           SSL_LOG_RECORDER_IMAGE: ${{ vars.SSL_LOG_RECORDER_IMAGE }}

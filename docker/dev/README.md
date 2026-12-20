@@ -11,11 +11,10 @@
 
 ## SSLログレコーダーの更新と機体帰還の録画
 
-レコーダーだけを更新するには、録画の区切りで次を実行します。実機では両方の `sim` を `real` に変更してください。
-`pull` だけでは稼働中のコンテナは変わりません。再作成すると現在の録画を終了し、新しいファイルへの録画を開始します。
+通常起動では `sim`／`real` とも `up` 時にイメージを取得します。レコーダーだけを更新するには、録画の区切りで次を実行します。実機では `sim` を `real` に変更してください。
+`pull` だけなら稼働中の録画は止まりません。下のコマンドは取得後にコンテナを再作成し、新しい録画を開始します。
 
 ```bash
-./scripts/docker-dev.sh sim pull ssl-log-recorder
 ./scripts/docker-dev.sh sim up -d --no-deps --force-recreate ssl-log-recorder
 ```
 

@@ -39,6 +39,23 @@ jobs:
           persist-credentials: false
       - name: Build the recorder locally without publishing
         run: docker build --build-arg BINARY_NAME=ssl-log-recorder -t crane-test-recorder:local recorder-source
+      - name: Verify a failed pull does not start or replace the cached recorder
+        run: |
+          export SSL_LOG_RECORDER_IMAGE=127.0.0.1:1/ssl-log-recorder:latest
+          docker tag crane-test-recorder:local "$SSL_LOG_RECORDER_IMAGE"
+          override="$RUNNER_TEMP/recorder-pull-check.yaml"
+          printf 'services:\n  ssl-log-recorder:\n    network_mode: none\n    command: [--help]\n' >"$override"
+          compose=(docker compose -p recorder-pull-check -f docker/dev/docker-compose.yaml -f "$override")
+          trap '"${compose[@]}" down' EXIT
+          SSL_LOG_RECORDER_PULL_POLICY=never "${compose[@]}" create ssl-log-recorder
+          before=$("${compose[@]}" ps --all --quiet ssl-log-recorder)
+          test -n "$before"
+          if "${compose[@]}" pull ssl-log-recorder || "${compose[@]}" up -d --no-deps ssl-log-recorder; then
+            echo "A pull from the unavailable registry unexpectedly succeeded" >&2
+            exit 1
+          fi
+          test "$before" = "$("${compose[@]}" ps --all --quiet ssl-log-recorder)"
+          test "$(docker inspect --format '{{.State.Status}}' "$before")" = created
       - name: Verify the scenario recorder through a loopback recording
         env:
           SSL_LOG_RECORDER_IMAGE: crane-test-recorder:local

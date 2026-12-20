@@ -15,7 +15,7 @@ cp "$root/$compose" "$compose"
 cp "$root/scripts/docker-dev.sh" scripts/
 unset DOCKER_CONTEXT DUCK_TRACKER_IMAGE DUCK_TRACKER_REVISION COMPOSE_PROFILES
 unset TRACKER_PORT VISION_PORT REFEREE_PORT DUCK_REAL_EXCLUSIVE
-unset SSL_LOG_RECORDER_IMAGE SSL_RECORDER_FEEDBACK_CONFIG
+unset SSL_LOG_RECORDER_IMAGE SSL_RECORDER_FEEDBACK_CONFIG SSL_LOG_RECORDER_PULL_POLICY
 export DOCKER_HOST="unix://$work/no-daemon.sock"
 
 # x- で始まる未選択の定義を除き、実際に起動するサービスの設定だけを検査する。
@@ -39,7 +39,7 @@ check_recorder_inputs() {
             sed -n '/^{/,$p' |
             jq -es --arg arg "$arg" --arg source "$source" --arg image "$image" '
                 length == 1 and (.[0].services["ssl-log-recorder"] |
-                    .image == $image and .network_mode == "host" and .working_dir == "/logs" and
+                    .image == $image and .pull_policy == "always" and .network_mode == "host" and .working_dir == "/logs" and
                     (.command | index($arg) != null) and
                     any(.volumes[]; .target == "/recorder/feedback.json" and .source == $source and
                         .type == "bind" and .read_only and (.bind.create_host_path != true)))' >/dev/null; then
@@ -47,6 +47,17 @@ check_recorder_inputs() {
             return 1
         fi
     done
+    SSL_LOG_RECORDER_IMAGE=crane-test-recorder:local SSL_LOG_RECORDER_PULL_POLICY=never \
+        "${render[@]}" config --format json ssl-log-recorder |
+        sed -n '/^{/,$p' |
+        jq -es 'length == 1 and (.[0].services["ssl-log-recorder"] |
+            .image == "crane-test-recorder:local" and .pull_policy == "never")' >/dev/null
+    image="ghcr.io/ibis-ssl/ssl-log-recorder@sha256:$(printf '%064d' 0)"
+    SSL_LOG_RECORDER_IMAGE="$image" \
+        "${render[@]}" config --format json ssl-log-recorder |
+        sed -n '/^{/,$p' |
+        jq -es --arg image "$image" 'length == 1 and (.[0].services["ssl-log-recorder"] |
+            .image == $image and .pull_policy == "always")' >/dev/null
 }
 check_tracking() {
     local mode=$1 tracker=$2 gc=$3

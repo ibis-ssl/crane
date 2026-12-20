@@ -11,6 +11,8 @@
 ## SSLログレコーダーを起動する経路
 
 既定は `ghcr.io/ibis-ssl/ssl-log-recorder:latest` です。配布元は [ibis-ssl/ssl-go-tools](https://github.com/ibis-ssl/ssl-go-tools) です。
+通常起動ではレコーダーの参照先を毎回取得します。取得に失敗した場合は、キャッシュにある旧版を使わず起動を中止します。Compose の `start`／`restart` は既存コンテナを使うので、イメージを更新するには `up` を使います。
+ローカルでビルドしたイメージを開発・対戦Composeで使う場合は、`SSL_LOG_RECORDER_IMAGE` にそのタグを指定し、`SSL_LOG_RECORDER_PULL_POLICY=never` を明示します。シナリオの録画検証では `--local-image` を使います。
 版を固定する場合は `SSL_LOG_RECORDER_IMAGE` に `sha-<40桁のコミット>` タグ付き参照かダイジェスト付き参照を設定します。GitHub Actions では同名のリポジトリ変数を使います。初回配布後、運用ホストとCraneのGitHub Actionsの両方で取得でき、ダイジェストが一致することを確認してから切り替えます。外部フォークのPRはGHCRにログインしないため、そのCIにも使うイメージは匿名で取得できる必要があります。
 
 | 起動経路 | SSL録画 | 機体帰還の別ファイル |
