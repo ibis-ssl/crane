@@ -6,26 +6,370 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <algorithm>
 #include <crane_geometry/geometry_operations.hpp>
 #include <crane_sessions/test_session.hpp>
 #include <crane_utils/package.hpp>
 #include <crane_utils/time.hpp>
-#include <filesystem>
-#include <range/v3/algorithm/count.hpp>
+#include <string>
 
 namespace crane
 {
+namespace
+{
+auto logger() -> rclcpp::Logger { return rclcpp::get_logger("TestSession"); }
+
+auto parseDefaults(const YAML::Node & node, TestDefaultsConfig & defaults) -> void
+{
+  if (!node || !node.IsMap()) {
+    return;
+  }
+  if (node["max_velocity"]) {
+    defaults.max_velocity = node["max_velocity"].as<double>();
+  }
+  if (node["max_acceleration"]) {
+    defaults.max_acceleration = node["max_acceleration"].as<double>();
+  }
+  if (node["sleep_sec"]) {
+    defaults.sleep_sec = node["sleep_sec"].as<double>();
+  }
+  if (node["terminal_velocity"]) {
+    defaults.terminal_velocity = node["terminal_velocity"].as<double>();
+  }
+  if (node["position_tolerance"]) {
+    defaults.position_tolerance = node["position_tolerance"].as<double>();
+  }
+  if (node["arrival_radius"]) {
+    defaults.arrival_radius = node["arrival_radius"].as<double>();
+  }
+  if (node["arrival_speed_threshold"]) {
+    defaults.arrival_speed_threshold = node["arrival_speed_threshold"].as<double>();
+  }
+  if (node["arrival_hold_sec"]) {
+    defaults.arrival_hold_sec = node["arrival_hold_sec"].as<double>();
+  }
+}
+
+auto parseAvoidance(const YAML::Node & node, TestAvoidanceConfig & avoidance) -> void
+{
+  if (!node || !node.IsMap()) {
+    return;
+  }
+  if (node["disable_collision_avoidance"]) {
+    avoidance.disable_collision_avoidance = node["disable_collision_avoidance"].as<bool>();
+  }
+  if (node["disable_goal_area_avoidance"]) {
+    avoidance.disable_goal_area_avoidance = node["disable_goal_area_avoidance"].as<bool>();
+  }
+  if (node["disable_ball_avoidance"]) {
+    avoidance.disable_ball_avoidance = node["disable_ball_avoidance"].as<bool>();
+  }
+  if (node["disable_placement_avoidance"]) {
+    avoidance.disable_placement_avoidance = node["disable_placement_avoidance"].as<bool>();
+  }
+  if (node["disable_field_boundary"]) {
+    avoidance.disable_field_boundary = node["disable_field_boundary"].as<bool>();
+  }
+}
+
+auto parseWaypoints(const YAML::Node & waypoints_node, std::vector<TestWaypoint> & waypoints)
+  -> void
+{
+  waypoints.clear();
+  if (!waypoints_node || !waypoints_node.IsSequence()) {
+    return;
+  }
+  for (const auto & w : waypoints_node) {
+    if (!w.IsMap()) {
+      continue;
+    }
+    const auto & pos_node = w["position"];
+    if (!pos_node || !pos_node.IsSequence() || pos_node.size() < 2) {
+      RCLCPP_WARN(logger(), "position が無い経由点をスキップしました");
+      continue;
+    }
+    TestWaypoint wp;
+    wp.pos.x() = pos_node[0].as<double>();
+    wp.pos.y() = pos_node[1].as<double>();
+    if (pos_node.size() >= 3) {
+      wp.theta = deg2rad(pos_node[2].as<double>());
+    }
+    if (w["max_velocity"]) {
+      wp.max_velocity = w["max_velocity"].as<double>();
+    }
+    if (w["max_acceleration"]) {
+      wp.max_acceleration = w["max_acceleration"].as<double>();
+    }
+    if (w["dwell_sec"]) {
+      wp.dwell_sec = w["dwell_sec"].as<double>();
+    }
+    if (w["terminal_velocity"]) {
+      wp.terminal_velocity = w["terminal_velocity"].as<double>();
+    }
+    if (w["position_tolerance"]) {
+      wp.position_tolerance = w["position_tolerance"].as<double>();
+    }
+    if (w["arrival_radius"]) {
+      wp.arrival_radius = w["arrival_radius"].as<double>();
+    }
+    if (w["pass_through"]) {
+      wp.pass_through = w["pass_through"].as<bool>();
+    }
+    waypoints.push_back(wp);
+  }
+}
+}  // namespace
+
+auto resolveTestWaypoint(const TestScenarioConfig & scenario, const TestWaypoint & wp)
+  -> ResolvedWaypoint
+{
+  const auto & d = scenario.defaults;
+  ResolvedWaypoint resolved;
+  resolved.max_velocity = wp.max_velocity.value_or(d.max_velocity);
+  resolved.max_acceleration = wp.max_acceleration.value_or(d.max_acceleration);
+  resolved.dwell_sec = std::max(0.0, wp.dwell_sec.value_or(d.sleep_sec));
+  resolved.terminal_velocity = std::max(0.0, wp.terminal_velocity.value_or(d.terminal_velocity));
+  resolved.position_tolerance = std::max(0.0, wp.position_tolerance.value_or(d.position_tolerance));
+  resolved.arrival_radius = std::max(0.0, wp.arrival_radius.value_or(d.arrival_radius));
+  resolved.pass_through = wp.pass_through.value_or(resolved.dwell_sec <= 0.0);
+  return resolved;
+}
+
+auto loadTestPlannerConfigFromFile(
+  const std::string & path, TestPlannerConfig & out, std::string * error_out) -> bool
+{
+  try {
+    YAML::Node root = YAML::LoadFile(path);
+    if (!root || !root.IsMap()) {
+      if (error_out) {
+        *error_out = "設定ファイルのルートがマップではありません";
+      }
+      return false;
+    }
+
+    TestPlannerConfig parsed;
+    if (root["robot_id"]) {
+      parsed.robot_id = root["robot_id"].as<uint8_t>();
+    }
+
+    TestDefaultsConfig global_defaults;
+    parseDefaults(root["defaults"], global_defaults);
+
+    TestAvoidanceConfig global_avoidance;
+    parseAvoidance(root["avoidance"], global_avoidance);
+
+    const auto & scenarios_node = root["scenarios"];
+    if (!scenarios_node || !scenarios_node.IsMap() || scenarios_node.size() == 0) {
+      if (error_out) {
+        *error_out = "設定に scenarios がありません";
+      }
+      return false;
+    }
+
+    for (const auto & entry : scenarios_node) {
+      const std::string name = entry.first.as<std::string>();
+      const YAML::Node & s = entry.second;
+      if (!s || !s.IsMap()) {
+        if (error_out) {
+          *error_out = "シナリオ '" + name + "' の定義がマップではありません";
+        }
+        return false;
+      }
+      TestScenarioConfig scenario;
+      scenario.name = name;
+      scenario.defaults = global_defaults;
+      scenario.avoidance = global_avoidance;
+      if (s["description"]) {
+        scenario.description = s["description"].as<std::string>();
+      }
+      if (s["robot_id"]) {
+        scenario.robot_id = s["robot_id"].as<uint8_t>();
+      }
+      if (s["loop"]) {
+        scenario.loop = s["loop"].as<bool>();
+      }
+      parseDefaults(s["defaults"], scenario.defaults);
+      parseAvoidance(s["avoidance"], scenario.avoidance);
+      parseWaypoints(s["waypoints"], scenario.waypoints);
+      parsed.scenarios.emplace(name, std::move(scenario));
+    }
+
+    if (root["active_scenario"]) {
+      const std::string requested = root["active_scenario"].as<std::string>();
+      if (parsed.scenarios.contains(requested)) {
+        parsed.active_scenario = requested;
+      } else {
+        if (error_out) {
+          *error_out = "active_scenario '" + requested + "' が scenarios に存在しません";
+        }
+        return false;
+      }
+    } else {
+      parsed.active_scenario = parsed.scenarios.begin()->first;
+    }
+
+    out = std::move(parsed);
+    return true;
+  } catch (const YAML::Exception & e) {
+    if (error_out) {
+      *error_out = std::string("YAML エラー: ") + e.what();
+    }
+    return false;
+  }
+}
+
+auto TestArrivalTracker::update(
+  double now_sec, double distance, double speed, const ResolvedWaypoint & wp,
+  double speed_threshold, double hold_sec) -> bool
+{
+  if (wp.pass_through) {
+    hold_start_sec_.reset();
+    return distance < wp.arrival_radius;
+  }
+
+  if (distance < wp.arrival_radius && speed < speed_threshold) {
+    if (!hold_start_sec_.has_value()) {
+      hold_start_sec_ = now_sec;
+    }
+    if (hold_sec <= 0.0 || (now_sec - *hold_start_sec_) >= hold_sec) {
+      hold_start_sec_.reset();
+      return true;
+    }
+    return false;
+  }
+
+  hold_start_sec_.reset();
+  return false;
+}
+
 TestSession::TestSession(WorldModelWrapper::SharedPtr & world_model, rclcpp::Node & node)
 : SessionBase("test", world_model), topics_interface(node.get_node_topics_interface())
 {
   config_file_path = crane::resolve_package_path("crane_sessions", "test_planner.yaml").string();
-  if (not loadConfigFromFile(config_file_path)) {
-    RCLCPP_WARN(
-      rclcpp::get_logger("TestSession"), "設定の読込に失敗: %s", config_file_path.c_str());
+  if (!loadConfigFromFile(config_file_path, false)) {
+    RCLCPP_WARN(logger(), "設定の読込に失敗: %s", config_file_path.c_str());
   }
   reload_sub = rclcpp::create_subscription<std_msgs::msg::Empty>(
     topics_interface, "/test_planner/reload", rclcpp::QoS(1),
     [this](std_msgs::msg::Empty::ConstSharedPtr) { reload_requested = true; });
+  scenario_sub = rclcpp::create_subscription<std_msgs::msg::String>(
+    topics_interface, "/test_planner/scenario", rclcpp::QoS(1),
+    [this](std_msgs::msg::String::ConstSharedPtr msg) { requested_scenario_ = msg->data; });
+}
+
+auto TestSession::resetProgress() -> void
+{
+  current_index = 0;
+  finished_ = false;
+  sleep_until.reset();
+  last_sleep_log_time_.reset();
+  arrival_tracker_.reset();
+}
+
+auto TestSession::selectScenario(const std::string & name) -> bool
+{
+  const auto it = config_.scenarios.find(name);
+  if (it == config_.scenarios.end()) {
+    RCLCPP_WARN(logger(), "未知のシナリオ名です: '%s'", name.c_str());
+    return false;
+  }
+  active_scenario_name_ = name;
+  active_scenario_ = &it->second;
+  target_robot_id = active_scenario_->robot_id.value_or(config_.robot_id);
+  resetProgress();
+
+  RCLCPP_INFO(
+    logger(), "シナリオ切替: name='%s' (%s), robot_id=%u, waypoints=%zu, loop=%s",
+    active_scenario_name_.c_str(), active_scenario_->description.c_str(), target_robot_id,
+    active_scenario_->waypoints.size(), active_scenario_->loop ? "true" : "false");
+  if (active_scenario_->waypoints.empty()) {
+    RCLCPP_WARN(logger(), "シナリオ '%s' に経由点がありません", active_scenario_name_.c_str());
+  } else {
+    logCurrentWaypoint("Start");
+  }
+  return true;
+}
+
+auto TestSession::loadConfigFromFile(const std::string & path, bool preserve_scenario) -> bool
+{
+  TestPlannerConfig loaded;
+  std::string error;
+  if (!loadTestPlannerConfigFromFile(path, loaded, &error)) {
+    RCLCPP_ERROR(logger(), "設定読込失敗 (%s): %s", path.c_str(), error.c_str());
+    return false;
+  }
+  const std::string prev_name = active_scenario_name_;
+  config_ = std::move(loaded);
+
+  const std::string next_name =
+    (preserve_scenario && !prev_name.empty() && config_.scenarios.contains(prev_name))
+      ? prev_name
+      : config_.active_scenario;
+  return selectScenario(next_name);
+}
+
+auto TestSession::logCurrentWaypoint(const char * prefix) const -> void
+{
+  if (!active_scenario_ || current_index >= active_scenario_->waypoints.size()) {
+    return;
+  }
+  const auto & wp = active_scenario_->waypoints.at(current_index);
+  const auto resolved = resolveTestWaypoint(*active_scenario_, wp);
+  RCLCPP_INFO(
+    logger(),
+    "%s [%s] wp[%zu/%zu]: pos=(%.2f, %.2f), mode=%s, v_max=%.2f, a_max=%.2f, v_term=%.2f, "
+    "tol=%.3f, r_arr=%.3f, dwell=%.2f",
+    prefix, active_scenario_name_.c_str(), current_index, active_scenario_->waypoints.size(),
+    wp.pos.x(), wp.pos.y(), resolved.pass_through ? "pass" : "stop", resolved.max_velocity,
+    resolved.max_acceleration, resolved.terminal_velocity, resolved.position_tolerance,
+    resolved.arrival_radius, resolved.dwell_sec);
+}
+
+auto TestSession::advanceWaypoint(const rclcpp::Time &) -> void
+{
+  if (!active_scenario_ || active_scenario_->waypoints.empty()) {
+    return;
+  }
+  const size_t next_index = current_index + 1;
+  if (next_index >= active_scenario_->waypoints.size()) {
+    if (!active_scenario_->loop) {
+      finished_ = true;
+      RCLCPP_INFO(
+        logger(), "シナリオ '%s' の全経由点を完了しました。停止を維持します。",
+        active_scenario_name_.c_str());
+      return;
+    }
+    current_index = 0;
+  } else {
+    current_index = next_index;
+  }
+  arrival_tracker_.reset();
+  logCurrentWaypoint("Next");
+}
+
+auto TestSession::applyWaypointCommand(
+  crane::PositionCommandWrapper & cmd, const TestScenarioConfig & scenario, const TestWaypoint & wp,
+  const ResolvedWaypoint & resolved) -> void
+{
+  auto & msg = cmd.getEditableMsg();
+  msg.local_planner_config.disable_collision_avoidance =
+    scenario.avoidance.disable_collision_avoidance;
+  msg.local_planner_config.disable_goal_area_avoidance =
+    scenario.avoidance.disable_goal_area_avoidance;
+  msg.local_planner_config.disable_ball_avoidance = scenario.avoidance.disable_ball_avoidance;
+  msg.local_planner_config.disable_placement_avoidance =
+    scenario.avoidance.disable_placement_avoidance;
+  msg.local_planner_config.disable_field_boundary = scenario.avoidance.disable_field_boundary;
+
+  cmd.clearMaxVelocityFactors()
+    .clearMaxAccelerationFactors()
+    .setMaxVelocity("TestSession::applyWaypointCommand", resolved.max_velocity)
+    .setMaxAcceleration("TestSession::applyWaypointCommand", resolved.max_acceleration)
+    .setTerminalVelocity(resolved.terminal_velocity)
+    .setTargetPosition(wp.pos, resolved.position_tolerance);
+  if (wp.theta.has_value()) {
+    cmd.setTargetTheta(*wp.theta);
+  }
 }
 
 std::pair<SessionBase::Status, std::vector<crane_msgs::msg::RobotCommand>>
@@ -38,127 +382,100 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
 
   // リロード要求に対応
   if (reload_requested) {
-    if (not loadConfigFromFile(config_file_path)) {
-      RCLCPP_WARN(
-        rclcpp::get_logger("TestSession"), "設定の読込に失敗: %s", config_file_path.c_str());
-    }
-    current_index = 0;
-    sleep_until.reset();
+    loadConfigFromFile(config_file_path, true);
     reload_requested = false;
   }
 
-  // commandを初期化（まだ初期化されていない場合）
-  auto robot_id = robots[0];
-  if (!command) {
+  // シナリオ切替要求に対応
+  if (requested_scenario_.has_value()) {
+    selectScenario(*requested_scenario_);
+    requested_scenario_.reset();
+  }
+
+  const auto robot_id = robots[0];
+  if (!command || command->getMsg().robot_id != robot_id.id) {
     command =
       std::make_shared<crane::PositionCommandWrapper>("test_tactic", robot_id.id, world_model);
   }
 
-  auto now = rclcpp::Clock().now();
+  // 有効なシナリオ・経由点が無い場合、または非ループ完了時は安全に停止維持
+  if (!active_scenario_ || active_scenario_->waypoints.empty() || finished_) {
+    command->stopHere();
+    robot_commands.emplace_back(command->getMsg());
+    return {SessionBase::Status::RUNNING, robot_commands};
+  }
+
+  const auto robot = world_model->getOurRobot(robot_id.id);
+  if (!robot) {
+    command->stopHere();
+    robot_commands.emplace_back(command->getMsg());
+    return {SessionBase::Status::RUNNING, robot_commands};
+  }
+
+  const auto now = rclcpp::Clock().now();
 
   // 待機時間経過後、次のウェイポイントに遷移
   if (sleep_until.has_value()) {
-    double remaining_sec = crane::getElapsedSec(now, *sleep_until);
-    if (remaining_sec > 0.1) {  // 0.1秒以上残っている場合のみログ出力（頻度削減）
-      static rclcpp::Time last_log_time;
-      if (crane::isTimeout(last_log_time, 1.0, now)) {  // 1秒ごとにログ
-        RCLCPP_INFO(
-          rclcpp::get_logger("TestSession"), "Sleeping... remaining: %.1f sec", remaining_sec);
-        last_log_time = now;
+    const double remaining_sec = crane::getElapsedSec(now, *sleep_until);
+    if (remaining_sec > 0.1) {
+      if (!last_sleep_log_time_.has_value() || crane::isTimeout(*last_sleep_log_time_, 1.0, now)) {
+        RCLCPP_INFO(logger(), "Sleeping... remaining: %.1f sec", remaining_sec);
+        last_sleep_log_time_ = now;
       }
     }
 
     if (now >= *sleep_until) {
       sleep_until.reset();
-      current_index = (current_index + 1) % waypoints.size();
-      RCLCPP_INFO(
-        rclcpp::get_logger("TestSession"), "Next waypoint[%zu]: %.2f, %.2f", current_index,
-        waypoints.at(current_index).pos.x(), waypoints.at(current_index).pos.y());
-    }
-  }
-
-  auto & wp = waypoints.at(current_index);
-  command->clearMaxVelocityFactors().clearMaxAccelerationFactors();
-  applyLegLimits(*command, wp);
-  command->setTargetPosition(wp.pos);
-  if (wp.theta.has_value()) {
-    command->setTargetTheta(wp.theta.value());
-  }
-
-  // 目標位置に到達したら待機開始
-  if (command->getTargetDistance() < 0.05 && not sleep_until.has_value()) {
-    RCLCPP_INFO(
-      rclcpp::get_logger("TestSession"), "Arrived at waypoint[%zu], sleeping for %.1f sec",
-      current_index, default_sleep_sec);
-    sleep_until = now + rclcpp::Duration::from_seconds(default_sleep_sec);
-  }
-  robot_commands.emplace_back(command->getMsg());
-
-  return {SessionBase::Status::RUNNING, robot_commands};
-}
-
-auto TestSession::applyLegLimits(crane::PositionCommandWrapper & cmd, const Waypoint & wp) -> void
-{
-  double vmax = wp.max_velocity.has_value() ? *wp.max_velocity : default_max_velocity;
-  double amax = wp.max_acceleration.has_value() ? *wp.max_acceleration : default_max_acceleration;
-  cmd.setMaxVelocity("TestSession::applyLegLimits", vmax)
-    .setMaxAcceleration("TestSession::applyLegLimits", amax);
-}
-
-auto TestSession::loadConfigFromFile(const std::string & path) -> bool
-{
-  try {
-    YAML::Node root = YAML::LoadFile(path);
-    if (!root || !root.IsMap()) {
-      RCLCPP_ERROR(rclcpp::get_logger("TestSession"), "設定ファイルのルートが不正です");
-      return false;
-    }
-
-    if (root["robot_id"]) {
-      target_robot_id = root["robot_id"].as<uint8_t>();
-    }
-
-    if (root["defaults"]) {
-      const auto & d = root["defaults"];
-      if (d["max_velocity"]) default_max_velocity = d["max_velocity"].as<double>();
-      if (d["max_acceleration"]) default_max_acceleration = d["max_acceleration"].as<double>();
-      if (d["sleep_sec"]) default_sleep_sec = d["sleep_sec"].as<double>();
-    }
-    RCLCPP_INFO(
-      rclcpp::get_logger("TestSession"), "設定読込完了: sleep_sec=%.1f, max_vel=%.1f, max_acc=%.1f",
-      default_sleep_sec, default_max_velocity, default_max_acceleration);
-
-    // 経由点
-    waypoints.clear();
-    const auto & waypoints_node = root["waypoints"];
-    if (!waypoints_node || !waypoints_node.IsSequence() || waypoints_node.size() == 0) {
-      RCLCPP_WARN(rclcpp::get_logger("TestSession"), "設定に経由点がありません");
-    } else {
-      for (const auto & w : waypoints_node) {
-        Waypoint wp;
-        if (w["position"].IsSequence() && w["position"].size() >= 2) {
-          wp.pos.x() = w["position"][0].as<double>();
-          wp.pos.y() = w["position"][1].as<double>();
-          // 3要素目がある場合は角度（度）として読み込み、ラジアンに変換
-          if (w["position"].size() >= 3) {
-            double theta_deg = w["position"][2].as<double>();
-            wp.theta = deg2rad(theta_deg);
-          }
-        } else {
-          RCLCPP_WARN(rclcpp::get_logger("TestSession"), "position が無い経由点をスキップしました");
-          continue;
-        }
-        if (w["dwell_sec"]) wp.dwell_sec = w["dwell_sec"].as<double>();
-        if (w["max_velocity"]) wp.max_velocity = w["max_velocity"].as<double>();
-        if (w["max_acceleration"]) wp.max_acceleration = w["max_acceleration"].as<double>();
-        waypoints.push_back(wp);
+      last_sleep_log_time_.reset();
+      advanceWaypoint(now);
+      if (finished_) {
+        command->stopHere();
+        robot_commands.emplace_back(command->getMsg());
+        return {SessionBase::Status::RUNNING, robot_commands};
       }
+    } else {
+      // 待機中は厳密に速度0（現在位置を目標にして停止）を送る。
+      // 目標付近で微小な速度指令が残ると Atlas の操舵巻き戻しが働かない。
+      command->stopHere();
+      robot_commands.emplace_back(command->getMsg());
+      return {SessionBase::Status::RUNNING, robot_commands};
     }
-
-    return true;
-  } catch (const YAML::Exception & e) {
-    RCLCPP_ERROR(rclcpp::get_logger("TestSession"), "YAML エラー: %s", e.what());
-    return false;
   }
+
+  const auto & wp = active_scenario_->waypoints.at(current_index);
+  const auto resolved = resolveTestWaypoint(*active_scenario_, wp);
+  applyWaypointCommand(*command, *active_scenario_, wp, resolved);
+
+  const double distance = command->getTargetDistance();
+  const double current_speed = robot->vel.linear.norm();
+  if (
+    arrival_tracker_.update(
+      now.seconds(), distance, current_speed, resolved,
+      active_scenario_->defaults.arrival_speed_threshold,
+      active_scenario_->defaults.arrival_hold_sec)) {
+    if (resolved.pass_through) {
+      RCLCPP_INFO(
+        logger(), "Passed waypoint[%zu] (dist=%.3f m, speed=%.2f m/s)", current_index, distance,
+        current_speed);
+      advanceWaypoint(now);
+      if (finished_) {
+        command->stopHere();
+      } else {
+        const auto & next_wp = active_scenario_->waypoints.at(current_index);
+        const auto next_resolved = resolveTestWaypoint(*active_scenario_, next_wp);
+        applyWaypointCommand(*command, *active_scenario_, next_wp, next_resolved);
+      }
+    } else {
+      RCLCPP_INFO(
+        logger(), "Arrived at waypoint[%zu], sleeping for %.2f sec", current_index,
+        resolved.dwell_sec);
+      sleep_until = now + rclcpp::Duration::from_seconds(resolved.dwell_sec);
+      last_sleep_log_time_.reset();
+      command->stopHere();
+    }
+  }
+
+  robot_commands.emplace_back(command->getMsg());
+  return {SessionBase::Status::RUNNING, robot_commands};
 }
 }  // namespace crane

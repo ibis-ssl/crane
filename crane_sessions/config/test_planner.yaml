@@ -1,16 +1,83 @@
-# 本設定ファイルは、`/test_planner/reload` に Empty をpublishすると再読込されます。
+# 本設定ファイルは `/test_planner/reload` に Empty を publish すると再読込されます。
+# `/test_planner/scenario` に String（シナリオ名）を publish すると実行中に切り替えられます。
+#
+# この yaml は develop 共有なので、2.29 x 1.63 m 以外のフィールドで使う場合は座標を差し替えてください。
 
-# 経由点で未指定の場合に適用する既定値
-defaults:
-  max_velocity: 1.5        # m/s
-  max_acceleration: 3.0    # m/s^2
-  sleep_sec: 2.0           # 各経由点での休憩秒数（省略時）
-
-# 経路追従インテグレーション（2026-12-19, 8番機）の角あり走行:
-# A-B の直線が膨張したペナルティエリア（x>0.745, |y|<0.4）を横切るので、
-# 迂回経路（途中頂点 1 個）が生成される。フィールドは 2.29 x 1.63 m。
-waypoints:
-  - position: [0.4, -0.65]
-  - position: [1.0, 0.65]
-# このプランナで動かす自チームロボットID
 robot_id: 8
+active_scenario: pa_corner
+
+defaults:
+  max_velocity: 1.5              # m/s
+  max_acceleration: 3.0          # m/s^2
+  sleep_sec: 2.0                 # 各経由点での既定待機秒数（0 以下で待機なし）
+  terminal_velocity: 0.0         # m/s（0 = 目標で停止）
+  position_tolerance: 0.01       # m
+  arrival_radius: 0.05           # m
+  arrival_speed_threshold: 0.1   # m/s
+  arrival_hold_sec: 0.3          # s（停止モードで到着とみなす連続滞留時間）
+
+scenarios:
+  # 経路追従インテグレーション（2026-12-19, 8番機）の角あり走行:
+  # A-B の直線が膨張したペナルティエリア（x>0.745, |y|<0.4）を横切るので、
+  # 迂回経路（途中頂点 1 個）が生成される。
+  pa_corner:
+    description: "ペナルティエリア迂回（角あり往復）"
+    loop: true
+    waypoints:
+      - position: [0.4, -0.65]
+      - position: [1.0, 0.65]
+
+  # 障害物のない直線往復（経路追従のベースライン比較用）
+  straight:
+    description: "直線往復（障害物なし）"
+    loop: true
+    waypoints:
+      - position: [0.3, -0.65]
+      - position: [0.3, 0.65]
+
+  # 途中点を止めずに通過する走行（終端速度・コーナー速度制限の確認用）
+  pass_through:
+    description: "角あり連続通過（停止しない）"
+    loop: true
+    defaults:
+      sleep_sec: 0.0
+      terminal_velocity: 0.5
+      arrival_radius: 0.15
+    waypoints:
+      - position: [0.4, -0.65]
+        pass_through: true
+      - position: [1.0, 0.65]
+        dwell_sec: 2.0
+        terminal_velocity: 0.0
+
+  # |x|<=0.6, |y|<=0.6 の範囲での 8 の字連続走行（経路追従モード用）
+  # 原点を斜めに直進気味に交差する 8 頂点ループ（各辺 約 0.60〜0.65 m）。
+  # ボールがフィールド中央にある場合は回避が入るため、必要に応じてボールを退避させるか
+  # avoidance.disable_ball_avoidance: true を設定してください。
+  figure_eight:
+    description: "8の字連続走行（|x|,|y|<=0.6、経路追従）"
+    loop: true
+    defaults:
+      max_velocity: 1.2
+      max_acceleration: 3.0
+      sleep_sec: 0.0
+      terminal_velocity: 0.6
+      position_tolerance: 0.02
+      arrival_radius: 0.15
+    waypoints:
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [0.35, 0.55]
+        pass_through: true
+      - position: [0.58, 0.0]
+        pass_through: true
+      - position: [0.35, -0.55]
+        pass_through: true
+      - position: [0.0, 0.0]
+        pass_through: true
+      - position: [-0.35, 0.55]
+        pass_through: true
+      - position: [-0.58, 0.0]
+        pass_through: true
+      - position: [-0.35, -0.55]
+        pass_through: true
