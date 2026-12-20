@@ -47,8 +47,12 @@ if(CRANE_UNITY_BUILD)
 endif()
 
 if (BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
+
+  ament_auto_add_gtest(test_test_session_config test/test_test_session_config.cpp)
+  target_link_libraries(test_test_session_config ${PROJECT_NAME})
 endif ()
 
 ament_auto_package(INSTALL_TO_SHARE config USE_SCOPED_HEADER_INSTALL_DIR)
