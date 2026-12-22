@@ -52,8 +52,10 @@ struct TestDefaultsConfig
   // かつこの距離以内なら通過済みにする（0 で無効）。
   // corner_tolerance で角を内側に切ると到着半径に入らないことがあるため
   double passed_radius = 0.0;
-  // 1 つの経由点に留まれる最大秒数。超えたら警告を出して到着扱いにする（0 で無効）
+  // 1 つの経由点に留まれる最大秒数。超えたら未到達を記録する（0 で無効）
   double waypoint_timeout_sec = 0.0;
+  // true は未到達でシナリオを中断、false は既存ベンチどおり経由点を飛ばす。
+  bool abort_on_waypoint_timeout = false;
   // pass_through の目標に、後続の経由点を何個まで先読みとして添えるか（0 で添えない）
   int lookahead_waypoints = 0;
 };
@@ -162,7 +164,8 @@ private:
   std::shared_ptr<crane::PositionCommandWrapper> command = nullptr;
 
   size_t current_index = 0;
-  bool finished_ = false;
+  enum class Progress { Running, Finished, TimedOut };
+  Progress progress_ = Progress::Running;
   std::optional<rclcpp::Time> sleep_until = std::nullopt;
   std::optional<rclcpp::Time> last_sleep_log_time_ = std::nullopt;
   std::optional<rclcpp::Time> waypoint_started_at_ = std::nullopt;

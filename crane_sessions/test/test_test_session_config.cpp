@@ -208,6 +208,7 @@ scenarios:
   EXPECT_DOUBLE_EQ(p.arrival_latency_sec, 0.0);
   EXPECT_DOUBLE_EQ(p.passed_radius, 0.0);
   EXPECT_DOUBLE_EQ(p.waypoint_timeout_sec, 0.0);
+  EXPECT_FALSE(p.abort_on_waypoint_timeout);
   EXPECT_EQ(p.lookahead_waypoints, 0);
 }
 
@@ -227,6 +228,19 @@ auto makeScenario(bool loop, const std::vector<std::pair<Point, bool>> & points)
   return scenario;
 }
 }  // namespace
+
+TEST(TestSessionConfigTest, RejectsAbortWithoutPositiveFiniteDeadline)
+{
+  for (const auto * seconds : {"0", "-1", ".inf", ".nan"}) {
+    TempYamlFile file(
+      std::string("defaults: {abort_on_waypoint_timeout: true}\nscenarios:\n  trial:\n"
+                  "    defaults: {waypoint_timeout_sec: ") + seconds + "}\n");
+    TestPlannerConfig config;
+    std::string error;
+    EXPECT_FALSE(loadTestPlannerConfigFromFile(file.path(), config, &error));
+    EXPECT_NE(error.find("waypoint_timeout_sec"), std::string::npos);
+  }
+}
 
 TEST(TestSessionLookaheadTest, CollectsFollowingWaypointsAndWrapsWhenLooping)
 {
