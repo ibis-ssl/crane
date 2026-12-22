@@ -256,7 +256,8 @@ auto loadTestPlannerConfigFromFile(
         !(std::isfinite(scenario.defaults.waypoint_timeout_sec) &&
           scenario.defaults.waypoint_timeout_sec > 0.0)) {
         if (error_out) {
-          *error_out = name + ": abort_on_waypoint_timeout には正の有限の waypoint_timeout_sec が必要です";
+          *error_out =
+            name + ": abort_on_waypoint_timeout には正の有限の waypoint_timeout_sec が必要です";
         }
         return false;
       }
@@ -586,11 +587,10 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
   if (!waypoint_started_at_.has_value()) {
     waypoint_started_at_ = now;
   }
-  const bool reached =
-    arrival_tracker_.update(
-      now.seconds(), distance, current_speed, resolved, defaults.arrival_speed_threshold,
-      defaults.arrival_hold_sec) ||
-    passed;
+  const bool reached = arrival_tracker_.update(
+                         now.seconds(), distance, current_speed, resolved,
+                         defaults.arrival_speed_threshold, defaults.arrival_hold_sec) ||
+                       passed;
   const bool timed_out =
     !reached && defaults.waypoint_timeout_sec > 0.0 &&
     crane::getElapsedSec(*waypoint_started_at_, now) > defaults.waypoint_timeout_sec;

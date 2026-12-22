@@ -233,8 +233,10 @@ TEST(TestSessionConfigTest, RejectsAbortWithoutPositiveFiniteDeadline)
 {
   for (const auto * seconds : {"0", "-1", ".inf", ".nan"}) {
     TempYamlFile file(
-      std::string("defaults: {abort_on_waypoint_timeout: true}\nscenarios:\n  trial:\n"
-                  "    defaults: {waypoint_timeout_sec: ") + seconds + "}\n");
+      std::string(
+        "defaults: {abort_on_waypoint_timeout: true}\nscenarios:\n  trial:\n"
+        "    defaults: {waypoint_timeout_sec: ") +
+      seconds + "}\n");
     TestPlannerConfig config;
     std::string error;
     EXPECT_FALSE(loadTestPlannerConfigFromFile(file.path(), config, &error));

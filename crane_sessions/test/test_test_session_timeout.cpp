@@ -83,7 +83,6 @@ protected:
 
   auto tick() { return session->calculatePositionCommand({{true, 8}}).second; }
 
-
   template <typename Message>
   void checkRestart(const char * topic, const Message & request)
   {
