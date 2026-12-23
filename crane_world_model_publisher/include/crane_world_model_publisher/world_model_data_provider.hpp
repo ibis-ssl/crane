@@ -208,7 +208,8 @@ private:
   std::mutex recv_mutex_;
   std::vector<TimedPacket> pending_vision_packets_;
   std::vector<TimedPacket> pending_tracker_packets_;
-  // ROS スレッドだけで扱う。選択された送信元の UUID と名前を固定する。tracker_source_stale_timeout_sec 途絶えたら選び直す。
+  // ROS スレッドだけで扱う。選択された送信元の UUID と名前を固定する。
+  // tracker_source_stale_timeout_sec 途絶えたら選び直す。
   std::optional<std::pair<std::string, std::string>> active_tracker_source_;
   std::chrono::steady_clock::time_point last_accepted_tracker_steady_{};
   double tracker_source_stale_timeout_sec_ = 2.0;

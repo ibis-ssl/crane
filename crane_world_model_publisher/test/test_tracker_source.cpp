@@ -16,7 +16,8 @@
 namespace
 {
 using boost::asio::ip::udp;
-using namespace std::chrono_literals;
+using std::chrono_literals::operator""ms;
+using std::chrono_literals::operator""s;
 
 struct SourceCase
 {
@@ -107,7 +108,8 @@ TEST_P(TrackerSourceTest, AcceptsOnlyTheSelectedFramesOnLoopback)
   EXPECT_FALSE(blue.at(9).available_tracker);
 }
 
-// 選択中の送信元が途絶えたら固定を解き、同じ名前で UUID が変わった送信元（再起動後の Duck など）に追従する。
+// 選択中の送信元が途絶えたら固定を解き、
+// 同じ名前で UUID が変わった送信元（再起動後の Duck など）に追従する。
 TEST(TrackerSourceReselectTest, FollowsRestartedSourceWithNewUuid)
 {
   rclcpp::init(0, nullptr);
