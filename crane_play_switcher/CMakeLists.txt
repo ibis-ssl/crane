@@ -39,6 +39,7 @@ if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
   ament_auto_add_gtest(test_referee_command_transition test/test_referee_command_transition.cpp)
+  ament_auto_add_gtest(test_initial_session test/test_initial_session.cpp)
 endif()
 
 ament_auto_package(USE_SCOPED_HEADER_INSTALL_DIR)

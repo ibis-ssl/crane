@@ -32,7 +32,9 @@ export CRANE_TEST_PLANNER_CONFIG="$CFG"
 # 今回の走行で作られた bag だけを選ぶため、起動前の bag を控えておく
 BAGS_BEFORE="$(find "$LOG_ROOT" -mindepth 3 -maxdepth 3 -type d -name 'rosbag2_*' 2>/dev/null | sort)"
 
+# 起動待ちの間に referee の状態で機体が動き出さないよう ROBOT_TEST で起動する
 setsid ros2 launch crane_bringup crane.launch.xml \
+    initial_session:=ROBOT_TEST \
     sim:=false record:=true planner:=visibility_graph \
     tracker_port:=11010 referee_port_override:=11003 \
     "$@" >"/tmp/motion_bench_launch.log" 2>&1 &
@@ -45,8 +47,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 sleep 20 # ノード起動と受信（Vision・Tracker・feedback）の安定待ち
-# レフェリーが HALT のままだと HALT セッションに割り当てられ走行指令が出ない。
-# Web UI の ROBOT_TEST と同じ /session_injection で TEST セッションへ入る。
+# ROBOT_TEST のままでは走行指令が出ないので、Web UI と同じ /session_injection で TEST へ入る。
 ros2 topic pub --once /session_injection std_msgs/msg/String "{data: TEST}" >/dev/null 2>&1
 sleep 1
 ros2 topic pub --once /test_planner/scenario std_msgs/msg/String "{data: ${SCENARIO}}" >/dev/null 2>&1

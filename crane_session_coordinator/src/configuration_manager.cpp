@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 
 namespace crane
 {
@@ -53,6 +54,19 @@ auto ConfigurationManager::updateEventMapping(
   const std::string & event_name, const std::string & situation_name) -> void
 {
   event_map_[event_name] = situation_name;
+}
+
+auto ConfigurationManager::resolveInitialSession(const std::string & initial_session) -> std::string
+{
+  if (initial_session.empty() || event_map_.contains(initial_session)) {
+    return initial_session;
+  }
+  if (robot_selection_priority_map_.contains(initial_session)) {
+    updateEventMapping("INJECTION", initial_session);
+    return "INJECTION";
+  }
+  throw std::invalid_argument(
+    "initial_session「" + initial_session + "」はイベント名にも状況名にもありません");
 }
 
 auto ConfigurationManager::getPracticeModeForSituation(const std::string & situation_name) const
