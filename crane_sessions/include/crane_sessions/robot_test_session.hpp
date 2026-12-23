@@ -52,6 +52,8 @@ private:
   // 自分以外（実機同定の速度指令など）が /robot_commands へ同じ機体の指令を出している間は、
   // この秒数だけ「その場で停止」などの自分の指令を出さず、指令を譲る。
   static constexpr double EXTERNAL_COMMAND_HOLD_SEC = 0.5;
+  // 通常時の角速度の上限 [rad/s]（TestSession と同じ値）
+  static constexpr double NORMAL_OMEGA_LIMIT = 10.0;
 
   auto hasRecentExternalCommand(uint8_t robot_id) const -> bool;
 

@@ -106,6 +106,9 @@ RobotTestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & 
   if (!command_ || command_->getMsg().robot_id != actual_id) {
     command_ =
       std::make_shared<crane::PositionCommandWrapper>("robot_test_session", actual_id, world_model);
+    // 自分の指令が /robot_commands から戻ったとき、外部の指令と区別するための印。
+    // stopHere() も付けるが、目標を受信済みで機体が替わると通らないので、作った時点で付ける
+    command_->addPlanningFactor("CommandSource", command_->name);
   }
 
   if (!target || target->position_target_mode.empty()) {
@@ -118,7 +121,8 @@ RobotTestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & 
       .setMaxVelocity("robot_test_session", max_vel)
       .setMaxAcceleration("robot_test_session", max_acc)
       .setTargetPosition(pos_target.target_x, pos_target.target_y)
-      .setTargetTheta(target->target_theta);
+      .setTargetTheta(target->target_theta)
+      .setOmegaLimit(NORMAL_OMEGA_LIMIT);  // stopHere() が 0 にするので戻す
   }
 
   robot_commands.emplace_back(command_->getMsg());
