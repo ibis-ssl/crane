@@ -11,7 +11,7 @@
 
 ## SSLログレコーダーと機体帰還の録画
 
-通常起動で公式ログ（`.log.gz`）と機体の生フィードバック（`.feedback`）をリポジトリ直下に自動で録画します。`--minimal` ではレコーダーを起動しません。
+通常起動で公式ログ（`.log.gz`）と機体の生フィードバック（`.feedback`）を `~/ibis_logs/<日本時間の日付>/ssl/` に自動で録画します（保存先は[録画の置き場所](../../docs/network.md#録画の置き場所)を参照）。`--minimal` ではレコーダーを起動しません。
 
 - `./scripts/docker-dev.sh sim up -d` は[シミュレーション用設定](../config/ssl-recorder-feedback.sim.json)で同じPCのcm4-simを購読します。Composeを直接使う場合も既定はsimです。
 - `./scripts/docker-dev.sh real up -d` は[実機用設定](../config/ssl-recorder-feedback.real.json)で各機体を購読します。

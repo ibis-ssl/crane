@@ -58,6 +58,13 @@ struct TestDefaultsConfig
   bool abort_on_waypoint_timeout = false;
   // pass_through の目標に、後続の経由点を何個まで先読みとして添えるか（0 で添えない）
   int lookahead_waypoints = 0;
+  // pass_through の経由点の終端速度を目標にしない（true のとき）。
+  // 先読みが停止する経由点で終わるならその経由点の terminal_velocity を、
+  // 先読みの個数で打ち切られたなら max_velocity を、経路の終点の速度として planner に渡す。
+  // 途中の経由点の通過速度は、planner の経路の窓の端の計算と CM4 の経路追従
+  // （横加速度・減速度による角の速度上限）が機体性能から決める。
+  // lookahead_waypoints が 0 なら効かない。
+  bool auto_pass_speed = false;
 };
 
 struct TestWaypoint
@@ -114,6 +121,15 @@ COMPOSITION_PUBLIC auto loadTestPlannerConfigFromFile(
 // 停止する経由点（pass_through でない）を含めたところで打ち切る。
 COMPOSITION_PUBLIC auto collectLookaheadWaypoints(
   const TestScenarioConfig & scenario, size_t current_index, size_t count) -> std::vector<Point>;
+
+// current_index の経由点を目標にするとき、planner に渡す終端速度。
+// auto_pass_speed が無効、経由点が pass_through でない、または lookahead_waypoints が 0 なら
+// resolved.terminal_velocity のまま。有効なら、先読みの経由点を collectLookaheadWaypoints と
+// 同じ順にたどり、停止する経由点（または loop でないシナリオの末尾）に着いたら
+// その terminal_velocity、個数で打ち切られたら resolved.max_velocity を返す。
+COMPOSITION_PUBLIC auto resolvePassThroughTerminalVelocity(
+  const TestScenarioConfig & scenario, size_t current_index, const ResolvedWaypoint & resolved)
+  -> double;
 
 // pass_through の頂点 wp を、prev_wp からの進入方向へ越えたか（頂点から passed_radius 以内）
 COMPOSITION_PUBLIC auto hasPassedWaypoint(

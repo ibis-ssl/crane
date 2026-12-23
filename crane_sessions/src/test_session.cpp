@@ -68,6 +68,9 @@ auto parseDefaults(const YAML::Node & node, TestDefaultsConfig & defaults) -> vo
   if (node["lookahead_waypoints"]) {
     defaults.lookahead_waypoints = std::max(0, node["lookahead_waypoints"].as<int>());
   }
+  if (node["auto_pass_speed"]) {
+    defaults.auto_pass_speed = node["auto_pass_speed"].as<bool>();
+  }
 }
 
 auto parseAvoidance(const YAML::Node & node, TestAvoidanceConfig & avoidance) -> void
@@ -180,6 +183,37 @@ auto collectLookaheadWaypoints(
     }
   }
   return result;
+}
+
+auto resolvePassThroughTerminalVelocity(
+  const TestScenarioConfig & scenario, size_t current_index, const ResolvedWaypoint & resolved)
+  -> double
+{
+  const auto & d = scenario.defaults;
+  const size_t n = scenario.waypoints.size();
+  if (
+    !d.auto_pass_speed || !resolved.pass_through || d.lookahead_waypoints <= 0 ||
+    current_index >= n) {
+    return resolved.terminal_velocity;
+  }
+  size_t index = current_index;
+  for (int k = 0; k < d.lookahead_waypoints; ++k) {
+    if (index + 1 >= n) {
+      if (!scenario.loop) {
+        // シナリオの末尾が最終の終点。その経由点の終端速度を目標にする
+        return resolveTestWaypoint(scenario, scenario.waypoints.at(index)).terminal_velocity;
+      }
+      index = 0;
+    } else {
+      ++index;
+    }
+    const auto next = resolveTestWaypoint(scenario, scenario.waypoints.at(index));
+    if (!next.pass_through) {
+      return next.terminal_velocity;
+    }
+  }
+  // 先読みの個数で打ち切った。その先の速度は planner と CM4 が経路の形と機体性能から決める
+  return resolved.max_velocity;
 }
 
 auto hasPassedWaypoint(
@@ -566,7 +600,9 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
   };
 
   const auto & wp = active_scenario_->waypoints.at(current_index);
-  const auto resolved = resolveTestWaypoint(*active_scenario_, wp);
+  auto resolved = resolveTestWaypoint(*active_scenario_, wp);
+  resolved.terminal_velocity =
+    resolvePassThroughTerminalVelocity(*active_scenario_, current_index, resolved);
 
   // 到着判定は、ビジョンの遅れぶんだけ先へ外挿した位置で行う
   const Point robot_pos = robot->pose.pos;
