@@ -68,7 +68,8 @@ SessionCoordinatorComponent::SessionCoordinatorComponent(const rclcpp::NodeOptio
     assign(play_situation.command.name);
   });
 
-  initial_session_name = crane::get_or_declare_parameter(this, "initial_session", "HALT");
+  initial_session_name = config_manager_->resolveInitialSession(
+    crane::get_or_declare_parameter(this, "initial_session", "HALT"));
 
   world_model->addCallback([this]() { onWorldModelUpdate(); });
 
@@ -142,6 +143,11 @@ auto SessionCoordinatorComponent::onWorldModelUpdate() -> void
     world_model_ready = true;
 
     if (!initial_session_name.empty()) {
+      // 注入扱いの初期セッションは、referee 不在でも機体の増減に追従して割り当て直す
+      if (initial_session_name == "INJECTION" && play_situation.command.name.empty()) {
+        play_situation.command =
+          getSituationCommandNamedInt(crane_msgs::msg::PlaySituation::INJECTION);
+      }
       assign(initial_session_name);
     }
   }

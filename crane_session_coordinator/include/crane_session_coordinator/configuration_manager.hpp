@@ -63,6 +63,12 @@ public:
   auto updateEventMapping(const std::string & event_name, const std::string & situation_name)
     -> void;
 
+  /// 起動パラメータ initial_session を、起動直後に割り当てるイベント名へ変換する。
+  /// イベント名はそのまま返す。イベントに無い situation 名（ROBOT_TEST 等）は
+  /// セッション注入と同じく INJECTION に結び付ける。空文字列は空のまま。
+  /// どちらの名前でもなければ std::invalid_argument を投げる。
+  auto resolveInitialSession(const std::string & initial_session) -> std::string;
+
   /// 練習モードが設定されていない situation ではデフォルト（disabled）を返す。
   auto getPracticeModeForSituation(const std::string & situation_name) const
     -> crane_msgs::msg::PracticeMode;

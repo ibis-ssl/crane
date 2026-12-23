@@ -22,7 +22,9 @@ read -r -a EXTRA <<<"${EXTRA_LAUNCH_ARGS:-}"
 # 今回の走行で作られた bag だけを選ぶため、起動前の bag を控えておく
 BAGS_BEFORE="$(find "$LOG_ROOT" -mindepth 3 -maxdepth 3 -type d -name 'rosbag2_*' 2>/dev/null | sort)"
 
+# 起動直後から ROBOT_TEST にして、referee の状態で対象機が動き出さないようにする
 setsid ros2 launch crane_bringup crane.launch.xml \
+    initial_session:="${INJECT_SESSION:-ROBOT_TEST}" \
     sim:=false record:=true planner:=visibility_graph \
     tracker_port:="${TRACKER_PORT:-11010}" referee_port_override:="${REFEREE_PORT:-11003}" \
     robot_acceleration.acceleration:="${ACCEL_LIMIT:-8.0}" \
@@ -32,20 +34,11 @@ setsid ros2 launch crane_bringup crane.launch.xml \
     >"/tmp/identify_launch.log" 2>&1 &
 LPID=$!
 cleanup() {
-    [ -n "${PUBPID:-}" ] && kill "$PUBPID" 2>/dev/null
     kill -9 -- "-$LPID" 2>/dev/null
 }
 trap cleanup EXIT INT TERM
 
-# 起動直後は HALT（退場）や INPLAY で対象機が動く。launch の initial_session は「状況名」では
-# なく「イベント名」を取るので ROBOT_TEST を渡しても効かない（ERROR になり INPLAY になる）。
-# /session_injection は play_switcher を通って保持されるので、起動直後から繰り返し送り、
-# 対象機が動く時間を最小にする。受け手が起動する前に送った分は捨てられるだけで害はない。
-ros2 topic pub -r 5 /session_injection std_msgs/msg/String "{data: ${INJECT_SESSION:-ROBOT_TEST}}" >/dev/null 2>&1 &
-PUBPID=$!
 sleep "${READY_SEC:-18}"
-kill "$PUBPID" 2>/dev/null
-sleep 2
 python3 "$SCRIPT_DIR/identify_brake.py" "$@"
 sleep 2
 cleanup
