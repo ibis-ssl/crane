@@ -116,6 +116,52 @@ TEST(AtlasPadPolar, ReadyWithoutValidYawDoesNotEnable)
   EXPECT_EQ(Phase::kPrepare, c.update(in).phase);
 }
 
+// HALT や no_movement では角速度の上限が 0 で届く。目標方位へ回り続けず、その時点の向きで止まる
+TEST(AtlasPadPolar, ZeroAngularLimitHoldsHeadingAtThatMoment)
+{
+  Controller c;
+  auto in = makeInput(0.0);
+  setState(in, DRIVE_STATE_MANUAL_READY);
+  (void)c.update(in);  // yaw0 = 1.0
+  setState(in, DRIVE_STATE_MANUAL_ACTIVE);
+
+  in.now_s = 0.02;
+  in.yaw = 1.3f;
+  in.target_theta = 2.5f;
+  EXPECT_NEAR(1.5f, c.update(in).target_theta, 1e-6);  // 旋回中
+
+  in.now_s = 0.04;
+  in.angular_velocity_limit = 0.0f;
+  EXPECT_NEAR(0.3f, c.update(in).target_theta, 1e-6);  // 今の向き
+  in.now_s = 0.06;
+  in.yaw = 1.35f;
+  in.target_theta = -2.0f;
+  EXPECT_NEAR(0.3f, c.update(in).target_theta, 1e-6);  // 惰性や指令の変化には付いていかない
+
+  in.now_s = 0.08;
+  in.angular_velocity_limit = 4.0f;
+  EXPECT_NEAR(-3.0f, c.update(in).target_theta, 1e-6);  // 上限が戻れば指令に従う
+
+  in.now_s = 0.10;
+  in.angular_velocity_limit = 0.0f;
+  in.yaw_valid = false;
+  EXPECT_NEAR(-3.0f, c.update(in).target_theta, 1e-6);  // 向きが無効なら最後に送った値
+}
+
+TEST(AtlasPadPolar, ZeroLinearLimitSendsZeroVelocity)
+{
+  Controller c;
+  auto in = makeInput(0.0);
+  setState(in, DRIVE_STATE_MANUAL_READY);
+  (void)c.update(in);
+  setState(in, DRIVE_STATE_MANUAL_ACTIVE);
+  in.now_s = 0.02;
+  in.linear_velocity_limit = 0.0f;
+  const auto out = c.update(in);
+  EXPECT_EQ(Phase::kActive, out.phase);
+  EXPECT_FLOAT_EQ(0.0f, out.velocity_r);
+}
+
 TEST(AtlasPadPolar, ActiveConvertsFieldFrameToYaw0Frame)
 {
   Controller c;

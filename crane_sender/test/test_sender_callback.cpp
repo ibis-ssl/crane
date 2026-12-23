@@ -79,7 +79,8 @@ protected:
   }
 
   // id 1 を vision_age 前に検出したワールドモデルを送り、その検出時刻を返す
-  rclcpp::Time publishWorldModel(std::chrono::milliseconds vision_age)
+  // odom_offset_x だけ pose をずらすと、world model が odom で代用している状態になる
+  rclcpp::Time publishWorldModel(std::chrono::milliseconds vision_age, double odom_offset_x = 0.0)
   {
     WorldModel wm;
     const auto now = rclcpp::Clock(RCL_ROS_TIME).now();
@@ -91,6 +92,7 @@ protected:
     robot.has_error = false;
     const auto vision_stamp = now - rclcpp::Duration(vision_age);
     robot.vision.stamp = vision_stamp;
+    robot.pose.x = odom_offset_x;
     wm.robot_info_ours.push_back(robot);
     world_model_pub_->publish(wm);
     // 受信を待つ手段が無いので、配送に十分な時間だけ回す
@@ -783,6 +785,69 @@ TEST_F(PadPolarTest, PositionCommandIsConvertedToVelocityOnceActive)
   EXPECT_NEAR(
     static_cast<float>(M_PI / 2.0) - 1.0f,
     wire.mode_args.four_wheel_steering_a1.polar.target_global_velocity_theta, 0.02);
+}
+
+// トラッカーのパケットが途絶えると available_vision は立ったまま検出時刻だけが古くなる
+TEST_F(PadPolarTest, StopsWhenVisionIsStaleUnlessOdomSubstitutes)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx1(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50991));
+  rx1.non_blocking(true);
+  startPadPolar({rclcpp::Parameter("atlas_pad_polar.robot_ids", std::vector<int64_t>{1})});
+  const auto step = [&](uint8_t drive_state) {
+    publishFeedback(RobotFeedback::MACHINE_TYPE_4WS, true, drive_state);
+    (void)drainLast(rx1);
+    RobotCommands msg;
+    msg.robot_commands = {padPolarCommand()};
+    EXPECT_TRUE(send(msg).has_value());
+    spinUntil([] { return false; }, 30ms);
+    return decodeDatagram(drainLast(rx1));
+  };
+  const auto activate = [&] {
+    (void)step(0);
+    (void)step(1);
+    return step(2);
+  };
+  ASSERT_FALSE(activate().stop_emergency);
+
+  publishWorldModel(600ms);
+  EXPECT_TRUE(activate().stop_emergency);
+
+  publishWorldModel(600ms, 0.1);  // odom で代用中は、world model の期限に任せる
+  EXPECT_FALSE(activate().stop_emergency);
+
+  spinUntil([] { return false; }, 600ms);  // world model の配信ごと止まったら、代用中でも止める
+  EXPECT_TRUE(activate().stop_emergency);
+}
+
+// CM4 の遅延補償と組み合わせて決めたゲインが、補償のない Atlas の位置制御に入らない
+TEST_F(PadPolarTest, PositionControlGainsAreSeparateFromCm4)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx1(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50991));
+  rx1.non_blocking(true);
+  startPadPolar(
+    {rclcpp::Parameter("atlas_pad_polar.robot_ids", std::vector<int64_t>{1}),
+     rclcpp::Parameter("position_control.kp", 12.0),
+     rclcpp::Parameter("position_control.deceleration", 6.5)});
+  RobotCommandV2 wire{};
+  for (const uint8_t drive_state : {0, 1, 2}) {
+    publishFeedback(RobotFeedback::MACHINE_TYPE_4WS, true, drive_state);
+    (void)drainLast(rx1);
+    auto cmd = padPolarCommand();
+    cmd.control_mode = RobotCommand::POSITION_TARGET_MODE;
+    cmd.position_target_mode.emplace_back();
+    cmd.position_target_mode.front().target_x = 0.2f;
+    RobotCommands msg;
+    msg.robot_commands = {cmd};
+    ASSERT_TRUE(send(msg).has_value());
+    spinUntil([] { return false; }, 30ms);
+    wire = decodeDatagram(drainLast(rx1));
+  }
+  // kp 2.0 × 0.2 m = 0.4 m/s
+  EXPECT_NEAR(0.4f, wire.mode_args.four_wheel_steering_a1.polar.target_global_velocity_r, 0.02);
 }
 
 TEST_F(PadPolarTest, Mode5A1CarriesSpecFieldsWithGuiDefaults)

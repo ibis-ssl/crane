@@ -28,6 +28,8 @@ limitations under the License.
   <arg name="atlas_pad_polar_robot_ids" default="[-1]" description="Atlas(4WS)の手動操作経路（PAD_POLAR・ベンチ試験用）で動かす機体番号の配列。例: [0]。[-1] は無効（空配列は launch から渡せない）。詳細は docs/network.md"/>
   <arg name="enable_path_packets" default="true" description="visibility_graph が経路パケット(PATH_*)を送るか。経路追従の A/B 比較でベースラインを取るとき false"/>
   <arg name="atlas_use_path" default="true" description="Atlas で位置指令の経路頂点を追従に使うか。false なら基本指令（サブゴール＋終端速度）だけ"/>
+  <arg name="atlas_position_control_kp" default="2.0" description="Atlas の位置制御（sender が閉じる）の比例ゲイン [1/s]。CM4 の遅延補償を通らないので position_control_kp とは別に持つ"/>
+  <arg name="atlas_position_control_deceleration" default="3.0" description="Atlas の位置制御の制動の減速度 [m/s^2]。position_control_deceleration とは別に持つ"/>
   <arg name="position_control_kp" default="12.0" description="CM4 位置制御の比例ゲイン kp [1/s]。8番機の実機で、遅延補償（CM4 の --latency-comp-ms 100）と組み合わせて 2→12 に上げて収束が速くなり行き過ぎないことを確認した（docs/logs/2026-12-20_orion8-latency-compensation-result.md）。遅延補償のない CM4 では行き過ぎるので下げること"/>
   <arg name="position_control_ki" default="0.0" description="CM4 位置制御の積分ゲイン ki。0 で無効"/>
   <arg name="position_control_kd" default="0.0" description="CM4 位置制御の微分ゲイン kd。0 で無効"/>
@@ -237,6 +239,8 @@ limitations under the License.
     <param name="atlas_pad_polar.stale_vision_start_ms" value="$(var atlas_pad_polar_stale_vision_start_ms)"/>
     <param name="atlas_pad_polar.stale_vision_full_ms" value="$(var atlas_pad_polar_stale_vision_full_ms)"/>
     <param name="atlas_pad_polar.stale_vision_min_speed" value="$(var atlas_pad_polar_stale_vision_min_speed)"/>
+    <param name="atlas_position_control.kp" value="$(var atlas_position_control_kp)"/>
+    <param name="atlas_position_control.deceleration" value="$(var atlas_position_control_deceleration)"/>
     <param name="position_control.kp" value="$(var position_control_kp)"/>
     <!-- CM4 側 PID の積分・微分ゲイン。0 = P 制御（従来の挙動）。
          現地では ros2 param set /ibis_sender position_control.ki <値> で
