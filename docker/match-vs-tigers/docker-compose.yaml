@@ -78,6 +78,8 @@ services:
     container_name: match_crane
     environment:
       CRANE_TRACKER_SOURCE: port
+      # rosbag は /root/crane-rosbag/<日付>/rosbag/ に作られる（CI が crane-rosbag を丸ごと回収する）
+      IBIS_LOG_DIR: /root/crane-rosbag
     network_mode: host
     volumes:
       - ./crane-rosbag:/root/crane-rosbag

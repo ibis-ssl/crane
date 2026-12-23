@@ -67,16 +67,35 @@ Crane の既定は実績のある ER-Force です。Duck を使う場合だけ `
 
 ポートを変える場合は Compose の `TRACKER_PORT` と Crane の `tracker_port` に同じ値を指定します。Crane の受信は `/world_model` の `tracker_udp_received` と `tracker_parsed` の更新、配信元は Crane の起動ログで確認できます。
 
+### 録画の置き場所
+
+rosbag・SSL ログ・Duck ログは、`~/ibis_logs/` に日付と種類で分けて置きます。保存先は環境変数 `IBIS_LOG_DIR` で変えられます。日付はすべて日本時間です。
+
+| 場所 | 内容 | ファイル名の時刻 |
+|---|---|---|
+| `<日付>/rosbag/` | crane の rosbag（`record:=true`） | 日本時間 |
+| `<日付>/ssl/` | 公式ログ `.log.gz` と `.feedback` | UTC |
+| `<日付>/duck/` | Duck の録画と標準出力 | UTC |
+| `unsorted/` | `docker compose` を直接使ったときの出力 | UTC |
+
+SSL ログと Duck ログの日付は、`docker-dev.sh` でコンテナを作った日です。日をまたいで動かし続けた分も、同じフォルダに入ります。
+
+以前の場所に残っているファイルは、`scripts/organize_logs.py` で移せます。引数のディレクトリ直下にある録画が対象です。既定は移動先の表示だけで、`--apply` で移動します。削除と上書きはしません。
+
+```sh
+python3 scripts/organize_logs.py ~/workspace/ibis_ws ~/workspace/ibis_ws/src/crane ~/workspace/ibis_ws/src/crane/duck-logs
+```
+
 ### Duck のログ
 
-Duck を起動すると、リポジトリ直下の `duck-logs/`（`.gitignore` 済み）に次が残ります。
+Duck を起動すると、`~/ibis_logs/<日本時間の日付>/duck/` に次が残ります。
 
 | ファイル | 内容 |
 |---|---|
 | `match-<UTC>-<id>.mcap` | Duck の試合録画。受信した Vision 原文と追跡結果。起動ごとに1つ（`RuntimeHost__MatchRecording__DirectoryPath`） |
 | `YYYY-MM-DD_HH-MM-SS.duck.log` | コンテナの標準出力。名前はコンテナの起動時刻（UTC）で、公式ログと同じ書式。`docker-dev.sh` の `up`/`down`/`stop` などの前に保存する |
 
-Duck の追跡結果は、`source_name=duck-crane` として公式ログ `.log.gz` にも入ります（ER-Force と同じ 11010）。MCAP は容量が大きくなるので、不要になったら削除してください。`docker compose` を直接使う場合は、先に `mkdir duck-logs` を実行します。
+Duck の追跡結果は、`source_name=duck-crane` として公式ログ `.log.gz` にも入ります（ER-Force と同じ 11010）。MCAP は容量が大きくなるので、不要になったら削除してください。`docker compose` を直接使う場合は、先に `mkdir -p ~/ibis_logs/unsorted/{ssl,duck}` を実行します。
 
 ### MCAP 録画
 
