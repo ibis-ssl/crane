@@ -9,6 +9,7 @@ set -u
 # cd する前にスクリプトの場所を絶対パスで確定する（相対パスで起動されても identify_brake.py などを見つけるため）
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WS="${WS:-$HOME/workspace/ibis_ws}"
+LOG_ROOT="${IBIS_LOG_DIR:-$HOME/ibis_logs}"
 cd "$WS" || exit 1
 set +u
 # shellcheck disable=SC1091
@@ -19,7 +20,7 @@ set -u
 
 read -r -a EXTRA <<<"${EXTRA_LAUNCH_ARGS:-}"
 # 今回の走行で作られた bag だけを選ぶため、起動前の bag を控えておく
-BAGS_BEFORE="$(find "$WS" -maxdepth 1 -type d -name 'rosbag2_*' | sort)"
+BAGS_BEFORE="$(find "$LOG_ROOT" -mindepth 3 -maxdepth 3 -type d -name 'rosbag2_*' 2>/dev/null | sort)"
 
 setsid ros2 launch crane_bringup crane.launch.xml \
     sim:=false record:=true planner:=visibility_graph \
@@ -51,7 +52,7 @@ cleanup
 sleep 2
 # 起動前に無かった bag のうち最新を今回の bag とする。作られていなければ成功として返さない
 # （launch の起動失敗時に、過去の走行を今回の測定として扱わないため）。
-LATEST="$(comm -13 <(printf '%s\n' "$BAGS_BEFORE") <(find "$WS" -maxdepth 1 -type d -name 'rosbag2_*' | sort) | tail -1)"
+LATEST="$(comm -13 <(printf '%s\n' "$BAGS_BEFORE") <(find "$LOG_ROOT" -mindepth 3 -maxdepth 3 -type d -name 'rosbag2_*' 2>/dev/null | sort) | tail -1)"
 if [ -z "$LATEST" ]; then
     echo "error: 今回の走行で rosbag が作られていません（launch の起動失敗の可能性。/tmp ログ参照）" >&2
     exit 1

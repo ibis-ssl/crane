@@ -139,6 +139,7 @@ limitations under the License.
   <arg name="speak" default="true" description="音声ノードの起動フラグ"/>
   <arg name="commentary" default="false" description="実況システムの起動フラグ"/>
   <arg name="record" default="true" description="rosbag記録フラグ"/>
+  <arg name="log_dir" default="$(env IBIS_LOG_DIR $(env HOME)/ibis_logs)" description="録画の保存先。この下の &lt;日本時間の日付&gt;/rosbag/ に bag を作る（環境変数 IBIS_LOG_DIR でも指定できる）"/>
   <arg name="emplace_robot_voice_announcement" default="true" description="ロボット退場時の音声アナウンス（true: 音声, false: ビープ音）"/>
   <arg name="ball_physics_config_path" default="erforce_ball_physics.yaml" description="ボール物理パラメータ設定ファイル名（configフォルダ内）"/>
   <arg name="field_geometry" default="B" description="フィールドジオメトリ設定: A (Division A), B (Division B), vision (Visionから取得)"/>
@@ -349,7 +350,7 @@ limitations under the License.
   <!-- 圧縮はメッセージ単位（異常終了しても bag を読めるようにするため。終了時にまとめて圧縮する file 方式は途中で落ちると読めない） -->
   <group if="$(var record)">
     <executable
-      cmd="ros2 bag record -s mcap --compression-mode message --compression-format zstd --log-level fatal --topics /parameter_events /human_annotations /latency_estimation /practice_mode /world_model /control_targets /robot_commands /game_analysis /robot_feedback /referee /play_situation /robot_select_results /game_event /kick_prediction_traces /rosout /aggregated_svgs /diagnostics_agg /ping /visualizer_svgs /position_control_config /sent_robot_commands /cm4_diagnostics /robot_status"
+      cmd="ros2 bag record -s mcap --compression-mode message --compression-format zstd --log-level fatal -o $(var log_dir)/$(eval &quot;__import__('datetime').datetime.now(__import__('zoneinfo').ZoneInfo('Asia/Tokyo')).strftime('%Y-%m-%d/rosbag/rosbag2_%Y_%m_%d-%H_%M_%S')&quot;) --topics /parameter_events /human_annotations /latency_estimation /practice_mode /world_model /control_targets /robot_commands /game_analysis /robot_feedback /referee /play_situation /robot_select_results /game_event /kick_prediction_traces /rosout /aggregated_svgs /diagnostics_agg /ping /visualizer_svgs /position_control_config /sent_robot_commands /cm4_diagnostics /robot_status"
     />
   </group>
 
