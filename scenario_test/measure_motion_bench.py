@@ -62,6 +62,7 @@ class Leg:
     bag: str
     label: str
     index: int
+    goal: int  # 目標の端点番号。往復の向きを分けるのに使う
     settle_time_s: float  # 出発から 5 cm 収束まで
     overshoot_m: float
     final_error_m: float
@@ -98,24 +99,33 @@ def analyze_legs(
     b: Bag, ends: np.ndarray, kind: str, label: str, bag_name: str
 ) -> list[Leg]:
     speed = np.linalg.norm(b.v, axis=1)
-    stops = []  # (終了インデックス=出発, 端点番号)
+    stops = []  # (終了インデックス=出発, 端点番号, 端点からの距離)
     for i0, i1 in stationary_intervals(b.t, speed):
         p = b.xy[i0 : i1 + 1].mean(axis=0)
         d = np.linalg.norm(ends - p, axis=1)
         k = int(np.argmin(d))
         if d[k] <= AT_POINT_M:
-            stops.append((i1, k))
-    # 端点が切り替わる出発だけをレグの始点にする
-    deps = [
-        (i, k) for n_, (i, k) in enumerate(stops) if n_ == 0 or stops[n_ - 1][1] != k
-    ]
+            stops.append((i1, k, float(d[k])))
+    # 同じ端点で静止区間が分かれることがある（停止中の揺れなど）。1 回の滞在にまとめ、
+    # レグは「最後に止まっていた時刻」から「次の端点で最初に止まった区間の終わり」までとする
+    # ただし端点から離れた所での静止は、出発後の一時停止なので滞在に含めない
+    visits: list[
+        tuple[int, int, int]
+    ] = []  # (最初の区間の終わり, 最後の区間の終わり, 端点)
+    dist = 0.0
+    for i, k, d_k in stops:
+        if not visits or visits[-1][2] != k:
+            visits.append((i, i, k))
+            dist = d_k
+        elif d_k <= dist + SETTLE_M:
+            visits[-1] = (visits[-1][0], i, k)
+            dist = min(dist, d_k)
     legs: list[Leg] = []
     poly = None
     if kind == "corner":
         poly = np.array([ends[0], CORNER_VERTEX, ends[1]])
-    for n, ((i_dep, _), nxt) in enumerate(pairwise(deps)):
-        i_end = nxt[0]
-        goal = ends[nxt[1]]
+    for n, ((_, i_dep, _), (i_end, _, k_goal)) in enumerate(pairwise(visits)):
+        goal = ends[k_goal]
         seg = slice(i_dep, i_end + 1)
         t, p = b.t[seg], b.xy[seg]
         d = np.linalg.norm(p - goal, axis=1)
@@ -132,6 +142,7 @@ def analyze_legs(
                 bag_name,
                 label,
                 n,
+                k_goal,
                 settle,
                 over,
                 float(np.median(tail)),
@@ -167,6 +178,16 @@ def summarize_legs(rows: list[Leg], bags: dict[str, list[Bag]]) -> str:
         out.append(f"## {lab}")
         for f, name in cols:
             out.append(f"- {name}: {_stat([getattr(r, f) for r in rs])}")
+        # 往復の向きで応答が違うと、全レグの中央値は片方に偏る。最大値も中央値では見えない
+        for goal in sorted({r.goal for r in rs}):
+            gs = [r for r in rs if r.goal == goal]
+            settle = [r.settle_time_s for r in gs]
+            over = [r.overshoot_m for r in gs]
+            out.append(
+                f"- 端点{goal}行き (n={len(gs)}): "
+                f"5cm収束 med {statistics.median(settle):.3f} / 最大 {max(settle):.3f} s、"
+                f"行き過ぎ med {statistics.median(over):.3f} / 最大 {max(over):.3f} m"
+            )
         out.append(diag_summary(bags[lab]))
     return "\n".join(out)
 
@@ -261,6 +282,20 @@ def selftest() -> None:
         abs(fe.dist_to_polyline(np.array([[0.5, 0.2]]), ends, closed=False)[0] - 0.2)
         < 1e-9
     )
+    # B の停止中に一瞬だけ揺れて静止区間が 2 つに分かれても、次のレグは最後に止まっていた時刻から数える
+    xy2, v2 = xy.copy(), v.copy()
+    v2[(t >= 4.0) & (t < 4.1), 0] = 0.2
+    split = analyze_legs(Bag(t, xy2, v2, 1.0), ends, "straight_y", "t", "split")
+    assert len(split) == len(legs), split
+    assert abs(split[1].settle_time_s - legs[1].settle_time_s) < 0.05, (split, legs)
+    # 出発後に端点の近く（20 cm 以内）で一時停止しても、出発時刻は変わらない
+    paused = np.interp(t, [0, 1, 1.4, 2.4, 4, 12], [0, 0, 0.15, 0.15, 1.0, 1.0])
+    xy3 = np.stack([paused, np.zeros_like(paused)], axis=1)
+    pause_legs = analyze_legs(
+        Bag(t, xy3, np.gradient(xy3, t, axis=0), 1.0), ends, "straight_y", "t", "pause"
+    )
+    assert len(pause_legs) == 1, pause_legs
+    assert 2.7 < pause_legs[0].settle_time_s < 3.0, pause_legs
     # waypoint の position が [x, y, theta]（3 要素）でも端点は x, y だけを使う
     import tempfile
 
