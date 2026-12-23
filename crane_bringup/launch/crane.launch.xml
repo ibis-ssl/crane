@@ -35,7 +35,7 @@ limitations under the License.
   <arg name="position_control_kd" default="0.0" description="CM4 位置制御の微分ゲイン kd。0 で無効"/>
   <arg name="position_control_deceleration" default="6.5" description="CM4 位置制御の制動エンベロープの減速度 [m/s^2]。Main の減速上限（robot_acceleration.deceleration_high）とは別に管理する"/>
   <arg name="position_control_tolerance" default="0.01" description="CM4 位置制御の到達許容誤差 [m]"/>
-  <arg name="position_control_config_version" default="2" description="位置制御設定パケットの版(2 か 3)。3 は全機の CM4 が対応してから"/>
+  <arg name="position_control_config_version" default="3" description="位置制御設定パケットの版(2 か 3)。2 では CM4 の path_deceleration が既定の 1.2 のままになり、planning_deceleration と食い違う。3 に対応していない CM4 は設定を丸ごと拒否する"/>
   <arg name="robot_vision_hold_sec" default="0.15" description="ビジョンの更新が途切れても、最後の位置で利用可能とみなし続ける秒数"/>
   <arg name="robot_odom_fallback_sec" default="0.0" description="Atlas(4WS) でビジョンが robot_vision_hold_sec を超えて途切れたとき、feedback の odom 位置で利用可能のままにする上限秒数。0.0 で無効"/>
   <arg name="robot_odom_fallback_max_jump_m" default="0.0" description="odom 代用の開始時に、odom と最後の正常なビジョン位置の距離がこの値 [m] を超えるなら代用しない（odom が壊れている疑い）。目安 0.3〜0.5（最大速度 × 保持時間 0.15 s ≒ 0.4 m）。0.0 で検証なし"/>
