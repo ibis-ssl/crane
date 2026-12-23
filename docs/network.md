@@ -67,6 +67,17 @@ Crane の既定は実績のある ER-Force です。Duck を使う場合だけ `
 
 ポートを変える場合は Compose の `TRACKER_PORT` と Crane の `tracker_port` に同じ値を指定します。Crane の受信は `/world_model` の `tracker_udp_received` と `tracker_parsed` の更新、配信元は Crane の起動ログで確認できます。
 
+### Duck のログ
+
+Duck を起動すると、リポジトリ直下の `duck-logs/`（`.gitignore` 済み）に次が残ります。
+
+| ファイル | 内容 |
+|---|---|
+| `match-<UTC>-<id>.mcap` | Duck の試合録画。受信した Vision 原文と追跡結果。起動ごとに1つ（`RuntimeHost__MatchRecording__DirectoryPath`） |
+| `YYYY-MM-DD_HH-MM-SS.duck.log` | コンテナの標準出力。名前はコンテナの起動時刻（UTC）で、公式ログと同じ書式。`docker-dev.sh` の `up`/`down`/`stop` などの前に保存する |
+
+Duck の追跡結果は、`source_name=duck-crane` として公式ログ `.log.gz` にも入ります（ER-Force と同じ 11010）。MCAP は容量が大きくなるので、不要になったら削除してください。`docker compose` を直接使う場合は、先に `mkdir duck-logs` を実行します。
+
 ### MCAP 録画
 
 どの構成でも、Crane の起動時に `record:=true`（既定）または `record:=false` で切り替えます。

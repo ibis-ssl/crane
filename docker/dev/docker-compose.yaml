@@ -62,7 +62,21 @@ x-duck-tracking: &duck-tracking
     pull_policy: always
     container_name: crane-duck-tracker
     network_mode: host
+    # ssl-log-recorder と同じ UID 1000 で ../../duck-logs へ書く。
+    user: "1000:1000"
+    # 標準出力は docker-dev.sh が停止・再作成の前に duck-logs/*.duck.log へ保存する。
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
+    volumes:
+      - ../../duck-logs:/duck-logs
     environment:
+      # 稼働中に match-<UTC>-<id>.mcap を 1 つ記録する（Vision 原文と追跡結果）。
+      RuntimeHost__MatchRecording__DirectoryPath: /duck-logs
+      # 診断 MCAP。既定の /app/diagnostic-logs は UID 1000 で書けず、起動に失敗する。
+      Tracker__Diagnostics__DirectoryPath: /duck-logs
       VisionReceiver__Port: "${VISION_PORT:-10020}"
       Tracker__SourceName: duck-crane
       Tracker__ActiveProfileName: ${DUCK_TRACKER_PROFILE:-sim}

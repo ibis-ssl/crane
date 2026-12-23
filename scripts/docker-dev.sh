@@ -241,4 +241,20 @@ if [[ $MINIMAL == "true" ]] && [[ $COMPOSE_COMMAND == "up" ]]; then
     fi
 fi
 
+# Duck の標準出力は、コンテナが消える操作の前にファイルへ残す。名前はコンテナの起動時刻（UTC）で、
+# 公式ログ（.log.gz）と同じ書式。同じコンテナを何度保存しても同じファイルを上書きする。
+save_duck_logs() {
+    local started name
+    started=$(docker inspect -f '{{.State.StartedAt}}' crane-duck-tracker 2>/dev/null) || return 0
+    name=$(date -u -d "$started" +%Y-%m-%d_%H-%M-%S 2>/dev/null) || return 0
+    mkdir -p "$REPO_ROOT/duck-logs"
+    docker logs --timestamps crane-duck-tracker >"$REPO_ROOT/duck-logs/$name.duck.log" 2>&1 || true
+}
+
+case "$COMPOSE_COMMAND" in
+up | down | stop | restart | rm | kill | run | create) save_duck_logs ;;
+esac
+# bind mount 元が無いと Docker が root で作り、UID 1000 の Duck が書けなくなる。
+mkdir -p "$REPO_ROOT/duck-logs"
+
 "${compose[@]}" "${DOCKER_ARGS[@]}"
