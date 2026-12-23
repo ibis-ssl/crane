@@ -527,6 +527,14 @@ TEST(VisibilityGraphTest, GenerationAdvancesWhenRealVertexMoves)
     generationVertices({Point(0.5, -0.65), Point(0.74, 0.40), Point(1.0, 0.65)}, false).size(), 1U);
 }
 
+TEST(VisibilityGraphTest, DecelerationNeverExceedsWhatMainAllows)
+{
+  EXPECT_DOUBLE_EQ(achievableDeceleration(4.0, 5.0), 4.0);  // 通常値では計画減速度のまま
+  EXPECT_DOUBLE_EQ(achievableDeceleration(4.0, 3.5), 3.5);  // スキルが上限を下げたとき
+  EXPECT_DOUBLE_EQ(achievableDeceleration(4.0, 1.0), 3.0);  // Main は 3.0 未満を 3.0 に置き換える
+  EXPECT_DOUBLE_EQ(achievableDeceleration(1.2, 1.0), 1.2);
+}
+
 TEST(VisibilityGraphTest, ProjectionRemovalCanBreakVisibility)
 {
   // 射影点経由では見通せるが、射影点を削って機体から次の頂点へ短絡すると障害物に当たる経路。
