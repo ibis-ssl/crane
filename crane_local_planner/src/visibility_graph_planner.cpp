@@ -370,6 +370,8 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
   }
   const double max_velocity = resolveMaxVelocityFactors(result, max_velocity_);
   const double max_acceleration = resolveMaxAccelerationFactors(result, planning_acceleration);
+  const double deceleration =
+    visibility_graph::achievableDeceleration(planning_deceleration, max_acceleration);
 
   auto & output = result.position_target_mode.front();
   output.target_x = subgoal.x();
@@ -391,13 +393,13 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
   const double distance_after_subgoal =
     final_target ? 0.0 : std::max(0.0, remaining_distance - subgoal_arc_length);
   double terminal_speed = std::min(
-    max_velocity, std::sqrt(
-                    goal_terminal_speed * goal_terminal_speed +
-                    2.0 * planning_deceleration * distance_after_subgoal));
+    max_velocity,
+    std::sqrt(
+      goal_terminal_speed * goal_terminal_speed + 2.0 * deceleration * distance_after_subgoal));
   double corner_limited_speed = max_velocity;
   if (enable_corner_speed_limit_ && !final_target) {
     corner_limited_speed = visibility_graph::computeCornerLimitedSpeed(
-      path, subgoal_arc_length, planning_deceleration, lateral_acceleration_, corner_tolerance_,
+      path, subgoal_arc_length, deceleration, lateral_acceleration_, corner_tolerance_,
       max_velocity);
     terminal_speed = std::min(terminal_speed, corner_limited_speed);
   }
@@ -496,17 +498,17 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
       }
       state.last_sent_intermediate_vertices = intermediate;
 
-      double path_end_speed = goal_terminal_speed;
+      // 速度上限を超える終端速度は CM4 が経路ごと拒否するので、上限で抑える
+      double path_end_speed = std::min(max_velocity, goal_terminal_speed);
       if (truncated) {
         const double tx_arc = visibility_graph::pathLength(tx_path);
         const double dist_after_tx = std::max(0.0, remaining_distance - tx_arc);
         path_end_speed = std::min(
-          max_velocity, std::sqrt(
-                          goal_terminal_speed * goal_terminal_speed +
-                          2.0 * planning_deceleration * dist_after_tx));
+          max_velocity,
+          std::sqrt(
+            goal_terminal_speed * goal_terminal_speed + 2.0 * deceleration * dist_after_tx));
         const double corner_at_end = visibility_graph::computeCornerLimitedSpeed(
-          path, tx_arc, planning_deceleration, lateral_acceleration_, corner_tolerance_,
-          max_velocity);
+          path, tx_arc, deceleration, lateral_acceleration_, corner_tolerance_, max_velocity);
         path_end_speed = std::min(path_end_speed, corner_at_end);
       }
 

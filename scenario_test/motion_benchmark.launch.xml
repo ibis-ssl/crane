@@ -17,6 +17,7 @@
     <param name="planner" value="$(var planner)"/>
     <param name="max_vel" value="$(var max_vel)"/>
     <param name="planning_deceleration" value="$(var planning_deceleration)"/>
+    <param name="rvo2_planning_deceleration" value="$(var planning_deceleration)"/>
     <param name="planning_acceleration" value="$(var planning_acceleration)"/>
     <param name="rvo_radius" value="0.15"/>
     <param name="velocity_damping_gain" value="0.0"/>

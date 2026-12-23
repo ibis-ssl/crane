@@ -7,6 +7,7 @@
 #ifndef CRANE_LOCAL_PLANNER__VISIBILITY_GRAPH_HPP_
 #define CRANE_LOCAL_PLANNER__VISIBILITY_GRAPH_HPP_
 
+#include <algorithm>
 #include <crane_geometry/boost_geometry.hpp>
 #include <optional>
 #include <vector>
@@ -394,6 +395,22 @@ struct SubgoalChoice
   const VisibilityGraph & graph, const Point & current, const std::vector<Point> & path,
   const std::vector<Obstacle> & obstacles, double lookahead_distance, double min_subgoal_distance)
   -> SubgoalChoice;
+
+/**
+ * @brief 制動の計算に使ってよい減速度を返す
+ *
+ * 送信する加速度上限は、Main が減速の上限にも使う（3.0 未満は 3.0 に置き換える。
+ * G474 control_speed.c の setTargetAccel）。計画減速度がそれを超えると、計画した距離で止まれない。
+ *
+ * @param planning_deceleration 計画減速度 [m/s^2]
+ * @param max_acceleration 送信する加速度上限 [m/s^2]
+ */
+[[nodiscard]] inline auto achievableDeceleration(
+  double planning_deceleration, double max_acceleration) -> double
+{
+  constexpr double kMainMinAcceleration = 3.0;
+  return std::min(planning_deceleration, std::max(kMainMinAcceleration, max_acceleration));
+}
 
 /**
  * @brief 経路の各中間頂点の旋回角に応じた通過速度上限と手前からの減速上限を計算する

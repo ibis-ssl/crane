@@ -123,7 +123,10 @@ limitations under the License.
   <arg name="robot_acceleration.velocity_threshold" default="1.0" description="高速域・低速域のしきい値 [m/s]"/>
 
   <!-- 経路計画用の減速度パラメータ（実行側の90%以下に設定して計画と実行の不一致によるオーバーシュートを防止） -->
-  <arg name="planning_deceleration" default="4.0" description="減速計算用の減速度 [m/s^2]"/>
+  <arg name="planning_deceleration" default="4.0" description="visibility_graph の減速計算と、CM4 の経路追従（version 3 の path_deceleration）に使う減速度 [m/s^2]。rvo2 には効かない"/>
+  <!-- rvo2 は速度指令（mode 3）を送り、CM4 の位置制御と遅延補償を通らない。planning_deceleration の 4.0 は
+       visibility_graph と遅延補償の組み合わせだけで確かめた値なので、rvo2 は別の値にする -->
+  <arg name="rvo2_planning_deceleration" default="1.2" description="rvo2 の減速計算用の減速度 [m/s^2]（目標への制動とペナルティエリア手前の制動）。上げるときは rvo2 の走行で行き過ぎを確かめること"/>
   <!-- 経路計画用の加速度パラメータ（加速フェーズ専用、減速度より高い値を設定可能） -->
   <arg name="use_norm_braking" default="false" description="RVO2の希望速度を、軸ごとでなく距離のノルムで決める（目標付近の方向反転の抑制）"/>
   <arg name="final_approach_gain" default="0.0" description="use_norm_braking 時、目標付近の速さを gain*距離 以下にする係数 [1/s]。0以下で無効"/>
@@ -178,6 +181,7 @@ limitations under the License.
       <param name="visibility_graph.corner_tolerance" value="$(var corner_tolerance)"/>
       <param name="max_vel" value="$(var max_vel)"/>
       <param name="planning_deceleration" value="$(var planning_deceleration)"/>
+      <param name="rvo2_planning_deceleration" value="$(var rvo2_planning_deceleration)"/>
       <param name="planning_acceleration" value="$(var planning_acceleration)"/>
       <param name="use_norm_braking" value="$(var use_norm_braking)"/>
       <param name="final_approach_gain" value="$(var final_approach_gain)"/>
@@ -198,6 +202,7 @@ limitations under the License.
       <param name="visibility_graph.corner_tolerance" value="$(var corner_tolerance)"/>
       <param name="max_vel" value="$(var max_vel)"/>
       <param name="planning_deceleration" value="$(var planning_deceleration)"/>
+      <param name="rvo2_planning_deceleration" value="$(var rvo2_planning_deceleration)"/>
       <param name="planning_acceleration" value="$(var planning_acceleration)"/>
       <param name="use_norm_braking" value="$(var use_norm_braking)"/>
       <param name="final_approach_gain" value="$(var final_approach_gain)"/>

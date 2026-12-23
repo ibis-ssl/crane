@@ -141,6 +141,9 @@ private:
   float RVO_MAX_SPEED = 10.0f;
 
   double MAX_VEL = 5.0;
+  // 制動の計算に使う減速度 [m/s^2]。RVO2 の速度指令（mode 3）は CM4 の位置制御も遅延補償も
+  // 通らないので、visibility_graph 用の planning_deceleration とは別に持つ。
+  double RVO2_PLANNING_DECELERATION = 1.2;
   double STOP_STATE_MAX_VELOCITY = 1.0;
   double FIELD_BOUNDARY_OFFSET = 0.2;
 
