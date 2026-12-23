@@ -256,6 +256,10 @@ public:
     crane::get_or_declare_parameter(this, "position_control.kp", position_control_kp_);
     crane::get_or_declare_parameter(
       this, "position_control.deceleration", position_control_deceleration_);
+    // Atlas の位置制御は sender が閉じる。CM4 の遅延補償を通らず無線の遅れもループに入るので、
+    // 遅延補償と組み合わせて決めた position_control.kp / deceleration は使わない
+    crane::get_or_declare_parameter(this, "atlas_position_control.kp", 2.0);
+    crane::get_or_declare_parameter(this, "atlas_position_control.deceleration", 3.0);
     crane::get_or_declare_parameter(
       this, "position_control.tolerance", position_control_tolerance_);
     crane::get_or_declare_parameter(this, "position_control.ki", position_control_ki_);
@@ -357,8 +361,8 @@ private:
   {
     const auto & pm = command.position_target_mode.front();
     atlas_position_control::Config cfg;
-    cfg.kp = get_parameter("position_control.kp").as_double();
-    cfg.deceleration = get_parameter("position_control.deceleration").as_double();
+    cfg.kp = get_parameter("atlas_position_control.kp").as_double();
+    cfg.deceleration = get_parameter("atlas_position_control.deceleration").as_double();
     cfg.tolerance = get_parameter("position_control.tolerance").as_double();
     cfg.lateral_acceleration = get_parameter("position_control.lateral_acceleration").as_double();
     cfg.path_deceleration = get_parameter("position_control.path_deceleration").as_double();
@@ -406,7 +410,11 @@ private:
       std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     in.velocity_mode = command.control_mode == RobotCommand::POLAR_VELOCITY_TARGET_MODE &&
                        !command.polar_velocity_target_mode.empty();
-    in.stop_requested = command.stop_flag;
+    // Orion は CM4 と Main が古い Vision で止まるが、PAD_POLAR の指令にはその判定が無い。
+    // トラッカーのパケットが途絶えると available_vision も立ったままなので、経過時間でも止める
+    const bool vision_lost = isVisionLostForAtlas(command, packet);
+    in.stop_requested = command.stop_flag || vision_lost;
+    addOrUpdatePlanningFactor(command, "SenderAtlasVisionLost", vision_lost ? "1" : "0");
     if (in.velocity_mode) {
       in.velocity_r = command.polar_velocity_target_mode.front().target_velocity_r;
       in.velocity_theta = command.polar_velocity_target_mode.front().target_velocity_theta;
@@ -670,6 +678,29 @@ private:
       }
     }
     return {command.current_pose.x, command.current_pose.y};
+  }
+
+  // Atlas を止めるべきほど Vision が古いか。odom 代用中は、続けてよい期限を world model が管理して
+  // available_vision を落とすので、経過時間では止めない
+  bool isVisionLostForAtlas(
+    const crane_msgs::msg::RobotCommand & command, const RobotCommandV2 & packet)
+  {
+    if (!packet.is_vision_available) return true;
+    if (command.elapsed_time_ms_since_last_vision <= vision_observation::VISION_AGE_LIMIT_MS) {
+      return false;
+    }
+    // world model の配信自体が止まると、代用中の状態のまま残って期限も切れない
+    const auto & wm = world_model->getMsg();
+    const double wm_age_ms = (clock.now() - rclcpp::Time(wm.header.stamp)).nanoseconds() / 1e6;
+    if (wm_age_ms > vision_observation::VISION_AGE_LIMIT_MS) return true;
+    for (const auto & robot : wm.robot_info_ours) {
+      if (robot.id != command.robot_id) continue;
+      const bool stamp_valid = robot.vision.stamp.sec != 0 || robot.vision.stamp.nanosec != 0;
+      // 代用中でも odom が最後の観測と一致していれば代用と見分けられず、止まる側になる
+      return !vision_observation::isOdomSubstituted(
+        robot.pose.x, robot.pose.y, robot.vision.pose.x, robot.vision.pose.y, stamp_valid);
+    }
+    return true;
   }
 
   RobotCommandV2 createRobotPacket(

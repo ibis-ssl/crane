@@ -26,6 +26,9 @@
 
 namespace crane::vision_observation
 {
+// 最後の Vision の検出からこの時間を超えたら止まる [ms]。CM4・G474 の停止判定と同じ値
+constexpr int VISION_AGE_LIMIT_MS = 500;
+
 // 代用中とみなす pose と vision.pose の最小の食い違い [m]。通常は完全に一致する。
 constexpr double SUBSTITUTION_MIN_DIFF_M = 1e-4;
 

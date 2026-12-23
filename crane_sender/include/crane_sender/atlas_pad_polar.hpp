@@ -254,10 +254,18 @@ public:
         break;
       case Phase::kActive:
         out.stop_emergency = false;
-        out.velocity_r = std::clamp(in.velocity_r, 0.0f, out.linear_velocity_limit);
+        // 上限 0（以下・非有限）は「動くな」の指令。パケットの上限は仕様の下限（0 にできない）まで
+        // 引き上げられるので、速度と目標方位のほうで止める
+        out.velocity_r = in.linear_velocity_limit > 0.0f
+                           ? std::clamp(in.velocity_r, 0.0f, out.linear_velocity_limit)
+                           : 0.0f;
         out.velocity_theta = wrapAngle(in.velocity_theta - yaw0_);
-        out.target_theta = wrapAngle(in.target_theta - yaw0_);
+        out.target_theta = resolveTargetTheta(in);
         break;
+    }
+    if (phase_ != Phase::kActive) {
+      holding_heading_ = false;
+      last_target_theta_ = 0.0f;  // yaw0 の向き
     }
     return out;
   }
@@ -272,6 +280,22 @@ public:
   [[nodiscard]] auto phase() const -> Phase { return phase_; }
 
 private:
+  // 床座標の目標方位。角速度の上限が 0 の間は、0 になった時点の機体の向きを保持する。
+  // 指令の目標方位をそのまま送ると、引き上げられた上限（0.1 rad/s）で回り続ける
+  auto resolveTargetTheta(const Input & in) -> float
+  {
+    if (in.angular_velocity_limit > 0.0f) {
+      holding_heading_ = false;
+      last_target_theta_ = wrapAngle(in.target_theta - yaw0_);
+    } else if (!holding_heading_) {
+      holding_heading_ = true;
+      if (in.yaw_valid && std::isfinite(in.yaw)) {
+        last_target_theta_ = wrapAngle(in.yaw - yaw0_);
+      }
+    }
+    return last_target_theta_;
+  }
+
   // 操作中の停滞を見る。検出したら準備へ戻す（この周期から停止付き指令を送る）
   void checkStall(const Input & in, Output & out)
   {
@@ -305,6 +329,8 @@ private:
   double stall_since_s_ = -1.0;           // 停滞の条件が揃い始めた時刻
   uint32_t stall_count_ = 0;
   float yaw0_ = 0.0f;
+  bool holding_heading_ = false;    // 角速度の上限が 0 で、向きを保持している
+  float last_target_theta_ = 0.0f;  // 最後に送った目標方位（床座標）
 };
 
 }  // namespace crane::atlas_pad_polar
