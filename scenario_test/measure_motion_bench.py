@@ -45,6 +45,7 @@ SCENARIO = {
     "straight_x": "bench_straight_x",
     "corner": "bench_corner",
     "figure8": "bench_figure8",
+    "figure8_hd": "bench_figure8_hd",
 }
 # 迂回の角（A→B の直線が膨張したペナルティエリア x>0.745, |y|<0.4 を横切るときの頂点）
 CORNER_VERTEX = (0.74, 0.40)
@@ -195,8 +196,14 @@ def diag_summary(bs: list[Bag]) -> str:
     )
 
 
-def figure8_rows(b: Bag, label: str, bag_name: str) -> list[dict]:
-    verts = fe.load_vertices(BENCH_YAML, SCENARIO["figure8"])
+def figure8_rows(
+    b: Bag,
+    label: str,
+    bag_name: str,
+    kind: str = "figure8",
+    yaml_path: Path = BENCH_YAML,
+) -> list[dict]:
+    verts = fe.load_vertices(yaml_path, SCENARIO[kind])
     s = fe.Series(b.t, b.xy, b.v, np.zeros_like(b.v), b.path_ratio)
     lobes = fe.split_lobes(s, verts)[1:]
     rows = []
@@ -300,20 +307,21 @@ def main() -> None:
     groups = [(g[0], Path(p)) for g in args.label for p in g[1:]]
     if not groups:
         ap.error("BAG がありません")
-    ends = load_endpoints(args.kind, args.yaml) if args.kind != "figure8" else None
+    is_f8 = args.kind in ("figure8", "figure8_hd")
+    ends = load_endpoints(args.kind, args.yaml) if not is_f8 else None
     bags: dict[str, list[Bag]] = {}
     legs: list[Leg] = []
     f8: list[dict] = []
     for lab, p in groups:
         b = load_run(p, args.robot_id)
         bags.setdefault(lab, []).append(b)
-        if args.kind == "figure8":
-            f8 += figure8_rows(b, lab, p.name)
+        if is_f8:
+            f8 += figure8_rows(b, lab, p.name, args.kind, args.yaml)
         else:
             ls = analyze_legs(b, ends, args.kind, lab, p.name)
             print(f"{p.name}: {lab} レグ数={len(ls)}", file=sys.stderr)
             legs += ls
-    if args.kind == "figure8":
+    if is_f8:
         print(summarize_f8(f8, bags))
         data = f8
     else:
