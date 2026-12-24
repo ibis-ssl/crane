@@ -32,6 +32,18 @@ void Kick::initialize()
   setParameter("around_interval", 0.15f);
   setParameter("go_around_ball", true);
   setParameter("kicked_speed_threshold", 1.5);
+  // 回り込みを、ボールの横と後方を通る経路で行う。false なら 1 点の目標を毎周期置き直す
+  setParameter("use_path", false);
+  const AroundBallPathConfig path_config;
+  setParameter("path_side_offset", path_config.side_offset);
+  setParameter("path_behind_offset", path_config.behind_offset);
+  setParameter("path_clearance", path_config.clearance);
+  setParameter("path_push_distance", path_config.push_distance);
+  setParameter("path_line_width", path_config.line_width);
+  setParameter("path_lateral_gain", path_config.lateral_gain);
+  setParameter("path_average_speed", path_config.average_speed);
+  setParameter("path_response_delay", path_config.response_delay);
+  setParameter("path_end_speed", 0.42);
   setParameter("enable_pivot_turn", false);
   setParameter("pivot_dribble_power", 0.6);
   setParameter("pivot_omega_limit", 3.0);
@@ -58,6 +70,9 @@ void Kick::initialize()
 
   addStateFunction(static_cast<int>(KickState::AROUND_BALL_AND_KICK), [this]() {
     pivot_turn_entry_time_.reset();
+    if (getParameter<bool>("use_path")) {
+      return goAroundByPath();
+    }
 
     Point ball_vel;
     ball_vel << 0, 0;
@@ -234,6 +249,62 @@ void Kick::initialize()
       return std::chrono::duration<double>(elapsed).count() >
              getParameter<double>("pivot_turn_timeout");
     });
+}
+
+auto Kick::goAroundByPath() -> Status
+{
+  AroundBallPathConfig config;
+  config.side_offset = getParameter<double>("path_side_offset");
+  config.behind_offset = getParameter<double>("path_behind_offset");
+  config.clearance = getParameter<double>("path_clearance");
+  config.push_distance = getParameter<double>("path_push_distance");
+  config.line_width = getParameter<double>("path_line_width");
+  config.lateral_gain = getParameter<double>("path_lateral_gain");
+  config.average_speed = getParameter<double>("path_average_speed");
+  config.response_delay = getParameter<double>("path_response_delay");
+
+  const Point ball_pos = world_model()->ball().pos;
+  const Vector2 kick_vec = computeKickVec();
+  const auto path = planAroundBall(
+    robot()->pose.pos, ball_pos, world_model()->ball().vel, kick_vec, around_side_, config);
+  around_side_ = path.side;
+
+  drawKickDirectionVisualization(ball_pos, kick_vec);
+  visualizer->drawDebugLabel(robot()->pose.pos, "Kick::AROUND_BALL");
+
+  command->disableBallAvoidance();
+  if (path.vertices.size() == 1) command->disableCollisionAvoidance();
+  command->setTargetTheta(getAngle(kick_vec))
+    .setTargetPosition(path.vertices.front())
+    .setTerminalVelocity(getParameter<double>("path_end_speed"));
+  // 2 点目以降は先読み頂点として渡し、角の速度は CM4 の経路追従に決めさせる
+  auto & target = command->getEditableMsg().position_target_mode.front();
+  target.path_valid = false;
+  target.path_vertex_x.clear();
+  target.path_vertex_y.clear();
+  target.path_vertex_tolerance.clear();
+  for (size_t i = 1; i < path.vertices.size(); ++i) {
+    target.path_vertex_x.push_back(static_cast<float>(path.vertices[i].x()));
+    target.path_vertex_y.push_back(static_cast<float>(path.vertices[i].y()));
+  }
+
+  using boost::math::constants::degree;
+  const double threshold = getParameter<double>("angle_threshold_deg") * degree<double>();
+  const bool angle_ok =
+    std::abs(getAngleDiff(getAngle(kick_vec), getAngle(ball_pos - robot()->pose.pos))) < threshold;
+  if (!angle_ok) {
+    command->kickStraight(0.0);
+  } else if (getParameter<bool>("chip_kick")) {
+    kickWithChip();
+  } else {
+    kickStraight();
+  }
+  if (getParameter<bool>("with_dribble")) {
+    command->withDribble(getParameter<double>("dribble_power"));
+  } else {
+    command->withDribble((ball_pos - robot()->pose.pos).norm() < 0.3 ? 0.3 : 0.0);
+  }
+  return Status::RUNNING;
 }
 
 auto Kick::kickWithChip() -> void
