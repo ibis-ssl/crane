@@ -32,6 +32,7 @@
 #include <crane_world_model_publisher/tracker_frame_gate.hpp>
 #include <crane_world_model_publisher/tracker_source_recorder.hpp>
 #include <crane_world_model_publisher/tracker_stale_detector.hpp>
+#include <crane_world_model_publisher/virtual_ball.hpp>
 #include <crane_world_model_publisher/vision_ball_velocity_estimator.hpp>
 #include <deque>
 #include <functional>
@@ -232,6 +233,9 @@ private:
 
   // データ状態
   crane_msgs::msg::BallInfo ball_info_;
+  // 実機試験用の仮想ボール。virtual_ball_enabled のときだけ購読し、実ボールの代わりに配る
+  VirtualBall virtual_ball_;
+  rclcpp::Subscription<crane_msgs::msg::BallInfo>::SharedPtr sub_virtual_ball_;
   std::vector<crane_msgs::msg::RobotInfo> robot_info_[2];  // [our_team, their_team]
   FieldGeometry field_geometry_;
   bool has_vision_updated_;

@@ -1,0 +1,42 @@
+# 仮想ボールへの回り込みの実機試験（8 番機、フィールド 2.29 x 1.63 m）。
+# 起動は scenario_test/run_kick_bench.sh、解析は scenario_test/measure_kick_bench.py。
+# 別の設定を使うときは、環境変数 CRANE_KICK_BENCH_CONFIG にファイルの絶対パスを入れる。
+#
+# trial_sets の角度は度、座標は m。label の角度は、キック線の後方（ボールの、キック方向と反対側）を
+# 0 度としたときの機体の開始位置。robot_deg を省くとボールを向いて始める。
+# x < -0.25 は機体番号が誤認識されやすく、x が大きい側は照明が悪いので、内側に収める。
+
+robot_id: 8
+bounds: [1.02, 0.72]
+
+trial_sets:
+  # 静止したボール（キック方向 +x、開始距離 0.5 m）
+  static:
+    - {label: s_000, ball: [0.35, 0.15], kick_deg: 0, robot: [-0.15, 0.15], duration_sec: 3.0}
+    - {label: s_p90, ball: [0.35, 0.15], kick_deg: 0, robot: [0.35, -0.35], duration_sec: 3.0}
+    - {label: s_180, ball: [0.35, 0.15], kick_deg: 0, robot: [0.85, 0.15], duration_sec: 4.0}
+    - {label: s_m90, ball: [0.35, 0.15], kick_deg: 0, robot: [0.35, 0.65], duration_sec: 3.0}
+
+  # x 方向に往復する 0.2 m/s のボール。c=進行方向へ蹴る、o=逆へ蹴る、l=横へ蹴る
+  move02:
+    - {label: c_180, ball: [0.10, 0.15], ball_velocity: [0.2, 0], kick_deg: 0, robot: [0.60, 0.15], duration_sec: 3.5}
+    - {label: c_m90, ball: [0.80, 0.15], ball_velocity: [-0.2, 0], kick_deg: 180, robot: [0.80, -0.35], duration_sec: 3.5}
+    - {label: o_p90, ball: [0.05, 0.15], ball_velocity: [0.2, 0], kick_deg: 180, robot: [0.05, 0.65], duration_sec: 3.0}
+    - {label: l_180, ball: [0.70, 0.20], ball_velocity: [-0.2, 0], kick_deg: 90, robot: [0.70, 0.65], duration_sec: 3.5}
+
+  move03:
+    - {label: c_180, ball: [0.10, 0.15], ball_velocity: [0.3, 0], kick_deg: 0, robot: [0.60, 0.15], duration_sec: 2.5}
+    - {label: c_m90, ball: [0.80, 0.15], ball_velocity: [-0.3, 0], kick_deg: 180, robot: [0.80, -0.35], duration_sec: 2.5}
+    - {label: o_p90, ball: [0.05, 0.15], ball_velocity: [0.3, 0], kick_deg: 180, robot: [0.05, 0.65], duration_sec: 2.0}
+    - {label: l_180, ball: [0.70, 0.20], ball_velocity: [-0.3, 0], kick_deg: 90, robot: [0.70, 0.65], duration_sec: 2.7}
+
+scenarios:
+  # 最初の動作確認。遅く、1 巡だけ
+  check: {skill: kick_old, trials: static, repeat: 1, max_velocity: 0.5, max_acceleration: 3.0}
+
+  old_static: {skill: kick_old, trials: static, repeat: 5, max_velocity: 2.0, max_acceleration: 4.0}
+  old_move02: {skill: kick_old, trials: move02, repeat: 5, max_velocity: 2.0, max_acceleration: 4.0}
+  old_move03: {skill: kick_old, trials: move03, repeat: 5, max_velocity: 2.0, max_acceleration: 4.0}
+  kick_static: {skill: kick, trials: static, repeat: 5, max_velocity: 2.0, max_acceleration: 4.0}
+  kick_move02: {skill: kick, trials: move02, repeat: 5, max_velocity: 2.0, max_acceleration: 4.0}
+  kick_move03: {skill: kick, trials: move03, repeat: 5, max_velocity: 2.0, max_acceleration: 4.0}

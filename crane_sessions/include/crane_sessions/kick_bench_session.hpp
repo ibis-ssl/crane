@@ -1,0 +1,125 @@
+// Copyright (c) 2026 ibis-ssl
+//
+// Use of this source code is governed by an MIT-style
+// license that can be found in the LICENSE file or at
+// https://opensource.org/licenses/MIT.
+
+#ifndef CRANE_SESSIONS__KICK_BENCH_SESSION_HPP_
+#define CRANE_SESSIONS__KICK_BENCH_SESSION_HPP_
+
+#include <crane_geometry/boost_geometry.hpp>
+#include <crane_msg_wrappers/position_command_wrapper.hpp>
+#include <crane_msg_wrappers/world_model_wrapper.hpp>
+#include <crane_msgs/msg/ball_info.hpp>
+#include <crane_msgs/msg/robot_command.hpp>
+#include <crane_robot_skills/skill_base.hpp>
+#include <crane_sessions/session_base.hpp>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/string.hpp>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "visibility_control.h"
+
+namespace crane
+{
+// 1 試行の条件。角度は rad
+struct KickBenchTrial
+{
+  std::string label;
+  Point ball{0.0, 0.0};
+  Point ball_velocity{0.0, 0.0};
+  double kick_angle = 0.0;  // フィールド座標でのキック方向
+  Point robot{0.0, 0.0};    // 機体の開始位置
+  double robot_theta = 0.0;
+  double duration_sec = 4.0;
+};
+
+struct KickBenchScenario
+{
+  std::string skill;  // "kick" または "kick_old"
+  std::map<std::string, std::variant<double, bool>> params;
+  double max_velocity = 0.5;
+  double max_acceleration = 3.0;
+  int repeat = 1;
+  std::vector<KickBenchTrial> trials;
+};
+
+struct KickBenchConfig
+{
+  uint8_t robot_id = 0;
+  Point bounds{1.02, 0.72};  // 機体の中心がこの範囲（絶対値）を出たら試行を中止する
+  std::map<std::string, KickBenchScenario> scenarios;
+};
+
+// YAML を読む。書式は config/kick_bench.yaml を参照。誤りがあれば例外を投げる
+COMPOSITION_PUBLIC auto loadKickBenchConfig(const std::string & path) -> KickBenchConfig;
+
+// 仮想ボールに対する回り込みを、条件を変えて繰り返す実機試験。
+// ボールは /virtual_ball/state へ送り、world model（launch の virtual_ball:=true）から受け取る。
+// 試行の区切りは /kick_bench/status に JSON で出し、scenario_test/measure_kick_bench.py が読む。
+class KickBenchSession : public SessionBase
+{
+public:
+  enum class Phase { IDLE, MOVE, RUN, REST, FINISHED };
+
+  COMPOSITION_PUBLIC explicit KickBenchSession(
+    WorldModelWrapper::SharedPtr & world_model, rclcpp::Node & node);
+
+  auto getRobotSuitabilityFunc() const
+    -> std::function<double(const std::shared_ptr<RobotInfo> &)> override
+  {
+    return [id = config_.robot_id](const std::shared_ptr<RobotInfo> & robot) {
+      return robot->id == id ? 0.0 : 1000.0;
+    };
+  }
+
+  COMPOSITION_PUBLIC std::pair<Status, std::vector<crane_msgs::msg::RobotCommand>>
+  calculatePositionCommand(const std::vector<RobotIdentifier> & robots) override;
+
+  auto phase() const -> Phase { return phase_; }
+
+private:
+  // 1 回の走行に含める試行を並べ直し、最初の試行から始める
+  auto select(const std::string & name) -> void;
+  auto enter(Phase phase, double now) -> void;
+  auto startSkill() -> bool;
+  auto runSkill(double now) -> crane_msgs::msg::RobotCommand;
+  auto moveToStart() -> crane_msgs::msg::RobotCommand;
+  auto stop() -> crane_msgs::msg::RobotCommand;
+  auto finishTrial(const std::string & result, double now) -> void;
+  auto publishBall(double now) -> void;
+  auto publishStatus(const std::string & event) -> void;
+  auto headingStuck(double heading_error, double now) -> bool;
+  auto trial() const -> const KickBenchTrial & { return scenario_->trials.at(trial_order_); }
+
+  rclcpp::Clock::SharedPtr clock_;
+  rclcpp::Publisher<crane_msgs::msg::BallInfo>::SharedPtr ball_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr scenario_sub_;
+
+  std::string config_path_;
+  KickBenchConfig config_;
+  std::string scenario_name_;
+  std::optional<KickBenchScenario> scenario_;
+  size_t trial_index_ = 0;  // 走行を通した番号
+  size_t trial_order_ = 0;  // scenario_->trials の番号
+  Phase phase_ = Phase::IDLE;
+  double phase_started_at_ = 0.0;
+  std::optional<double> settled_since_;
+  int consecutive_failures_ = 0;
+  int clamped_targets_ = 0;
+  double best_heading_error_ = 0.0;
+  double heading_progress_at_ = 0.0;
+
+  std::shared_ptr<PositionCommandWrapper> command_;
+  std::shared_ptr<skills::SkillInterface> skill_;
+};
+}  // namespace crane
+#endif  // CRANE_SESSIONS__KICK_BENCH_SESSION_HPP_
