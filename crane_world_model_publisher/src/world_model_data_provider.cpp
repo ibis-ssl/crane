@@ -360,10 +360,17 @@ auto WorldModelDataProvider::on_udp_timer() -> void
     try {
       robocup_ssl::TrackerWrapperPacket wrapper_packet;
       if (
-        wrapper_packet.ParseFromString(tracker_packet.data) && wrapper_packet.has_tracked_frame() &&
-        acceptsTracker(wrapper_packet)) {
+        !wrapper_packet.ParseFromString(tracker_packet.data) ||
+        !wrapper_packet.has_tracked_frame()) {
+        continue;
+      }
+      const bool selected = acceptsTracker(wrapper_packet);
+      // 採用しない送信元も、同じ走行で比べられるように記録だけはする
+      if (selected || !wrapper_packet.uuid().empty()) {
         tracker_source_recorder_.record(
-          wrapper_packet, true, toSystemTime(tracker_packet.recv_time));
+          wrapper_packet, selected, toSystemTime(tracker_packet.recv_time));
+      }
+      if (selected) {
         auto tracked_frame_msg = parseTrackedFrameFromWrapper(wrapper_packet);
         latest_tracked_frame = tracked_frame_msg;
         has_tracked_frame_updated_ = true;

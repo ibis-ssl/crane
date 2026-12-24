@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <crane_world_model_publisher/tracker_source_recorder.hpp>
@@ -46,6 +47,20 @@ TEST(TrackerSourceRecorder, KeepsLatestFrameAndCountsReceivedFrames)
   // 名前は最初に届いたものを、配信の周期をまたいで使う
   recorder.record(packet("a", "", 3, 1'766'000'000.2), true, RECEIVED);
   EXPECT_EQ(recorder.take().at(0).source_name, "duck-crane");
+}
+
+TEST(TrackerSourceRecorder, LimitsUnselectedSourcesButAlwaysKeepsTheSelectedOne)
+{
+  crane::TrackerSourceRecorder recorder;
+  for (int i = 0; i < 10; ++i) {
+    recorder.record(packet("other-" + std::to_string(i), "x", 1, 0.0), false, RECEIVED);
+  }
+  recorder.record(packet("selected", "ER-FORCE", 1, 0.0), true, RECEIVED);
+
+  const auto sources = recorder.take();
+  ASSERT_EQ(sources.size(), 5u);
+  EXPECT_EQ(std::ranges::count_if(sources, [](const auto & s) { return s.selected; }), 1);
+  EXPECT_EQ(sources.back().source_name, "ER-FORCE");
 }
 
 TEST(TrackerSourceRecorder, MissingOptionalFieldsBecomeNan)

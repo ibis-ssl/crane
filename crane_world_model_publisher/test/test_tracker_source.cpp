@@ -108,13 +108,19 @@ TEST_P(TrackerSourceTest, AcceptsOnlyTheSelectedFramesOnLoopback)
   EXPECT_FALSE(blue.at(9).available_tracker);
 
   const auto sources = provider.takeTrackerSources();
-  ASSERT_EQ(sources.size(), 1u);
-  EXPECT_TRUE(sources[0].selected);
-  EXPECT_EQ(sources[0].uuid, uuid(expected));
-  EXPECT_EQ(sources[0].frame_number, seq);
-  EXPECT_DOUBLE_EQ(sources[0].frame_timestamp, seq * 0.01);
-  ASSERT_EQ(sources[0].robots.size(), 1u);
-  EXPECT_EQ(sources[0].robots[0].id, 4);
+  ASSERT_GE(sources.size(), 2u);  // 採用しなかった送信元も記録には残る
+  for (const auto & source : sources) {
+    EXPECT_FALSE(source.uuid.empty());
+    if (source.uuid != uuid(expected)) {
+      EXPECT_FALSE(source.selected) << source.uuid;
+      continue;
+    }
+    EXPECT_TRUE(source.selected);
+    EXPECT_EQ(source.frame_number, seq);
+    EXPECT_DOUBLE_EQ(source.frame_timestamp, seq * 0.01);
+    ASSERT_EQ(source.robots.size(), 1u);
+    EXPECT_EQ(source.robots[0].id, 4);
+  }
   EXPECT_TRUE(provider.takeTrackerSources().empty());  // 途絶えた送信元は載せ続けない
 }
 

@@ -8,6 +8,7 @@
 #define CRANE_WORLD_MODEL_PUBLISHER__TRACKER_SOURCE_RECORDER_HPP_
 
 // トラッカーのフレームの送信元・時刻・機体の状態を、記録用のメッセージにまとめる。
+// 採用していない送信元も、同じ走行で比べるために残す。
 // 制御には使わない。world_model は受信処理の時刻だけを持つので、フレームが表す時刻や
 // 送信元は、ここで残さないと bag から分からない。
 
@@ -16,7 +17,9 @@
 #include <algorithm>
 #include <chrono>
 #include <crane_msgs/msg/tracker_source_status.hpp>
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <string>
@@ -36,13 +39,17 @@ public:
   {
     auto it = std::ranges::find(pending_, packet.uuid(), &Status::uuid);
     if (it == pending_.end()) {
+      // 採用していない送信元が次々に現れても、記録とメモリを増やし続けない
+      if (!selected && std::ssize(pending_) >= MAX_UNSELECTED) return;
       it = pending_.emplace(pending_.end());
       it->uuid = packet.uuid();
     }
     // source_name は毎パケット必須ではないので、省略されたら分かっている名前を使う
+    if (names_.size() > MAX_NAMES) names_.clear();
     if (!packet.source_name().empty()) names_[packet.uuid()] = packet.source_name();
     it->source_name = names_[packet.uuid()];
-    it->selected = selected;
+    // 1 周期の間に採用が切り替わったら、採用した側として残す
+    it->selected = it->selected || selected;
     ++it->received_frames;
 
     const auto & frame = packet.tracked_frame();
@@ -75,6 +82,9 @@ public:
   [[nodiscard]] auto take() -> std::vector<Status> { return std::exchange(pending_, {}); }
 
 private:
+  static constexpr std::ptrdiff_t MAX_UNSELECTED = 4;
+  static constexpr std::size_t MAX_NAMES = 16;
+
   std::vector<Status> pending_;
   std::map<std::string, std::string> names_;  // UUID → 名前
 };
