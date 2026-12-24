@@ -19,8 +19,12 @@
 // 比べる相手は、据え置きで上書きする前のトラッカーの位置にすること。据え置いた位置と比べると、
 // 離れた場所で復帰した機体の観測を認められず、据え置きが解けなくなる。
 
+// 時刻は 2 種類を使う。期限と順序は、UDP を受けた単調時計で判定する。ROS 時刻は sim time で
+// 止まったり巻き戻ったりする。機体へ送る観測時刻には、通常時と同じ ROS 時刻（stamp_ns）を使う。
+
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <optional>
 
 namespace crane
@@ -32,7 +36,8 @@ struct TrackedRobotSample
   double theta{0.0};
   double vx{0.0};
   double vy{0.0};
-  int64_t recv_time_ns{0};
+  int64_t recv_time_ns{0};  // UDP を受けた時刻（単調時計）
+  int64_t stamp_ns{0};      // 観測時刻として配る ROS 時刻
 };
 
 class RobotObservationFreshness
@@ -42,31 +47,38 @@ public:
   void onTracked(const TrackedRobotSample & sample)
   {
     tracked_ = sample;
-    // 観測の後に届いた最初の出力を、観測に基づく位置として覚える。以後の出力は、
-    // 次の検出が届くまでは予測とみなす。位置と時刻は必ずこの組で使う
-    if (observed_since_last_good_) {
-      last_good_ = sample;
-      observed_since_last_good_ = false;
+    // 観測の直後に受けた最初の出力を、観測に基づく位置として覚える。以後の出力は、次の検出が
+    // 届くまでは予測とみなす。検出とトラッカーは別々にまとめて処理されるので、処理した順ではなく
+    // 受信時刻で対応を取る。位置と時刻は必ずこの組で使う
+    std::optional<int64_t> matched;
+    for (const int64_t observed : recent_observations_) {
+      const int64_t delay = sample.recv_time_ns - observed;
+      if (delay >= 0 && delay <= MAX_MATCH_DELAY_NS) matched = observed;
     }
+    if (matched && (!last_good_ || last_good_->recv_time_ns < *matched)) last_good_ = sample;
   }
 
   // 同じチーム・ID の生の検出を受け取るたびに呼ぶ。認めた検出なら true
   auto onDetection(double x, double y, int64_t recv_time_ns) -> bool
   {
-    if (!tracked_) return false;
+    // 途絶えたトラッカーの最後の位置とは比べない
+    if (!tracked_ || recv_time_ns - tracked_->recv_time_ns > MAX_TRACKED_AGE_NS) return false;
     const double radius =
       BASE_RADIUS_M + std::hypot(tracked_->vx, tracked_->vy) * TIME_MISMATCH_SEC;
     // 非有限の値は認めない側に倒す
     if (!(std::hypot(x - tracked_->x, y - tracked_->y) <= radius)) return false;
-    last_observation_ns_ = recv_time_ns;
-    observed_since_last_good_ = true;
+    recent_observations_.push_back(recv_time_ns);
+    while (recv_time_ns - recent_observations_.front() > MAX_MATCH_DELAY_NS) {
+      recent_observations_.pop_front();
+    }
     return true;
   }
 
-  // 最後に認めた検出の受信時刻。まだ無ければ nullopt
+  // 最後に認めた検出の受信時刻（単調時計）。まだ無ければ nullopt
   [[nodiscard]] auto lastObservationNs() const -> std::optional<int64_t>
   {
-    return last_observation_ns_;
+    if (recent_observations_.empty()) return std::nullopt;
+    return recent_observations_.back();
   }
 
   // 最後に観測に基づいていた位置。まだ無ければ nullopt
@@ -78,8 +90,8 @@ public:
   // 最後の検出から max_age_sec を超えたか。一度も観測していなければ true
   [[nodiscard]] auto isStale(int64_t now_ns, double max_age_sec) const -> bool
   {
-    if (!last_observation_ns_) return true;
-    return static_cast<double>(now_ns - *last_observation_ns_) * 1e-9 > max_age_sec;
+    const auto observed = lastObservationNs();
+    return !observed || static_cast<double>(now_ns - *observed) * 1e-9 > max_age_sec;
   }
 
 private:
@@ -88,11 +100,14 @@ private:
   static constexpr double BASE_RADIUS_M = 0.15;
   // 検出とトラッカーの出力が表す時刻の差の上限。撮影から受信までと、予測の先読みを見込む
   static constexpr double TIME_MISMATCH_SEC = 0.1;
+  // 検出の後、これより遅く受けた出力は、その検出に基づくとみなさない。Duck の配信周期
+  // （約 16 ms）の 3 回分
+  static constexpr int64_t MAX_MATCH_DELAY_NS = 50'000'000;
+  static constexpr int64_t MAX_TRACKED_AGE_NS = 100'000'000;
 
   std::optional<TrackedRobotSample> tracked_;
   std::optional<TrackedRobotSample> last_good_;
-  std::optional<int64_t> last_observation_ns_;
-  bool observed_since_last_good_{false};
+  std::deque<int64_t> recent_observations_;
 };
 }  // namespace crane
 

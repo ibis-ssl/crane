@@ -462,8 +462,8 @@ private:
     crane_msgs::msg::RobotInfo & robot, const TrackedRobotSample & good,
     const rclcpp::Time & now) const -> void;
   auto updateRobotObservations(
-    const robocup_ssl::SSL_DetectionFrame & detection, const rclcpp::Time & received) -> void;
-  auto toRosTime(std::chrono::steady_clock::time_point steady) const -> rclcpp::Time;
+    const robocup_ssl::SSL_DetectionFrame & detection,
+    std::chrono::steady_clock::time_point received) -> void;
 };
 }  // namespace crane
 

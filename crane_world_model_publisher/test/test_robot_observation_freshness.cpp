@@ -60,6 +60,44 @@ TEST(RobotObservationFreshness, IgnoresMisdetectionFarFromTracker)
   EXPECT_TRUE(freshness.onDetection(0.4, 0.0, MS));
 }
 
+// 検出とトラッカーは別々にまとめて処理される。処理した順ではなく受信時刻で組にする
+TEST(RobotObservationFreshness, MatchesByReceiveTimeNotByProcessingOrder)
+{
+  RobotObservationFreshness freshness;
+  freshness.onTracked(at(0.0, 0));
+  freshness.onDetection(0.0, 0.0, 9 * MS);
+  freshness.onTracked(at(0.01, 4));  // 検出より前に受けていた出力
+  EXPECT_FALSE(freshness.lastGood().has_value());
+  freshness.onTracked(at(0.02, 10));
+  ASSERT_TRUE(freshness.lastGood().has_value());
+  EXPECT_DOUBLE_EQ(freshness.lastGood()->x, 0.02);
+
+  // 次の検出が先に処理されても、その前の検出に対応する出力を取りこぼさない
+  freshness.onDetection(0.03, 0.0, 12 * MS);
+  freshness.onDetection(0.05, 0.0, 19 * MS);
+  freshness.onTracked(at(0.04, 15));
+  EXPECT_DOUBLE_EQ(freshness.lastGood()->x, 0.04);
+}
+
+TEST(RobotObservationFreshness, OutputResumedLongAfterDetectionIsNotGood)
+{
+  RobotObservationFreshness freshness;
+  freshness.onTracked(at(0.0, 0));
+  freshness.onDetection(0.0, 0.0, 5 * MS);
+  freshness.onTracked(at(0.01, 6));
+  freshness.onDetection(0.02, 0.0, 10 * MS);
+  freshness.onTracked(at(2.0, 3000));  // 途絶の後、外挿だけで再開
+  EXPECT_DOUBLE_EQ(freshness.lastGood()->x, 0.01);
+}
+
+TEST(RobotObservationFreshness, DetectionIsNotComparedWithDeadTracker)
+{
+  RobotObservationFreshness freshness;
+  freshness.onTracked(at(0.0, 0));
+  EXPECT_TRUE(freshness.onDetection(0.0, 0.0, 100 * MS));
+  EXPECT_FALSE(freshness.onDetection(0.0, 0.0, 101 * MS));
+}
+
 TEST(RobotObservationFreshness, RecoversAtDistantPlaceOnceTrackerFollows)
 {
   RobotObservationFreshness freshness;
@@ -80,7 +118,7 @@ protected:
   static void SetUpTestSuite() { rclcpp::init(0, nullptr); }
   static void TearDownTestSuite() { rclcpp::shutdown(); }
 
-  void start(double max_age_sec)
+  void start(double max_age_sec, bool use_sim_time = false)
   {
     const auto localhost = boost::asio::ip::address_v4::loopback();
     {
@@ -96,6 +134,7 @@ protected:
        {"tracker_address", "127.0.0.1"},
        {"tracker_port", static_cast<int>(tracker_.port())},
        {"robot_vision_hold_sec", 0.3},
+       {"use_sim_time", use_sim_time},
        {"robot_observation_max_age_sec", max_age_sec}});
     node_ = std::make_unique<rclcpp::Node>("test_observation_hold", options);
     provider_ = std::make_unique<crane::WorldModelDataProvider>(*node_);
@@ -158,7 +197,8 @@ protected:
     }
   }
 
-  const crane_msgs::msg::RobotInfo & robot() { return provider_->getRobotInfo(0).at(3); }
+  // 公開される味方の機体
+  auto robot() { return provider_->getMsg().robot_info_ours.at(3); }
 
   boost::asio::io_context io_;
   udp::socket sender_{io_, udp::endpoint(boost::asio::ip::address_v4::loopback(), 0)};
@@ -191,7 +231,9 @@ TEST_F(ObservationHoldTest, ReturnsToLastObservationThenBecomesUnavailableAndRec
 {
   start(0.05);
   track(1.0);
-  EXPECT_FALSE(robot().available_vision);  // 一度も検出されていない機体は採用しない
+  // 一度も検出されていない機体は採用しない。時刻が残ると受け手が利用可能に戻してしまう
+  EXPECT_FALSE(robot().available_vision);
+  EXPECT_EQ(robot().last_tracker_detection_stamp, builtin_interfaces::msg::Time{});
   detect(1.0);
   track(1.01);
   ASSERT_TRUE(robot().available_vision);
@@ -207,6 +249,7 @@ TEST_F(ObservationHoldTest, ReturnsToLastObservationThenBecomesUnavailableAndRec
   extrapolate(1.13, 300ms);
   EXPECT_FALSE(robot().available_vision);
   EXPECT_FALSE(robot().available_tracker);
+  EXPECT_NEAR(robot().vision.pose.x, 1.01, 1e-6);
 
   track(3.0);  // 離れた場所で再び追跡される
   detect(3.0);
@@ -214,5 +257,31 @@ TEST_F(ObservationHoldTest, ReturnsToLastObservationThenBecomesUnavailableAndRec
   EXPECT_TRUE(robot().available_vision);
   EXPECT_EQ(robot().pose_source, crane_msgs::msg::RobotInfo::POSE_SOURCE_TRACKER);
   EXPECT_NEAR(robot().pose.x, 3.0, 1e-6);
+}
+
+TEST_F(ObservationHoldTest, DeadlineWorksEvenIfTrackerStops)
+{
+  start(0.05);
+  track(1.0);
+  detect(1.0);
+  track(1.01);
+  extrapolate(1.01, 40ms);
+  std::this_thread::sleep_for(60ms);  // 外挿の途中でトラッカーの出力が止まる
+  EXPECT_EQ(robot().pose_source, crane_msgs::msg::RobotInfo::POSE_SOURCE_HELD);
+  EXPECT_NEAR(robot().pose.x, 1.01, 1e-6);
+  std::this_thread::sleep_for(300ms);
+  EXPECT_FALSE(robot().available_vision);
+  EXPECT_NEAR(robot().vision.pose.x, 1.01, 1e-6);
+}
+
+// sim time で /clock がまだ来ていなくても、Vision の処理を止めない
+TEST_F(ObservationHoldTest, UninitializedSimTimeDoesNotStopVisionProcessing)
+{
+  start(0.0, true);
+  ASSERT_EQ(node_->get_clock()->now().nanoseconds(), 0);
+  track(1.0);
+  detect(1.0);
+  EXPECT_EQ(robot().last_observation_stamp, builtin_interfaces::msg::Time{});
+  EXPECT_NEAR(robot().pose.x, 1.0, 1e-6);
 }
 }  // namespace
