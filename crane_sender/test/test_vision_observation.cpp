@@ -27,6 +27,15 @@ auto pose2d(double x, double y, double theta = 0.0) -> geometry_msgs::msg::Pose2
   return pose;
 }
 
+auto command(const geometry_msgs::msg::Pose2D & pose, float theta_offset = 0.0f)
+  -> crane_msgs::msg::RobotCommand
+{
+  crane_msgs::msg::RobotCommand command;
+  command.current_pose = pose;
+  command.field_coordinate_theta_offset = theta_offset;
+  return command;
+}
+
 auto robotInfo(uint8_t source, const geometry_msgs::msg::Pose2D & vision) -> RobotInfo
 {
   RobotInfo robot;
@@ -40,7 +49,7 @@ auto robotInfo(uint8_t source, const geometry_msgs::msg::Pose2D & vision) -> Rob
 TEST(VisionObservation, TrackerPoseKeepsCommandPose)
 {
   const auto robot = robotInfo(RobotInfo::POSE_SOURCE_TRACKER, pose2d(1.5, 2.5, 0.4));
-  EXPECT_EQ(pose2d(1.0, 2.0, 0.3), selectObservation(pose2d(1.0, 2.0, 0.3), robot));
+  EXPECT_EQ(pose2d(1.0, 2.0, 0.3), selectObservation(command(pose2d(1.0, 2.0, 0.3)), robot));
   EXPECT_FALSE(isOdomSubstituted(robot));
 }
 
@@ -50,13 +59,22 @@ TEST(VisionObservation, NonTrackerPoseSendsLastObservationIncludingHeading)
   for (const uint8_t source :
        {RobotInfo::POSE_SOURCE_ODOM_FALLBACK, RobotInfo::POSE_SOURCE_HELD, FUTURE_SOURCE}) {
     const auto robot = robotInfo(source, pose2d(2.0, 0.1, 0.5 + 2.0 * M_PI));
-    const auto sent = selectObservation(pose2d(3.0, 0.0, 1.0), robot);
+    const auto sent = selectObservation(command(pose2d(3.0, 0.0, 1.0)), robot);
     EXPECT_DOUBLE_EQ(2.0, sent.x);
     EXPECT_DOUBLE_EQ(0.1, sent.y);
     EXPECT_NEAR(0.5, sent.theta, 1e-9);
     // 古い観測のまま走り続けてよいのは odom 代用だけ
     EXPECT_EQ(source == RobotInfo::POSE_SOURCE_ODOM_FALLBACK, isOdomSubstituted(robot));
   }
+}
+
+TEST(VisionObservation, ObservationHeadingUsesTheSameOffsetAsTheCommand)
+{
+  // 半面練習モード: 機体が動いていなければ、代用に入っても送る向きは変わらない
+  constexpr double OFFSET = M_PI_2;
+  const auto cmd = command(pose2d(1.0, 0.0, 0.5 + OFFSET), static_cast<float>(OFFSET));
+  const auto robot = robotInfo(RobotInfo::POSE_SOURCE_ODOM_FALLBACK, pose2d(1.0, 0.0, 0.5));
+  EXPECT_NEAR(cmd.current_pose.theta, selectObservation(cmd, robot).theta, 1e-6);
 }
 
 TEST(VisionObservation, IgnoresUnsetOrNonFiniteVision)
@@ -67,7 +85,7 @@ TEST(VisionObservation, IgnoresUnsetOrNonFiniteVision)
     RobotInfo::POSE_SOURCE_ODOM_FALLBACK, pose2d(std::numeric_limits<double>::infinity(), 0.0));
   for (const auto & robot : {unset, broken}) {
     EXPECT_FALSE(isOdomSubstituted(robot));
-    EXPECT_EQ(pose2d(1.0, 1.0), selectObservation(pose2d(1.0, 1.0), robot));
+    EXPECT_EQ(pose2d(1.0, 1.0), selectObservation(command(pose2d(1.0, 1.0)), robot));
   }
 }
 
@@ -134,7 +152,7 @@ TEST(VisionObservation, HeldObservationDoesNotDiverge)
   // 採用する方式: 代用中は最後の正常な観測 (0) と、その時刻からの本当の経過時間を送る。
   const Scheme held = [](const Cycle & c, double good_obs, double good_t) {
     const auto robot = robotInfo(RobotInfo::POSE_SOURCE_ODOM_FALLBACK, pose2d(good_obs, 0.0));
-    return std::pair{selectObservation(pose2d(c.odom, 0.0), robot).x, c.t_send - good_t};
+    return std::pair{selectObservation(command(pose2d(c.odom, 0.0)), robot).x, c.t_send - good_t};
   };
   for (const double v : {0.0, 0.5, 1.0, 2.0}) {
     // 0.3 秒の代用でも、10 秒続けても、誤差は送信遅延分(5 ms × v)で頭打ち。

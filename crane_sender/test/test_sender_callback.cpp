@@ -115,6 +115,7 @@ protected:
   }
 
   static constexpr double VISION_THETA = 0.7;
+  static constexpr double THETA_OFFSET = 0.4;  // 半面練習モードの向きの補正
 
   static RobotCommand command(uint8_t id)
   {
@@ -587,6 +588,7 @@ protected:
     cmd.polar_velocity_target_mode.front().target_velocity_theta = 0.5f;
     cmd.target_theta = 0.2f;
     cmd.current_pose.theta = 1.0;
+    cmd.field_coordinate_theta_offset = THETA_OFFSET;
     cmd.omega_limit = 3.0f;
     cmd.kick_power = 0.5f;
     cmd.dribble_power = 1.0f;
@@ -832,7 +834,7 @@ TEST_F(PadPolarTest, StopsWhenVisionIsStaleUnlessOdomSubstitutes)
   const auto substituted = activate();
   EXPECT_FALSE(substituted.stop_emergency);
   EXPECT_NEAR(0.0f, substituted.vision_global_pos[0], 0.002);
-  EXPECT_NEAR(VISION_THETA, substituted.vision_global_theta, 0.001);
+  EXPECT_NEAR(VISION_THETA + THETA_OFFSET, substituted.vision_global_theta, 0.001);
 
   spinUntil([] { return false; }, 600ms);  // world model の配信ごと止まったら、代用中でも止める
   EXPECT_TRUE(activate().stop_emergency);

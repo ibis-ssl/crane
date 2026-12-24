@@ -18,6 +18,8 @@
 #include <crane_msgs/msg/tracker_source_status.hpp>
 #include <cstdint>
 #include <limits>
+#include <map>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -37,8 +39,9 @@ public:
       it = pending_.emplace(pending_.end());
       it->uuid = packet.uuid();
     }
-    // source_name は毎パケット必須ではないので、省略されたら分かっている名前を残す
-    if (!packet.source_name().empty()) it->source_name = packet.source_name();
+    // source_name は毎パケット必須ではないので、省略されたら分かっている名前を使う
+    if (!packet.source_name().empty()) names_[packet.uuid()] = packet.source_name();
+    it->source_name = names_[packet.uuid()];
     it->selected = selected;
     ++it->received_frames;
 
@@ -73,6 +76,7 @@ public:
 
 private:
   std::vector<Status> pending_;
+  std::map<std::string, std::string> names_;  // UUID → 名前
 };
 }  // namespace crane
 

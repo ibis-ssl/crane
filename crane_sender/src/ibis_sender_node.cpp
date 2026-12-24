@@ -715,8 +715,7 @@ private:
       // 経過時間は観測の時刻から計算しているので、この組で機体側の移動量の加算が整合する。
       const auto * robot = findOurRobot(command.robot_id);
       const auto observation =
-        robot ? vision_observation::selectObservation(command.current_pose, *robot)
-              : command.current_pose;
+        robot ? vision_observation::selectObservation(command, *robot) : command.current_pose;
       packet.vision_global_pos[0] = observation.x;
       packet.vision_global_pos[1] = observation.y;
       packet.vision_global_theta = observation.theta;

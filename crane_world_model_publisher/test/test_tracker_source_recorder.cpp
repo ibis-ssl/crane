@@ -42,6 +42,10 @@ TEST(TrackerSourceRecorder, KeepsLatestFrameAndCountsReceivedFrames)
   EXPECT_EQ(sources[0].received_stamp.nanosec, 250'000'000u);
   EXPECT_NEAR(sources[0].frame_age_ms, 50.0f, 0.01f);
   EXPECT_TRUE(recorder.take().empty());
+
+  // 名前は最初に届いたものを、配信の周期をまたいで使う
+  recorder.record(packet("a", "", 3, 1'766'000'000.2), true, RECEIVED);
+  EXPECT_EQ(recorder.take().at(0).source_name, "duck-crane");
 }
 
 TEST(TrackerSourceRecorder, MissingOptionalFieldsBecomeNan)

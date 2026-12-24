@@ -18,6 +18,7 @@
 // 経過時間は vision.stamp から計算されるので、観測と経過時間の組は常に整合する。
 
 #include <cmath>
+#include <crane_msgs/msg/robot_command.hpp>
 #include <crane_msgs/msg/robot_info.hpp>
 #include <geometry_msgs/msg/pose2_d.hpp>
 #include <numbers>
@@ -43,18 +44,21 @@ inline auto isOdomSubstituted(const crane_msgs::msg::RobotInfo & robot) -> bool
 }
 
 // 機体へ送る観測。pose がトラッカーの値なら指令の current_pose、それ以外は最後の正常な観測。
+// 指令の向きは、半面練習モードで目標の向きと一緒に field_coordinate_theta_offset だけ
+// 回してある。観測の向きも同じだけ回し、目標と同じ座標で送る。
 inline auto selectObservation(
-  const geometry_msgs::msg::Pose2D & command_pose, const crane_msgs::msg::RobotInfo & robot)
+  const crane_msgs::msg::RobotCommand & command, const crane_msgs::msg::RobotInfo & robot)
   -> geometry_msgs::msg::Pose2D
 {
   if (
     robot.pose_source == crane_msgs::msg::RobotInfo::POSE_SOURCE_TRACKER ||
     !hasObservation(robot)) {
-    return command_pose;
+    return command.current_pose;
   }
   auto observation = robot.vision.pose;
   // vision.pose.theta はトラッカーの値のままで、送信形式の範囲（±π）に収まるとは限らない
-  observation.theta = std::remainder(observation.theta, 2.0 * std::numbers::pi);
+  observation.theta = std::remainder(
+    observation.theta + command.field_coordinate_theta_offset, 2.0 * std::numbers::pi);
   return observation;
 }
 }  // namespace crane::vision_observation
