@@ -26,6 +26,25 @@
 namespace crane
 {
 
+namespace
+{
+// steady_clock の受信時刻をシステム時計に直す（処理待ちの時間を差し引く）
+auto toSystemTime(std::chrono::steady_clock::time_point steady)
+  -> std::chrono::system_clock::time_point
+{
+  return std::chrono::system_clock::now() -
+         std::chrono::duration_cast<std::chrono::system_clock::duration>(
+           std::chrono::steady_clock::now() - steady);
+}
+
+auto toSteadyNs(std::chrono::steady_clock::time_point time) -> int64_t
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
+}
+
+auto steadyNowNs() -> int64_t { return toSteadyNs(std::chrono::steady_clock::now()); }
+}  // namespace
+
 WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
 : node(node),
   our_team_color_(TeamColor::BLUE),
@@ -47,9 +66,39 @@ WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
   // Tracker/legacy切替パラメータ
   config_.tracker_address = crane::get_or_declare_parameter(node, "tracker_address", "224.5.23.2");
   config_.tracker_port = crane::get_or_declare_parameter(node, "tracker_port", 10010);
+  crane::get_or_declare_parameter(node, "tracker_source_name", config_.tracker_source_name);
+  crane::get_or_declare_parameter(
+    node, "tracker_source_stale_timeout_sec", tracker_source_stale_timeout_sec_);
   use_udp_detection_ = crane::get_or_declare_parameter(node, "use_udp_detection", false);
   crane::get_or_declare_parameter(node, "feedback_stale_timeout_ms", feedback_stale_timeout_ms_);
   crane::get_or_declare_parameter(node, "robot_vision_hold_sec", robot_vision_hold_sec_);
+  crane::get_or_declare_parameter(
+    node, "robot_observation_max_age_sec", robot_observation_max_age_sec_);
+  crane::get_or_declare_parameter(node, "robot_odom_fallback_sec", robot_odom_fallback_sec_);
+  crane::get_or_declare_parameter(
+    node, "robot_odom_fallback_max_jump_m", robot_odom_fallback_max_jump_m_);
+  crane::get_or_declare_parameter(node, "tracker_stale_frames", tracker_stale_frames_);
+  crane::get_or_declare_parameter(node, "tracker_stale_gap_sec", tracker_stale_gap_sec_);
+  crane::get_or_declare_parameter(node, "tracker_stale_min_speed", tracker_stale_min_speed_);
+  for (auto & detector : tracker_stale_detectors_) {
+    detector.setConfig(
+      TrackerStaleConfig{
+        .stale_frames = tracker_stale_frames_,
+        .stale_gap_sec = tracker_stale_gap_sec_,
+        .min_speed = tracker_stale_min_speed_});
+  }
+
+  const double tracker_max_frame_age_sec =
+    crane::get_or_declare_parameter(node, "tracker_max_frame_age_sec", 0.0);
+  const double tracker_resume_gap_sec =
+    crane::get_or_declare_parameter(node, "tracker_resume_gap_sec", 0.0);
+  const int tracker_resume_hold_frames =
+    crane::get_or_declare_parameter(node, "tracker_resume_hold_frames", 0);
+  tracker_frame_gate_.setConfig(
+    TrackerFrameGateConfig{
+      .max_frame_age_sec = tracker_max_frame_age_sec,
+      .resume_gap_sec = tracker_resume_gap_sec,
+      .resume_hold_frames = tracker_resume_hold_frames});
 
   // Initialize UDP receivers
 
@@ -84,8 +133,8 @@ WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
       }
     });
     RCLCPP_INFO(
-      node.get_logger(), "WorldModelDataProvider Tracker設定: %s:%d",
-      config_.tracker_address.c_str(), config_.tracker_port);
+      node.get_logger(), "WorldModelDataProvider Tracker設定: %s:%d (source_name: %s)",
+      config_.tracker_address.c_str(), config_.tracker_port, config_.tracker_source_name.c_str());
   } catch (const std::exception & ex) {
     reportError("Trackerの初期化に失敗しました: " + std::string(ex.what()));
     RCLCPP_ERROR(node.get_logger(), "Trackerの初期化に失敗しました: %s", ex.what());
@@ -288,6 +337,7 @@ auto WorldModelDataProvider::on_udp_timer() -> void
       robocup_ssl::SSL_WrapperPacket packet;
       if (packet.ParseFromString(vision_packet.data)) {
         if (packet.has_detection()) {
+          updateRobotObservations(packet.detection(), vision_packet.recv_time);
           // Vision ボール生データは常に更新（isBallTrulyLostFromDribblerのクロスリファレンス用）
           if (!packet.detection().balls().empty()) {
             const auto & balls = packet.detection().balls();
@@ -320,12 +370,22 @@ auto WorldModelDataProvider::on_udp_timer() -> void
     try {
       robocup_ssl::TrackerWrapperPacket wrapper_packet;
       if (
-        wrapper_packet.ParseFromString(tracker_packet.data) && wrapper_packet.has_tracked_frame()) {
+        !wrapper_packet.ParseFromString(tracker_packet.data) ||
+        !wrapper_packet.has_tracked_frame()) {
+        continue;
+      }
+      const bool selected = acceptsTracker(wrapper_packet);
+      // 採用しない送信元も、同じ走行で比べられるように記録だけはする
+      if (selected || !wrapper_packet.uuid().empty()) {
+        tracker_source_recorder_.record(
+          wrapper_packet, selected, toSystemTime(tracker_packet.recv_time));
+      }
+      if (selected) {
         auto tracked_frame_msg = parseTrackedFrameFromWrapper(wrapper_packet);
         latest_tracked_frame = tracked_frame_msg;
         has_tracked_frame_updated_ = true;
         last_tracker_recv_time_ = node.get_clock()->now();
-        processTrackedFrame(tracked_frame_msg);
+        processTrackedFrame(tracked_frame_msg, tracker_packet.recv_time);
         last_tracker_udp_recv_steady_ = tracker_packet.recv_time;
         last_tracker_parsed_steady_ = std::chrono::steady_clock::now();
         has_tracker_delay_checkpoint_ = true;
@@ -337,6 +397,46 @@ auto WorldModelDataProvider::on_udp_timer() -> void
 
   // 設定ファイルで初期化済みでも、Vision geometry受信後の更新を反映するため毎周期評価する
   updateGeometryIfNeeded();
+}
+
+auto WorldModelDataProvider::acceptsTracker(const robocup_ssl::TrackerWrapperPacket & packet)
+  -> bool
+{
+  const auto & uuid = packet.uuid();
+  const auto & name = packet.source_name();
+  const auto now = std::chrono::steady_clock::now();
+  if (uuid.empty()) {
+    return false;
+  }
+  // 選択中の送信元が途絶えたら固定を解く。送信元の再起動で UUID が変わっても追従するため。
+  if (
+    active_tracker_source_ && now - last_accepted_tracker_steady_ >
+                                std::chrono::duration<double>(tracker_source_stale_timeout_sec_)) {
+    RCLCPP_WARN(
+      node.get_logger(), "Tracker source %s (UUID: %s) が %.1f 秒途絶えたため、選択し直します",
+      active_tracker_source_->second.c_str(), active_tracker_source_->first.c_str(),
+      tracker_source_stale_timeout_sec_);
+    active_tracker_source_.reset();
+  }
+  if (!active_tracker_source_) {
+    if (config_.tracker_source_name != "*" && name != config_.tracker_source_name) {
+      return false;
+    }
+    active_tracker_source_.emplace(uuid, name);
+    last_accepted_tracker_steady_ = now;
+    RCLCPP_INFO(node.get_logger(), "Tracker source: %s (UUID: %s)", name.c_str(), uuid.c_str());
+    return true;
+  }
+  auto & [selected_uuid, selected_name] = *active_tracker_source_;
+  if (uuid != selected_uuid || (!selected_name.empty() && !name.empty() && name != selected_name)) {
+    return false;
+  }
+  // 公式プロトコルでは UUID が送信元の識別子で、source_name は毎パケット必須ではない。
+  if (selected_name.empty() && !name.empty()) {
+    selected_name = name;
+  }
+  last_accepted_tracker_steady_ = now;
+  return true;
 }
 
 auto WorldModelDataProvider::updateGeometryIfNeeded() -> void
@@ -440,16 +540,39 @@ crane_msgs::msg::WorldModel WorldModelDataProvider::getMsg()
   std::vector<crane_msgs::msg::RobotInfo> team_0_robots;
   std::vector<crane_msgs::msg::RobotInfo> team_1_robots;
 
+  const int our_team_index = (our_team_color_ == TeamColor::BLUE) ? 0 : 1;
   for (int team_idx = 0; team_idx < 2; ++team_idx) {
     auto vision_robots = robot_info_[team_idx];
+    // 観測の期限は、トラッカーの出力が止まっても働くよう、受信時ではなく公開の周期で評価する。
+    // robot_info_ にはトラッカーの出力をそのまま残し、公開する側だけを戻す
+    for (size_t i = 0; i < vision_robots.size(); ++i) {
+      auto & robot = vision_robots[i];
+      const auto & observation = robot_observations_[team_idx].at(i);
+      if (const auto observed = observation.lastObservationNs()) {
+        const int64_t stamp_ns = current_time.nanoseconds() - (steadyNowNs() - *observed);
+        // sim time の開始直後は、観測時刻を ROS 時刻で表せないことがある
+        if (stamp_ns > 0) {
+          robot.last_observation_stamp = rclcpp::Time(stamp_ns, current_time.get_clock_type());
+        }
+      }
+      // 利用不可になった後も戻す。外挿した位置を残すと、odom 代用の起点がずれる
+      if (robot_observation_max_age_sec_ > 0.0 && team_idx == our_team_index) {
+        applyObservationHold(robot, observation, current_time);
+      }
+    }
 
     // robot_feedbackデータを統合
     for (auto & robot : vision_robots) {
       if (auto it = feedback_map.find(robot.id); it != feedback_map.end()) {
         const auto & feedback = *it->second;
+        if (team_idx == our_team_index && robot.id < our_robot_is_4ws_.size()) {
+          our_robot_is_4ws_[robot.id] =
+            feedback.machine_type == crane_msgs::msg::RobotFeedback::MACHINE_TYPE_4WS;
+        }
         const auto feedback_age_ms =
           (current_time - rclcpp::Time(feedback.received_stamp)).seconds() * 1000.0;
         if (feedback_age_ms > static_cast<double>(feedback_stale_timeout_ms_)) {
+          if (team_idx == our_team_index) endOdomFallbackIfActive(robot);
           continue;
         }
 
@@ -494,6 +617,17 @@ crane_msgs::msg::WorldModel WorldModelDataProvider::getMsg()
 
         // visionデータとfeedbackデータを統合
         robot = mergeRobotInfo(robot, feedback_robot);
+
+        // ビジョンが途切れても、4WS は feedback の odom 位置で利用可能のままにする（味方のみ）
+        if (team_idx == our_team_index && robot.id < odom_fallback_state_.size()) {
+          // tracker のパケットが来ない間は processTrackedFrame の保持判定が回らず、
+          // available_vision が古い位置のまま真に残る。odom 代用が有効なときは、
+          // この publish 周期でも保持時間を評価して、代用に進めるようにする。
+          if (robot_odom_fallback_sec_ > 0.0) applyVisionHold(robot, current_time);
+          applyOdomFallback(robot, feedback, feedback_age_ms, current_time);
+        }
+      } else if (team_idx == our_team_index) {
+        endOdomFallbackIfActive(robot);
       }
     }
 
@@ -566,6 +700,118 @@ auto WorldModelDataProvider::setVisualizationCallbacks(
 {
   geometry_visualization_callback_ = geometry_callback;
   referee_visualization_callback_ = referee_callback;
+}
+
+auto WorldModelDataProvider::applyOdomFallback(
+  crane_msgs::msg::RobotInfo & robot, const crane_msgs::msg::RobotFeedback & feedback,
+  double feedback_age_ms, const rclcpp::Time & now) -> void
+{
+  auto & state = odom_fallback_state_[robot.id];
+
+  // ビジョンが保持時間内に更新されている（または復帰した）ときは何もしない。復帰時はログだけ出す。
+  if (robot.available_vision) {
+    if (state.active) {
+      state.active = false;
+      RCLCPP_WARN(
+        node.get_logger(), "ロボット%d: ビジョン復帰。odom 代用の最後の位置からの飛び=%.3f m",
+        robot.id,
+        std::hypot(robot.vision.pose.x - state.last_x, robot.vision.pose.y - state.last_y));
+    }
+    return;
+  }
+
+  RobotOdomFallbackInput input;
+  input.is_4ws = feedback.machine_type == crane_msgs::msg::RobotFeedback::MACHINE_TYPE_4WS;
+  input.vision_age_sec = (now - rclcpp::Time(robot.vision.stamp)).seconds();
+  input.feedback_age_ms = feedback_age_ms;
+  input.feedback_stale_timeout_ms = static_cast<double>(feedback_stale_timeout_ms_);
+  // 代用開始位置の検証用。最後の正常なビジョン位置（外挿の据え置き位置を含む）
+  input.last_good_x = robot.vision.pose.x;
+  input.last_good_y = robot.vision.pose.y;
+  input.fallback_active = state.active;
+  if (feedback.odom.size() >= 2) {
+    input.odom_x = feedback.odom[0];
+    input.odom_y = feedback.odom[1];
+  }
+
+  if (!canUseOdomFallback(input, robot_odom_fallback_sec_, robot_odom_fallback_max_jump_m_)) {
+    if (state.active) {
+      state.active = false;
+      RCLCPP_WARN(
+        node.get_logger(),
+        "ロボット%d: odom 代用を終了（ビジョン途絶 %.3f s、odom 無効または上限超過）", robot.id,
+        input.vision_age_sec);
+    } else if (
+      robot_odom_fallback_max_jump_m_ > 0.0 && input.vision_age_sec >= 0.0 &&
+      input.vision_age_sec <= robot_odom_fallback_sec_ && std::isfinite(input.odom_x) &&
+      std::isfinite(input.odom_y)) {
+      // 検証で拒否された可能性がある（他の理由でも通る）。距離だけ間引いて出す。
+      const double jump =
+        std::hypot(input.odom_x - input.last_good_x, input.odom_y - input.last_good_y);
+      if (!(jump <= robot_odom_fallback_max_jump_m_)) {
+        RCLCPP_WARN_THROTTLE(
+          node.get_logger(), *node.get_clock(), 1000,
+          "ロボット%d: odom(%.3f, %.3f)が最後の正常位置(%.3f, %.3f)から %.3f m 離れている"
+          "（上限 %.2f m）ため、odom 代用を開始しない",
+          robot.id, input.odom_x, input.odom_y, input.last_good_x, input.last_good_y, jump,
+          robot_odom_fallback_max_jump_m_);
+      }
+    }
+    return;
+  }
+
+  // 制御用の位置（pose）だけを odom に置き換える。向きは最後のビジョン値のまま
+  // （feedback の yaw_angle はフィールド座標の向きではない）。
+  // vision.pose / vision.stamp は「最後の正常な観測」のまま残す。sender は Radxa へ
+  // この観測と実際の経過時間を送る。Radxa(AtlasOdometry)は「観測 + 観測後の移動量」を odom として
+  // 返すので、odom を観測として送り返すと移動量が二重に足され、フィードバックの遅れ分だけ
+  // ずれが累積する。観測を固定すれば閉ループにならない。
+  robot.pose.x = input.odom_x;
+  robot.pose.y = input.odom_y;
+  robot.pose_source = crane_msgs::msg::RobotInfo::POSE_SOURCE_ODOM_FALLBACK;
+  if (
+    feedback.odom_speed.size() >= 2 && std::isfinite(feedback.odom_speed[0]) &&
+    std::isfinite(feedback.odom_speed[1])) {
+    robot.velocity.x = feedback.odom_speed[0];
+    robot.velocity.y = feedback.odom_speed[1];
+    robot.velocity_norm = static_cast<float>(std::hypot(robot.velocity.x, robot.velocity.y));
+  }
+  robot.available_vision = true;
+  robot.available_tracker = true;
+
+  if (!state.active) {
+    state.active = true;
+    RCLCPP_WARN(
+      node.get_logger(),
+      "ロボット%d: ビジョン途絶 %.3f s。feedback の odom 位置(%.3f, %.3f)で代用を開始"
+      "（最後の正常位置(%.3f, %.3f)から %.3f m）",
+      robot.id, input.vision_age_sec, input.odom_x, input.odom_y, input.last_good_x,
+      input.last_good_y,
+      std::hypot(input.odom_x - input.last_good_x, input.odom_y - input.last_good_y));
+  }
+  state.last_x = input.odom_x;
+  state.last_y = input.odom_y;
+}
+
+auto WorldModelDataProvider::applyVisionHold(
+  crane_msgs::msg::RobotInfo & robot, const rclcpp::Time & now) const -> void
+{
+  if (!robot.available_vision) return;
+  const double age = (now - rclcpp::Time(robot.vision.stamp)).seconds();
+  if (age < 0.0 || age > robot_vision_hold_sec_) {
+    robot.available_vision = false;
+    robot.available_tracker = false;
+  }
+}
+
+auto WorldModelDataProvider::endOdomFallbackIfActive(const crane_msgs::msg::RobotInfo & robot)
+  -> void
+{
+  if (robot.id >= odom_fallback_state_.size()) return;
+  auto & state = odom_fallback_state_[robot.id];
+  if (!state.active) return;
+  state.active = false;
+  RCLCPP_WARN(node.get_logger(), "ロボット%d: feedback が途絶えたため odom 代用を終了", robot.id);
 }
 
 auto WorldModelDataProvider::mergeRobotInfo(
@@ -868,9 +1114,72 @@ auto WorldModelDataProvider::reportError(const std::string & error_message) -> v
 }
 
 auto WorldModelDataProvider::processTrackedFrame(
-  const robocup_ssl_msgs::msg::TrackedFrame & tracked_frame) -> void
+  const robocup_ssl_msgs::msg::TrackedFrame & tracked_frame,
+  std::chrono::steady_clock::time_point recv_steady) -> void
 {
   auto now = node.get_clock()->now();
+
+  // 遅れて届いた古いフレーム・再開直後のフレームは、フレーム全体を捨てる。
+  // 受信時刻は UDP 受信時の wall clock（ROS 時計は sim time のことがあるため使わない）。
+  TrackerFrameDecision gate_decision;
+  {
+    const auto recv_wall = toSystemTime(recv_steady);
+    TrackerFrameSample sample;
+    sample.has_frame_id = tracked_frame.frame_number != 0 || tracked_frame.timestamp != 0.0;
+    sample.frame_number = tracked_frame.frame_number;
+    sample.frame_timestamp = tracked_frame.timestamp;
+    sample.recv_time_ns =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(recv_wall.time_since_epoch()).count();
+    gate_decision = tracker_frame_gate_.update(sample);
+  }
+  if (gate_decision.has_age && gate_decision.age_sec < -1.0) {
+    RCLCPP_WARN_THROTTLE(
+      node.get_logger(), *node.get_clock(), 5000,
+      "トラッカーのフレーム時刻が受信時刻より %.2f "
+      "秒未来です。送信元との時計のずれを確認してください"
+      "（遅れによる棄却は負の遅れを棄却しない）",
+      -gate_decision.age_sec);
+  }
+  if (gate_decision.reject) {
+    // 棄却: 位置は最後に採用したものを据え置く。stamp が進まないので、下の保持判定で
+    // robot_vision_hold_sec_ を超えれば利用不可になり、odom 代用につながる。
+    // tracker_stale_detectors_ のフレーム番号追跡も更新しない（古いフレームで状態を汚さない）。
+    if (!gate_decision.duplicate) {
+      const int our_idx = (our_team_color_ == TeamColor::BLUE) ? 0 : 1;
+      const auto our_team =
+        (our_idx == 0) ? robocup_ssl_msgs::msg::Team::BLUE : robocup_ssl_msgs::msg::Team::YELLOW;
+      std::string pos_text = "味方なし";
+      for (const auto & r : tracked_frame.robots) {
+        if (r.robot_id.team.value == our_team) {
+          char buf[96];
+          std::snprintf(
+            buf, sizeof(buf), "ロボット%d (%.3f, %.3f)", r.robot_id.id, r.pos.x, r.pos.y);
+          pos_text = buf;
+          break;
+        }
+      }
+      RCLCPP_WARN_THROTTLE(
+        node.get_logger(), *node.get_clock(), 1000,
+        "古いトラッカーフレームを棄却: 理由=%s、フレーム番号 %u、遅れ %.3f s、直前の受信から %.3f "
+        "s、"
+        "ロボット数 %zu、%s",
+        gate_decision.reason == TrackerFrameReject::TOO_OLD ? "遅れ過大" : "再開直後",
+        tracked_frame.frame_number, gate_decision.age_sec, gate_decision.gap_sec,
+        tracked_frame.robots.size(), pos_text.c_str());
+    }
+    integrateBallInfo();  // ボールの検出タイムアウト判定だけは進める
+    for (auto & team_robots : robot_info_) {
+      for (auto & robot : team_robots) {
+        if (!robot.available_vision) continue;
+        const double age = (now - rclcpp::Time(robot.vision.stamp)).seconds();
+        if (age < 0.0 || age > robot_vision_hold_sec_) {
+          robot.available_vision = false;
+          robot.available_tracker = false;
+        }
+      }
+    }
+    return;
+  }
 
   // ボール情報の処理
   if (!tracked_frame.balls.empty()) {
@@ -911,7 +1220,141 @@ auto WorldModelDataProvider::processTrackedFrame(
     auto & robot = robot_info_[team_index][robot_id];
     robot = convertTrackedRobot(tracked_robot);
     robot.vision.stamp = now;
+    if (robot.available_vision) {
+      robot_observations_[team_index][robot_id].onTracked(
+        {.x = robot.pose.x,
+         .y = robot.pose.y,
+         .theta = tracked_robot.orientation,
+         .vx = robot.velocity.x,
+         .vy = robot.velocity.y,
+         .recv_time_ns = toSteadyNs(recv_steady),
+         .stamp_ns = now.nanoseconds()});
+    }
+
+    // 味方 4WS のトラッカー外挿を検知したら、外挿の始まり（最後の正常な位置）に戻し、
+    // 時刻も据え置く。stamp が古いままなので、robot_vision_hold_sec_ を超えれば利用不可になり、
+    // robot_odom_fallback_sec_ > 0 なら odom 代用につながる。
+    const int our_team_index = (our_team_color_ == TeamColor::BLUE) ? 0 : 1;
+    if (
+      (tracker_stale_frames_ > 0 || tracker_stale_gap_sec_ > 0.0) && team_index == our_team_index &&
+      robot_id < our_robot_is_4ws_.size() && our_robot_is_4ws_[robot_id] &&
+      robot.available_vision) {
+      applyTrackerStaleHold(robot, tracked_frame, tracked_robot, now);
+    }
   }
+}
+
+auto WorldModelDataProvider::applyTrackerStaleHold(
+  crane_msgs::msg::RobotInfo & robot, const robocup_ssl_msgs::msg::TrackedFrame & tracked_frame,
+  const robocup_ssl_msgs::msg::TrackedRobot & tracked_robot, const rclcpp::Time & now) -> void
+{
+  auto & detector = tracker_stale_detectors_[robot.id];
+
+  TrackerStaleSample sample;
+  sample.has_frame_id = tracked_frame.frame_number != 0 || tracked_frame.timestamp != 0.0;
+  sample.frame_number = tracked_frame.frame_number;
+  sample.frame_timestamp = tracked_frame.timestamp;
+  sample.recv_time_ns = now.nanoseconds();
+  sample.x = robot.pose.x;
+  sample.y = robot.pose.y;
+  sample.theta = tracked_robot.orientation;
+  sample.vx = robot.velocity.x;
+  sample.vy = robot.velocity.y;
+
+  const auto result = detector.update(sample);
+
+  if (result.event == TrackerStaleEvent::STARTED) {
+    RCLCPP_WARN_THROTTLE(
+      node.get_logger(), *node.get_clock(), 1000,
+      "ロボット%d: トラッカーの外挿を検知（速度 (%.2f, %.2f) m/s、%d フレーム同一、"
+      "フレーム間隔 %.3f s%s）。外挿の始まりの位置(%.3f, %.3f)に戻し、ビジョン時刻を据え置く",
+      robot.id, sample.vx, sample.vy, result.run_length, result.frame_gap_sec,
+      result.gap_extrapolation ? "、間隔型" : "", result.last_good.x, result.last_good.y);
+  } else if (result.event == TrackerStaleEvent::RECOVERED) {
+    RCLCPP_WARN_THROTTLE(
+      node.get_logger(), *node.get_clock(), 1000,
+      "ロボット%d: トラッカーの外挿から復帰（検出が戻った）。位置(%.3f, %.3f)を再び採用", robot.id,
+      sample.x, sample.y);
+  }
+
+  if (!result.stale) return;
+
+  // 外挿された位置・速度・時刻を捨て、外挿の始まりのものに据え置く。
+  const auto & good = result.last_good;
+  holdRobot(
+    robot,
+    {.x = good.x,
+     .y = good.y,
+     .theta = good.theta,
+     .vx = good.vx,
+     .vy = good.vy,
+     .stamp_ns = good.recv_time_ns},
+    now);
+}
+
+auto WorldModelDataProvider::applyObservationHold(
+  crane_msgs::msg::RobotInfo & robot, const RobotObservationFreshness & observation,
+  const rclcpp::Time & now) -> void
+{
+  if (!observation.isStale(steadyNowNs(), robot_observation_max_age_sec_)) return;
+  const auto & good = observation.lastGood();
+  if (robot.available_vision) {
+    RCLCPP_WARN_THROTTLE(
+      node.get_logger(), *node.get_clock(), 1000,
+      "ロボット%d: 生 Vision の検出が %.2f 秒を超えて無いため、トラッカーの位置を採用しない（%s）",
+      robot.id, robot_observation_max_age_sec_,
+      good ? "最後に観測した位置に戻す" : "一度も検出されていない");
+  }
+  if (!good) {
+    robot.available_vision = false;
+    robot.available_tracker = false;
+    // 時刻が新しいままだと、world_model_wrapper がトラッカーの時刻から利用可能に戻してしまう
+    robot.vision.stamp = builtin_interfaces::msg::Time{};
+    robot.last_tracker_detection_stamp = builtin_interfaces::msg::Time{};
+    return;
+  }
+  holdRobot(robot, *good, now);
+}
+
+auto WorldModelDataProvider::holdRobot(
+  crane_msgs::msg::RobotInfo & robot, const TrackedRobotSample & good,
+  const rclcpp::Time & now) const -> void
+{
+  // 位置と時刻は必ず同じ観測の組にする。機体は受け取った位置に経過時間分の移動量を足すので、
+  // 外挿済みの位置に古い時刻を組み合わせると、補償が二重になる。
+  const rclcpp::Time good_stamp(good.stamp_ns, now.get_clock_type());
+  robot.pose.x = good.x;
+  robot.pose.y = good.y;
+  robot.pose.theta = crane::normalizeAngle(good.theta);
+  robot.pose_source = crane_msgs::msg::RobotInfo::POSE_SOURCE_HELD;
+  robot.velocity.x = good.vx;
+  robot.velocity.y = good.vy;
+  robot.velocity_norm = static_cast<float>(std::hypot(good.vx, good.vy));
+  robot.vision.pose.x = good.x;
+  robot.vision.pose.y = good.y;
+  robot.vision.pose.theta = good.theta;
+  robot.vision.stamp = good_stamp;
+  // トラッカーの更新時刻も据え置く。進め続けると world_model_wrapper が available_tracker を
+  // 真のまま保ち、保持時間を超えても利用可能になってしまう。
+  robot.last_tracker_detection_stamp = good_stamp;
+
+  applyVisionHold(robot, now);
+}
+
+auto WorldModelDataProvider::updateRobotObservations(
+  const robocup_ssl::SSL_DetectionFrame & detection, std::chrono::steady_clock::time_point received)
+  -> void
+{
+  const auto update = [&](const auto & robots, Color color) {
+    auto & observations = robot_observations_[static_cast<int>(color)];
+    for (const auto & robot : robots) {
+      if (!robot.has_robot_id() || robot.robot_id() >= observations.size()) continue;
+      observations[robot.robot_id()].onDetection(
+        robot.x() / 1000.0, robot.y() / 1000.0, toSteadyNs(received));
+    }
+  };
+  update(detection.robots_yellow(), Color::YELLOW);
+  update(detection.robots_blue(), Color::BLUE);
 }
 
 auto WorldModelDataProvider::updateTrackerBallState(

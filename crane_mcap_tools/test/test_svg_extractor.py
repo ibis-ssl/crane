@@ -53,7 +53,7 @@ class FakeReader:
 @pytest.fixture
 def bag(monkeypatch):
     """(topic, msg, timestamp_ns) のリストを MCAP の中身として差し込む."""
-    type_lookups = []
+    decoded_topics = []
 
     def install(records, topics=None):
         topics = topics or {SNAP: "snap_type", UPD: "upd_type", "/other": "x"}
@@ -62,13 +62,12 @@ def bag(monkeypatch):
             svg_extractor, "open_sequential_reader", lambda path: reader
         )
 
-        def fake_get_message_type(type_name, cache):
-            type_lookups.append(type_name)
-            return type_name
+        def fake_make_decoders(_, requested_topics):
+            decoded_topics.extend(requested_topics)
+            return {topic: lambda data: data for topic in requested_topics}
 
-        monkeypatch.setattr(svg_extractor, "get_message_type", fake_get_message_type)
-        monkeypatch.setattr(svg_extractor, "deserialize_message", lambda data, t: data)
-        return type_lookups
+        monkeypatch.setattr(svg_extractor, "make_decoders", fake_make_decoders)
+        return decoded_topics
 
     return install
 
@@ -142,7 +141,7 @@ def test_epoch_change_resets_state_before_applying(bag):
 
 
 def test_messages_are_sorted_and_other_topics_ignored(bag):
-    type_lookups = bag(
+    decoded_topics = bag(
         [
             (UPD, update(0, 1, ("a", "append", ["<a2/>"])), 20),
             ("/other", None, 15),
@@ -154,7 +153,7 @@ def test_messages_are_sorted_and_other_topics_ignored(bag):
 
     assert [f.timestamp_ns for f in frames] == [10, 20]
     assert layers_of(frames) == [{"a": ["<a1/>"]}, {"a": ["<a1/>", "<a2/>"]}]
-    assert sorted(type_lookups) == ["snap_type", "upd_type"]
+    assert sorted(decoded_topics) == [SNAP, UPD]
 
 
 def test_time_range_skips_before_start_and_stops_after_end(bag):

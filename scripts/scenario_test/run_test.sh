@@ -55,9 +55,6 @@ else
     MODE_NAME="リモート（イメージ）"
 fi
 
-# ログレコーダーのパス
-LOG_RECORDER="${REPO_ROOT}/ssl-log-recorder"
-
 echo "=== シナリオテストの実行 ==="
 echo "モード: ${MODE_NAME}"
 echo "テスト: ${TEST_NAME}"
@@ -84,13 +81,11 @@ fi
 # shellcheck source=/dev/null
 source "${VENV_DIR}/bin/activate"
 
-# ssl-log-recorderをダウンロード（ログ記録用）
-if [ ! -f "${LOG_RECORDER}" ]; then
-    echo "ssl-log-recorderをダウンロード中..."
-    curl -L https://github.com/RoboCup-SSL/ssl-go-tools/releases/download/v1.5.2/ssl-log-recorder_v1.5.2_linux_amd64 -o "${LOG_RECORDER}"
-    chmod +x "${LOG_RECORDER}"
-    echo "ダウンロード完了"
-fi
+# RCST がホストの録画プロセスを SIGINT で終了し、公式ログをテスト名に改名する。
+RECORDER_DIR="$(mktemp -d "${VENV_DIR}/recorder.XXXXXXXX")"
+LOG_RECORDER="${RECORDER_DIR}/ssl-log-recorder"
+trap 'rm -f -- "$LOG_RECORDER"; rmdir -- "$RECORDER_DIR"' EXIT
+bash "${SCRIPT_DIR}/prepare_recorder.sh" "${LOG_RECORDER}"
 
 # 念のため前回の残存コンテナを停止・削除。
 # cm4-sim が 12400+id を bind したまま残ると今回の構成と衝突する。
@@ -136,7 +131,7 @@ if [ "${USE_LOCAL}" = "1" ]; then
     # 後段の `kill -TERM -<pid>` が存在しないグループを狙って何も落とせない。
     # その結果 ros2 launch の子ノード群が毎回残り、実行を繰り返すと DDS domain 0 の
     # participant index を使い切って world_model_publisher が起動できなくなる。
-    setsid ros2 launch crane_bringup crane.launch.xml sim:=true speak:=false team:=Yellow planner:="${PLANNER}" >/tmp/crane_local.log 2>&1 &
+    CRANE_TRACKER_SOURCE=port setsid ros2 launch crane_bringup crane.launch.xml sim:=true speak:=false team:=Yellow planner:="${PLANNER}" >/tmp/crane_local.log 2>&1 &
     CRANE_PID=$!
     echo "craneプロセスID: ${CRANE_PID}"
 
@@ -153,6 +148,8 @@ echo "=== テストを実行中 ==="
 
 cd "${REPO_ROOT}"
 
+# シナリオの保存・改名対象は公式ログのみ。実機への購読も行わない。
+export SSL_LOG_RECORDER_FEEDBACK_ENABLED=false
 # pytestコマンドの構築（常にログ記録を有効化）
 PYTEST_ARGS=(
     "--vision_port=${VISION_PORT}"

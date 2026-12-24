@@ -444,6 +444,45 @@ TEST(VisibilityGraphTest, ComputeCornerLimitedSpeedSlowsBeforeSharpCorner)
   EXPECT_NEAR(hairpin_at_corner, 0.0, 0.05);
 }
 
+TEST(VisibilityGraphTest, AppendLookaheadVerticesExtendsPathAndLimitsCornerSpeed)
+{
+  const VisibilityGraph graph;
+  const std::vector<Obstacle> no_obstacles;
+
+  // 先読みなし: 経路は変わらない（単一目標の挙動を保つ）
+  std::vector<Point> path{Point(0.0, 0.0), Point(1.0, 0.0)};
+  appendLookaheadVertices(graph, path, {}, no_obstacles, 0.05);
+  EXPECT_EQ(path.size(), 2U);
+
+  // 先読みあり: 目標の後ろへ足す。直線なら制限なし、鋭い角なら目標手前で減速する
+  std::vector<Point> straight{Point(0.0, 0.0), Point(1.0, 0.0)};
+  appendLookaheadVertices(graph, straight, {Point(2.0, 0.0)}, no_obstacles, 0.05);
+  ASSERT_EQ(straight.size(), 3U);
+  EXPECT_NEAR(computeCornerLimitedSpeed(straight, 0.5, 1.2, 1.3, 0.10, 5.0), 5.0, 1e-9);
+
+  std::vector<Point> corner{Point(0.0, 0.0), Point(1.0, 0.0)};
+  appendLookaheadVertices(graph, corner, {Point(0.2, 0.55)}, no_obstacles, 0.05);
+  ASSERT_EQ(corner.size(), 3U);
+  EXPECT_LT(computeCornerLimitedSpeed(corner, 0.5, 1.2, 1.3, 0.10, 5.0), 5.0);
+}
+
+TEST(VisibilityGraphTest, AppendLookaheadVerticesSkipsShortSegmentsAndStopsAtBlockedView)
+{
+  const VisibilityGraph graph;
+  const std::vector<Obstacle> no_obstacles;
+
+  // 5 cm 未満の区間になる点は足さない（経路パケットで無効になるため）
+  std::vector<Point> path{Point(0.0, 0.0), Point(1.0, 0.0)};
+  appendLookaheadVertices(graph, path, {Point(1.02, 0.0), Point(2.0, 0.0)}, no_obstacles, 0.05);
+  ASSERT_EQ(path.size(), 3U);
+  EXPECT_NEAR(path.back().x(), 2.0, 1e-9);
+
+  // 2 頂点に満たない経路には足さない
+  std::vector<Point> single{Point(0.0, 0.0)};
+  appendLookaheadVertices(graph, single, {Point(1.0, 0.0)}, no_obstacles, 0.05);
+  EXPECT_EQ(single.size(), 1U);
+}
+
 TEST(VisibilityGraphTest, GenerationIgnoresProjectionKeptByVisibility)
 {
   // 実機 bag（fast_on1）の頂点列: 機体の真横の射影点 (0.74, y) が頂点 1 に残る
@@ -486,6 +525,14 @@ TEST(VisibilityGraphTest, GenerationAdvancesWhenRealVertexMoves)
   // 本物の頂点は頂点 1 でも射影扱いにしない（フラグなし・機体から遠い）
   EXPECT_EQ(
     generationVertices({Point(0.5, -0.65), Point(0.74, 0.40), Point(1.0, 0.65)}, false).size(), 1U);
+}
+
+TEST(VisibilityGraphTest, DecelerationNeverExceedsWhatMainAllows)
+{
+  EXPECT_DOUBLE_EQ(achievableDeceleration(4.0, 5.0), 4.0);  // 通常値では計画減速度のまま
+  EXPECT_DOUBLE_EQ(achievableDeceleration(4.0, 3.5), 3.5);  // スキルが上限を下げたとき
+  EXPECT_DOUBLE_EQ(achievableDeceleration(4.0, 1.0), 3.0);  // Main は 3.0 未満を 3.0 に置き換える
+  EXPECT_DOUBLE_EQ(achievableDeceleration(1.2, 1.0), 1.2);
 }
 
 TEST(VisibilityGraphTest, ProjectionRemovalCanBreakVisibility)

@@ -19,7 +19,7 @@ services:
   # simulator-cli は 715 バイトしか受けないので、crane の機体別 65 バイト指令は cm4-sim を通す
   # （12400+id → cm4-sim → 12346）。イメージは docker/scenario/docker-compose.yaml と同じ SHA に固定する。
   cm4-sim:
-    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-cb33cccad854efe522dc6496f834dfa8ce8e8b4d}
+    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-ce8fd5b5c3f1c3c265e970e8124ac549813a2c01}
     container_name: match_cm4_sim
     network_mode: host
     entrypoint: ["tini", "--"]
@@ -76,6 +76,10 @@ services:
   crane:
     image: ghcr.io/ibis-ssl/crane:${CRANE_TAG:-match-local}
     container_name: match_crane
+    environment:
+      CRANE_TRACKER_SOURCE: port
+      # rosbag は /root/crane-rosbag/<日付>/rosbag/ に作られる（CI が crane-rosbag を丸ごと回収する）
+      IBIS_LOG_DIR: /root/crane-rosbag
     network_mode: host
     volumes:
       - ./crane-rosbag:/root/crane-rosbag
@@ -108,13 +112,22 @@ services:
     restart: "no"
 
   ssl-log-recorder:
-    image: robocupssl/ssl-log-recorder:latest
+    image: ghcr.io/ibis-ssl/ssl-log-recorder:latest
+    pull_policy: always
     container_name: match_log_recorder
     network_mode: host
     stop_signal: SIGINT
     stop_grace_period: 30s
     volumes:
       - ./ssl-logs:/logs:rw
+      - type: bind
+        source: ../config/ssl-recorder-feedback.sim.json
+        target: /recorder/feedback.json
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      SSL_LOG_RECORDER_FEEDBACK_ENABLED: "${SSL_LOG_RECORDER_FEEDBACK_ENABLED:-true}"
     working_dir: /logs
     command:
       - -referee-address
@@ -124,6 +137,7 @@ services:
       - -vision-tracker-address
       - "224.5.23.2:11010"
       - -vision-legacy-enabled=false
+      - "-feedback-config=/recorder/feedback.json"
     restart: "no"
 
   match-controller:

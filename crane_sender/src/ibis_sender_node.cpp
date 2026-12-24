@@ -28,8 +28,11 @@
 #include <vector>
 
 #include "crane_sender/atlas_pad_polar.hpp"
+#include "crane_sender/atlas_position_control.hpp"
 #include "crane_sender/latency_time.hpp"
 #include "crane_sender/robot_packet.h"
+#include "crane_sender/stale_vision_limit.hpp"
+#include "crane_sender/vision_observation.hpp"
 
 namespace crane
 {
@@ -141,13 +144,21 @@ private:
   // 詳細は crane_sender/atlas_pad_polar.hpp と docs/network.md。
   std::array<bool, CommConfig::AI_CMD_V2_ROBOT_NUM> atlas_pad_polar_enabled_{};
   std::array<atlas_pad_polar::Controller, CommConfig::AI_CMD_V2_ROBOT_NUM> atlas_controllers_{};
+  // 位置指令（mode 4。visibility_graph）を極座標速度へ変換する機体ごとの状態。Atlas には CM4 の
+  // 位置制御が無いので、sender で代わりに行う（atlas_position_control.hpp）
+  std::array<atlas_position_control::Controller, CommConfig::AI_CMD_V2_ROBOT_NUM>
+    atlas_position_controllers_{};
+  // 経路頂点を追従に使うか。false なら基本指令（サブゴール＋終端速度）だけを使う
+  bool atlas_use_path_ = true;
   // PAD_POLAR 経路で送るモード。5 = Mode 5 A1（既定）、3 = Mode 3。
   // A1 の既定値は Orion_CM4 の参照 GUI（host/apps/main_network_gui.py）と同じ。
   int atlas_pad_polar_mode_ = 5;
   double atlas_agility_ = 1.0;           // 機動性 0..1
   double atlas_yaw_priority_ = 0.6;      // 方位優先度 0..1
   int atlas_reversal_speed_mm_s_ = 150;  // 駆動反転許可速度の上限 0..500 mm/s
-  int atlas_lookahead_ms_ = 20;          // 並進方向の先読み 0..80 ms
+  // 最後の正常観測からの経過に応じた速度上限の引き下げ。start_ms が 0 以下で無効（既定）
+  stale_vision_limit::Config stale_vision_{};
+  int atlas_lookahead_ms_ = 20;  // 並進方向の先読み 0..80 ms
 
   struct RobotFeedbackCache
   {
@@ -188,6 +199,13 @@ public:
     crane::get_or_declare_parameter(
       this, "atlas_pad_polar.reversal_speed_mm_s", atlas_reversal_speed_mm_s_);
     crane::get_or_declare_parameter(this, "atlas_pad_polar.lookahead_ms", atlas_lookahead_ms_);
+    crane::get_or_declare_parameter(this, "atlas_pad_polar.use_path", atlas_use_path_);
+    crane::get_or_declare_parameter(
+      this, "atlas_pad_polar.stale_vision_start_ms", stale_vision_.start_ms);
+    crane::get_or_declare_parameter(
+      this, "atlas_pad_polar.stale_vision_full_ms", stale_vision_.full_ms);
+    crane::get_or_declare_parameter(
+      this, "atlas_pad_polar.stale_vision_min_speed", stale_vision_.min_speed);
     if (atlas_pad_polar_mode_ != 3 && atlas_pad_polar_mode_ != 5) {
       RCLCPP_ERROR(
         get_logger(), "atlas_pad_polar.mode=%d は未対応です（3 か 5）。5 を使います",
@@ -238,6 +256,10 @@ public:
     crane::get_or_declare_parameter(this, "position_control.kp", position_control_kp_);
     crane::get_or_declare_parameter(
       this, "position_control.deceleration", position_control_deceleration_);
+    // Atlas の位置制御は sender が閉じる。CM4 の遅延補償を通らず無線の遅れもループに入るので、
+    // 遅延補償と組み合わせて決めた position_control.kp / deceleration は使わない
+    crane::get_or_declare_parameter(this, "atlas_position_control.kp", 2.0);
+    crane::get_or_declare_parameter(this, "atlas_position_control.deceleration", 3.0);
     crane::get_or_declare_parameter(
       this, "position_control.tolerance", position_control_tolerance_);
     crane::get_or_declare_parameter(this, "position_control.ki", position_control_ki_);
@@ -333,12 +355,48 @@ private:
     return static_cast<uint8_t>(std::lround(255.0 * std::clamp(value, 0.0, 1.0)));
   }
 
+  // 位置指令を、CM4 の位置制御と同じ式で極座標速度（フィールド座標）に変換する
+  atlas_position_control::Output computeAtlasPositionVelocity(
+    const crane_msgs::msg::RobotCommand & command, const RobotCommandV2 & packet)
+  {
+    const auto & pm = command.position_target_mode.front();
+    atlas_position_control::Config cfg;
+    cfg.kp = get_parameter("atlas_position_control.kp").as_double();
+    cfg.deceleration = get_parameter("atlas_position_control.deceleration").as_double();
+    cfg.tolerance = get_parameter("position_control.tolerance").as_double();
+    cfg.lateral_acceleration = get_parameter("position_control.lateral_acceleration").as_double();
+    cfg.path_deceleration = get_parameter("position_control.path_deceleration").as_double();
+    cfg.lookahead_distance = get_parameter("position_control.lookahead_distance").as_double();
+    cfg.use_path = atlas_use_path_;
+
+    atlas_position_control::Input in;
+    in.position = {command.current_pose.x, command.current_pose.y};
+    in.target = {pm.target_x, pm.target_y};
+    in.terminal_velocity = {pm.terminal_velocity_x, pm.terminal_velocity_y};
+    in.terminal_speed = pm.speed_limit_at_target;
+    in.linear_velocity_limit = packet.linear_velocity_limit;
+    in.now_s =
+      std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const size_t n = std::min(pm.path_vertex_x.size(), pm.path_vertex_y.size());
+    if (pm.path_valid && n >= 2 && n <= atlas_position_control::MAX_PATH_VERTICES) {
+      in.path.valid = true;
+      in.path.end_speed = pm.path_end_speed;
+      in.path.generation = pm.path_generation;
+      for (size_t i = 0; i < n; ++i) {
+        in.path.vertices.push_back({pm.path_vertex_x[i], pm.path_vertex_y[i]});
+        in.path.tolerances.push_back(
+          i < pm.path_vertex_tolerance.size() ? pm.path_vertex_tolerance[i] : 0.0);
+      }
+    }
+    return atlas_position_controllers_[command.robot_id].compute(in, cfg);
+  }
+
   /**
    * @brief Atlas の PAD_POLAR 経路が有効な機体の指令を、手動操作の形式へ作り替える
    * @return PAD_POLAR 経路で送った（packet を上書きした）とき true
    */
   bool applyAtlasPadPolar(
-    RobotCommandV2 & packet, const crane_msgs::msg::RobotCommand & command, int robot_id,
+    RobotCommandV2 & packet, crane_msgs::msg::RobotCommand & command, int robot_id,
     atlas_pad_polar::Output & out)
   {
     if (!atlas_pad_polar_enabled_[robot_id]) {
@@ -352,25 +410,94 @@ private:
       std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     in.velocity_mode = command.control_mode == RobotCommand::POLAR_VELOCITY_TARGET_MODE &&
                        !command.polar_velocity_target_mode.empty();
-    in.stop_requested = command.stop_flag;
+    // Orion は CM4 と Main が古い Vision で止まるが、PAD_POLAR の指令にはその判定が無い。
+    // トラッカーのパケットが途絶えると available_vision も立ったままなので、経過時間でも止める
+    const bool vision_lost = isVisionLostForAtlas(command, packet);
+    in.stop_requested = command.stop_flag || vision_lost;
+    addOrUpdatePlanningFactor(command, "SenderAtlasVisionLost", vision_lost ? "1" : "0");
     if (in.velocity_mode) {
       in.velocity_r = command.polar_velocity_target_mode.front().target_velocity_r;
       in.velocity_theta = command.polar_velocity_target_mode.front().target_velocity_theta;
+    } else if (
+      command.control_mode == RobotCommand::POSITION_TARGET_MODE &&
+      !command.position_target_mode.empty()) {
+      // visibility_graph の位置指令。CM4 の位置制御に相当する計算をここで行い、速度指令にする
+      const auto pos = computeAtlasPositionVelocity(command, packet);
+      if (pos.valid) {
+        in.velocity_mode = true;
+        in.velocity_r = static_cast<float>(pos.velocity_r);
+        in.velocity_theta = static_cast<float>(pos.velocity_theta);
+      }
+      addOrUpdatePlanningFactor(
+        command, "SenderAtlasPosControl",
+        std::format(
+          "valid={} path={} at_target={} limit={:.2f} remaining={:.3f}", pos.valid ? 1 : 0,
+          pos.used_path ? 1 : 0, pos.at_target ? 1 : 0, pos.speed_limit, pos.remaining));
+    } else {
+      atlas_position_controllers_[robot_id].resetPath();
     }
     in.target_theta = command.target_theta;
     in.linear_velocity_limit = packet.linear_velocity_limit;
+    // 古い位置のまま高速に走らない。stamp が据え置かれる odom 代用中も、経過に応じて落ちる。
+    {
+      const double elapsed_ms = command.elapsed_time_ms_since_last_vision;
+      const double base_limit = in.linear_velocity_limit;
+      const double scale = stale_vision_limit::scale(elapsed_ms, base_limit, stale_vision_);
+      in.linear_velocity_limit = static_cast<float>(base_limit * scale);
+      if (stale_vision_.start_ms > 0.0) {
+        addOrUpdatePlanningFactor(
+          command, "SenderStaleVisionLimit",
+          std::format(
+            "scale={:.3f} limit={:.2f} base={:.2f} elapsed_ms={:.0f}", scale,
+            in.linear_velocity_limit, base_limit, elapsed_ms));
+      }
+    }
     in.acceleration_limit = packet.acceleration_limit;
     in.angular_velocity_limit = packet.angular_velocity_limit;
     in.yaw_valid = packet.is_vision_available;
     in.yaw = command.current_pose.theta;
+    // 停滞（操作中なのに動かない）の検出に使う実測の並進速さ。Vision が無効なら検出しない
+    const float measured_speed = std::hypot(command.current_velocity.x, command.current_velocity.y);
+    in.measured_speed_valid = packet.is_vision_available && std::isfinite(measured_speed);
+    in.measured_speed = measured_speed;
 
     out = atlas_controllers_[robot_id].update(in);
     if (!out.use_pad_polar) {
       return false;  // 4WS と判別できるまでは通常の経路
     }
+    if (out.stall_recovery) {
+      RCLCPP_WARN(
+        get_logger(),
+        "robot_id=%d: Atlas が操作中のまま動かないので、準備（停止付き指令）からやり直します "
+        "(指令 %.2f m/s、実測 %.3f m/s、累計 %u 回)",
+        robot_id, static_cast<double>(in.velocity_r), static_cast<double>(measured_speed),
+        out.stall_count);
+    }
+    // 実際に送る値を bag に残す（方向と目標方位はフィールド座標）。停滞の解析に使う
+    addOrUpdatePlanningFactor(
+      command, "SenderPadPolarWire",
+      std::format(
+        "stop={} r={:.3f} theta={:.3f} target_theta={:.3f} limit={:.2f} acc={:.2f}",
+        out.stop_emergency ? 1 : 0, out.velocity_r, out.velocity_theta, out.target_theta,
+        out.linear_velocity_limit, out.acceleration_limit));
+    addOrUpdatePlanningFactor(
+      command, "SenderPadPolarStall",
+      std::format(
+        "recovered={} count={} detecting_s={:.2f} measured={:.3f} measured_valid={}",
+        out.stall_recovery ? 1 : 0, out.stall_count, out.stall_s, measured_speed,
+        in.measured_speed_valid ? 1 : 0));
 
     // Atlas の Mode 3 / 5 は Vision の有無と独立してフィールド基準を指定する。
     // キック・ドリブルは 0。bit 6・7（経路・連番）は 0。
+    // スキルが出したキック・ドリブル指令は command に残し、パケットには載せない。
+    // 「指令は出たが送っていない」ことを bag で確認できるよう、抑止した値を残す。
+    if (command.kick_power > 0.0f || command.dribble_power > 0.0f || command.chip_enable) {
+      addOrUpdatePlanningFactor(
+        command, "SenderAtlasKickSuppressed",
+        std::format(
+          "kick={:.2f} chip={} dribble={:.2f}", static_cast<double>(command.kick_power),
+          command.chip_enable ? 1 : 0, static_cast<double>(command.dribble_power)));
+    }
     packet.pad_polar = true;
     packet.field_yaw = true;
     packet.stop_emergency = out.stop_emergency;
@@ -539,6 +666,32 @@ private:
     freeifaddrs(interfaces);
   }
 
+  // world model の味方機体。無ければ nullptr
+  const crane_msgs::msg::RobotInfo * findOurRobot(uint8_t robot_id) const
+  {
+    if (!world_model) return nullptr;
+    const auto & robots = world_model->getMsg().robot_info_ours;
+    const auto it = std::ranges::find(robots, robot_id, &crane_msgs::msg::RobotInfo::id);
+    return it == robots.end() ? nullptr : &*it;
+  }
+
+  // Atlas を止めるべきほど Vision が古いか。odom 代用中は、続けてよい期限を world model が管理して
+  // available_vision を落とすので、経過時間では止めない
+  bool isVisionLostForAtlas(
+    const crane_msgs::msg::RobotCommand & command, const RobotCommandV2 & packet)
+  {
+    if (!packet.is_vision_available) return true;
+    if (command.elapsed_time_ms_since_last_vision <= vision_observation::VISION_AGE_LIMIT_MS) {
+      return false;
+    }
+    // world model の配信自体が止まると、代用中の状態のまま残って期限も切れない
+    const auto & wm = world_model->getMsg();
+    const double wm_age_ms = (clock.now() - rclcpp::Time(wm.header.stamp)).nanoseconds() / 1e6;
+    if (wm_age_ms > vision_observation::VISION_AGE_LIMIT_MS) return true;
+    const auto * robot = findOurRobot(command.robot_id);
+    return robot == nullptr || !vision_observation::isOdomSubstituted(*robot);
+  }
+
   RobotCommandV2 createRobotPacket(
     const crane_msgs::msg::RobotCommand & command, int counter,
     const std::vector<uint8_t> & available_ids)
@@ -558,9 +711,16 @@ private:
 
     packet.header = 0x00;
     packet.check_counter = counter;
-    packet.vision_global_pos[0] = command.current_pose.x;
-    packet.vision_global_pos[1] = command.current_pose.y;
-    packet.vision_global_theta = command.current_pose.theta;
+    {
+      // 推定位置が観測でないとき（odom 代用など）は、最後の正常な観測を送る。
+      // 経過時間は観測の時刻から計算しているので、この組で機体側の移動量の加算が整合する。
+      const auto * robot = findOurRobot(command.robot_id);
+      const auto observation =
+        robot ? vision_observation::selectObservation(command, *robot) : command.current_pose;
+      packet.vision_global_pos[0] = observation.x;
+      packet.vision_global_pos[1] = observation.y;
+      packet.vision_global_theta = observation.theta;
+    }
     packet.is_vision_available =
       std::count(available_ids.begin(), available_ids.end(), command.robot_id) == 1;
     packet.target_global_theta = command.target_theta;

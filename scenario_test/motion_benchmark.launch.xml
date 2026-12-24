@@ -4,9 +4,13 @@
 <launch>
   <arg name="planner" default="visibility_graph"/>
   <arg name="max_vel" default="6.0"/>
-  <arg name="planning_deceleration" default="1.2"/>
-  <arg name="planning_acceleration" default="3.0"/>
-  <arg name="config_version" default="2"/>
+  <!-- 以下の既定は crane.launch.xml と同じ値にする（本番の既定を評価するため） -->
+  <arg name="planning_deceleration" default="4.0"/>
+  <arg name="planning_acceleration" default="5.0"/>
+  <arg name="config_version" default="3"/>
+  <arg name="kp" default="12.0"/>
+  <arg name="deceleration" default="6.5"/>
+  <arg name="robot_deceleration" default="5.5"/>
   <arg name="latency_compensation_time" default="0.0"/>
   <arg name="lateral_acceleration" default="1.3"/>
   <arg name="corner_tolerance" default="0.10"/>
@@ -17,6 +21,7 @@
     <param name="planner" value="$(var planner)"/>
     <param name="max_vel" value="$(var max_vel)"/>
     <param name="planning_deceleration" value="$(var planning_deceleration)"/>
+    <param name="rvo2_planning_deceleration" value="$(var planning_deceleration)"/>
     <param name="planning_acceleration" value="$(var planning_acceleration)"/>
     <param name="rvo_radius" value="0.15"/>
     <param name="velocity_damping_gain" value="0.0"/>
@@ -37,18 +42,18 @@
     <param name="latency_ms" value="0.0"/>
     <param name="kick_power_limit_straight" value="1.0"/>
     <param name="kick_power_limit_chip" value="1.0"/>
-    <param name="position_control.kp" value="2.0"/>
+    <param name="position_control.kp" value="$(var kp)"/>
     <param name="position_control.ki" value="0.0"/>
     <param name="position_control.kd" value="0.0"/>
-    <param name="position_control.deceleration" value="3.0"/>
+    <param name="position_control.deceleration" value="$(var deceleration)"/>
     <param name="position_control.tolerance" value="0.01"/>
     <param name="position_control.config_version" value="$(var config_version)"/>
     <param name="position_control.lateral_acceleration" value="$(var lateral_acceleration)"/>
     <param name="position_control.path_deceleration" value="$(var planning_deceleration)"/>
     <param name="position_control.lookahead_distance" value="0.30"/>
     <param name="robot_acceleration.acceleration" value="6.0"/>
-    <param name="robot_acceleration.deceleration_high" value="3.0"/>
-    <param name="robot_acceleration.deceleration_low" value="3.0"/>
+    <param name="robot_acceleration.deceleration_high" value="$(var robot_deceleration)"/>
+    <param name="robot_acceleration.deceleration_low" value="$(var robot_deceleration)"/>
     <param name="robot_acceleration.velocity_threshold" value="1.0"/>
   </node>
 

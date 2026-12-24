@@ -2,7 +2,6 @@
 
 import logging
 from pathlib import Path
-from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -35,12 +34,3 @@ def open_sequential_reader(mcap_path: Path):
     reader = SequentialReader()
     reader.open(storage_options, converter_options)
     return reader
-
-
-def get_message_type(type_name: str, cache: dict[str, Any]) -> Any:
-    """メッセージ型を取得（キャッシュあり）."""
-    if type_name not in cache:
-        from rosidl_runtime_py.utilities import get_message
-
-        cache[type_name] = get_message(type_name)
-    return cache[type_name]

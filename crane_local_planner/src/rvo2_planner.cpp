@@ -76,6 +76,11 @@ RVO2Planner::RVO2Planner(rclcpp::Node & node)
   crane::get_or_declare_parameter(node, "rvo_max_speed", RVO_MAX_SPEED);
 
   crane::get_or_declare_parameter(node, "max_vel", MAX_VEL);
+  crane::get_or_declare_parameter(node, "rvo2_planning_deceleration", RVO2_PLANNING_DECELERATION);
+  RCLCPP_INFO(
+    node.get_logger(),
+    "rvo2 の減速度: %.2f m/s^2 (rvo2_planning_deceleration)。planning_deceleration は使いません",
+    RVO2_PLANNING_DECELERATION);
 
   crane::get_or_declare_parameter(node, "stop_state_max_velocity", STOP_STATE_MAX_VELOCITY);
 
@@ -259,7 +264,7 @@ auto RVO2Planner::computePreferredVelocityStage(
   position_diff << ctx.target_pos.x() - ctx.current_estimated_position.x(),
     ctx.target_pos.y() - ctx.current_estimated_position.y();
 
-  const double max_brk = planning_deceleration;
+  const double max_brk = RVO2_PLANNING_DECELERATION;
   addMaxVelocityFactor(command, "RVO2Planner::max_vel from parameter", MAX_VEL);
   if (isStopSpeedLimited()) {
     addMaxVelocityFactor(command, "RVO2Planner STOP制限", STOP_STATE_MAX_VELOCITY);
@@ -389,7 +394,7 @@ auto RVO2Planner::applyPenaltyAreaBrakingConstraint(
       const double approach = ctx.target_vel.dot(corner_dir);
       if (approach > 0.0) {
         const double effective_dist = std::max(dist_to_corner - BRAKING_SAFETY_MARGIN, 0.0);
-        const double v_max = std::sqrt(2.0 * planning_deceleration * effective_dist);
+        const double v_max = std::sqrt(2.0 * RVO2_PLANNING_DECELERATION * effective_dist);
         if (approach > v_max) {
           ctx.target_vel -= (approach - v_max) * corner_dir;
         }
@@ -400,22 +405,22 @@ auto RVO2Planner::applyPenaltyAreaBrakingConstraint(
 
   if (dx_left > 0.0 && ctx.target_vel.x() > 0.0) {
     const double v_max =
-      std::sqrt(2.0 * planning_deceleration * std::max(dx_left - BRAKING_SAFETY_MARGIN, 0.0));
+      std::sqrt(2.0 * RVO2_PLANNING_DECELERATION * std::max(dx_left - BRAKING_SAFETY_MARGIN, 0.0));
     ctx.target_vel.x() = std::min(ctx.target_vel.x(), v_max);
   }
   if (dx_right > 0.0 && ctx.target_vel.x() < 0.0) {
     const double v_max =
-      std::sqrt(2.0 * planning_deceleration * std::max(dx_right - BRAKING_SAFETY_MARGIN, 0.0));
+      std::sqrt(2.0 * RVO2_PLANNING_DECELERATION * std::max(dx_right - BRAKING_SAFETY_MARGIN, 0.0));
     ctx.target_vel.x() = std::max(ctx.target_vel.x(), -v_max);
   }
   if (dy_below > 0.0 && ctx.target_vel.y() > 0.0) {
     const double v_max =
-      std::sqrt(2.0 * planning_deceleration * std::max(dy_below - BRAKING_SAFETY_MARGIN, 0.0));
+      std::sqrt(2.0 * RVO2_PLANNING_DECELERATION * std::max(dy_below - BRAKING_SAFETY_MARGIN, 0.0));
     ctx.target_vel.y() = std::min(ctx.target_vel.y(), v_max);
   }
   if (dy_above > 0.0 && ctx.target_vel.y() < 0.0) {
     const double v_max =
-      std::sqrt(2.0 * planning_deceleration * std::max(dy_above - BRAKING_SAFETY_MARGIN, 0.0));
+      std::sqrt(2.0 * RVO2_PLANNING_DECELERATION * std::max(dy_above - BRAKING_SAFETY_MARGIN, 0.0));
     ctx.target_vel.y() = std::max(ctx.target_vel.y(), -v_max);
   }
 }

@@ -23,10 +23,38 @@ limitations under the License.
   <!-- チーム/動作モード設定 -->
   <!-- ============================================================ -->
   <arg name="team" default="ibis" description="チーム名"/>
+  <arg name="initial_session" default="HALT" description="起動直後のイベント名（HALT 等）か状況名（ROBOT_TEST 等）。実機の単体試験では ROBOT_TEST にすると、新しい HALT かセッション注入があるまで試合状況に移らない"/>
   <arg name="sim" default="true" description="シミュレータフラグ（true: シミュレーション, false: 実機）"/>
   <arg name="atlas_pad_polar_robot_ids" default="[-1]" description="Atlas(4WS)の手動操作経路（PAD_POLAR・ベンチ試験用）で動かす機体番号の配列。例: [0]。[-1] は無効（空配列は launch から渡せない）。詳細は docs/network.md"/>
   <arg name="enable_path_packets" default="true" description="visibility_graph が経路パケット(PATH_*)を送るか。経路追従の A/B 比較でベースラインを取るとき false"/>
-  <arg name="position_control_config_version" default="2" description="位置制御設定パケットの版(2 か 3)。3 は全機の CM4 が対応してから"/>
+  <arg name="atlas_use_path" default="true" description="Atlas で位置指令の経路頂点を追従に使うか。false なら基本指令（サブゴール＋終端速度）だけ"/>
+  <arg name="atlas_position_control_kp" default="2.0" description="Atlas の位置制御（sender が閉じる）の比例ゲイン [1/s]。CM4 の遅延補償を通らないので position_control_kp とは別に持つ"/>
+  <arg name="atlas_position_control_deceleration" default="3.0" description="Atlas の位置制御の制動の減速度 [m/s^2]。position_control_deceleration とは別に持つ"/>
+  <arg name="position_control_kp" default="12.0" description="CM4 位置制御の比例ゲイン kp [1/s]。8番機の実機で、遅延補償（CM4 の --latency-comp-ms 100）と組み合わせて 2→12 に上げて収束が速くなり行き過ぎないことを確認した（docs/logs/2026-12-20_orion8-latency-compensation-result.md）。遅延補償のない CM4 では行き過ぎるので下げること"/>
+  <arg name="position_control_ki" default="0.0" description="CM4 位置制御の積分ゲイン ki。0 で無効"/>
+  <arg name="position_control_kd" default="0.0" description="CM4 位置制御の微分ゲイン kd。0 で無効"/>
+  <arg name="position_control_deceleration" default="6.5" description="CM4 位置制御の制動エンベロープの減速度 [m/s^2]。Main の減速上限（robot_acceleration.deceleration_high）とは別に管理する"/>
+  <arg name="position_control_tolerance" default="0.01" description="CM4 位置制御の到達許容誤差 [m]"/>
+  <arg name="position_control_config_version" default="3" description="位置制御設定パケットの版(2 か 3)。2 では CM4 の path_deceleration が既定の 1.2 のままになり、planning_deceleration と食い違う。3 に対応していない CM4 は設定を丸ごと拒否する"/>
+  <arg name="robot_vision_hold_sec" default="0.15" description="ビジョンの更新が途切れても、最後の位置で利用可能とみなし続ける秒数"/>
+  <arg name="robot_observation_max_age_sec" default="0.0" description="味方機が生 Vision でこの秒数を超えて検出されないとき、トラッカーの外挿を採用せず、最後に観測した位置と時刻に戻す。そのまま robot_vision_hold_sec を超えると利用不可になる。トラッカーの種類や配信周期に依存しない。目安 0.1。0.0 で無効"/>
+  <arg name="robot_odom_fallback_sec" default="0.0" description="Atlas(4WS) でビジョンが robot_vision_hold_sec を超えて途切れたとき、feedback の odom 位置で利用可能のままにする上限秒数。0.0 で無効"/>
+  <arg name="robot_odom_fallback_max_jump_m" default="0.0" description="odom 代用の開始時に、odom と最後の正常なビジョン位置の距離がこの値 [m] を超えるなら代用しない（odom が壊れている疑い）。目安 0.3〜0.5（最大速度 × 保持時間 0.15 s ≒ 0.4 m）。0.0 で検証なし"/>
+  <arg name="tracker_stale_gap_sec" default="0.0" description="Atlas(4WS) でトラッカーのフレーム時刻が直前の新規フレームからこの秒数以上空いた最初のフレームで、速度が直前フレームと同一なら、検出なしの等速外挿（Duck の 1 フレーム型）とみなして位置を採用しない。目安 0.25。0.0 で無効。tracker_stale_frames とは独立に併用できる"/>
+  <arg name="atlas_pad_polar_stale_vision_start_ms" default="0.0" description="Atlas(PAD_POLAR 経路) で、最後の正常なビジョン観測からの経過がこの値 [ms] を超えたら速度上限を下げ始める。目安 100。0.0 で無効"/>
+  <arg name="atlas_pad_polar_stale_vision_full_ms" default="300.0" description="観測からの経過がこの値 [ms] 以上で、速度上限を atlas_pad_polar_stale_vision_min_speed まで下げる（start との間は線形）"/>
+  <arg name="atlas_pad_polar_stale_vision_min_speed" default="0.3" description="古いビジョンでの速度上限の下限 [m/s]。0 にすると Main の停止要求から待機に落ちるおそれがあるため、緩やかな値にする"/>
+  <arg name="tracker_stale_frames" default="0" description="Atlas(4WS) でトラッカーの速度が同一値のまま続いたフレーム数がこの値以上のとき、トラッカーの等速外挿とみなして位置を採用しない（外挿の始まりの位置とビジョン時刻を据え置く）。0 で無効"/>
+  <arg name="tracker_max_frame_age_sec" default="0.0" description="トラッカーのフレーム時刻（unix 秒）に対して受信が この秒数 より遅れたフレームを、フレーム全体で棄却する（ER-Force の停止後に届く古い位置の対策）。目安 0.3〜0.5。0.0 で無効。別マシンのトラッカーで時計がずれていると誤棄却するため、同一ホストまたは時刻同期した環境で使う"/>
+  <arg name="tracker_resume_gap_sec" default="0.0" description="トラッカーのパケットが直前からこの秒数以上途絶えたら再開とみなし、最初の tracker_resume_hold_frames 個の新規フレームを棄却する。目安 0.5。0.0 で無効"/>
+  <arg name="tracker_resume_hold_frames" default="0" description="トラッカーの再開直後に棄却する新規フレーム数（再開の最初のフレームを含む）。目安 3〜5。0 で無効（tracker_resume_gap_sec と両方が有効なときだけ働く）"/>
+  <arg name="tracker_stale_min_speed" default="0.3" description="トラッカー外挿の検知を適用する最小速度 [m/s]。これ以下（停止中）では速度が同一でも外挿とみなさない"/>
+  <!-- 経路追従の角の扱い。lateral_acceleration は planner の角の速度制限と、version 3 の設定パケット
+       （CM4 の横加速度）の両方へ同じ値を渡す。lookahead_distance は version 3 で CM4 へ送る先読み距離。
+       version 2 のときは CM4 が既定値（1.3 / 0.3）で動くので、これらは planner の計画にだけ効く -->
+  <arg name="lateral_acceleration" default="1.3" description="角の通過速度を決める横加速度 [m/s^2]（planner と version 3 の設定パケット）"/>
+  <arg name="corner_tolerance" default="0.10" description="途中頂点で角を内側に切ってよい距離 [m]"/>
+  <arg name="path_lookahead_distance" default="0.30" description="CM4 が経路上で先読みする距離 [m]（version 3 の設定パケット）"/>
   <arg name="planner" default="rvo2" description="局所経路計画アルゴリズム (rvo2 または visibility_graph)"/>
   <arg name="team_color" default="YELLOW" description="Referee受信前の初期チーム色 (YELLOW または BLUE)"/>
 
@@ -38,21 +66,41 @@ limitations under the License.
   <let name="ibis_unicast_to_robot_ip" value="false" if="$(var sim)"/>
   <let name="vision_port" value="10020" if="$(var sim)"/>
   <let name="referee_port" value="11003" if="$(var sim)"/>
+  <!-- feedback は CM4 への購読 + unicast。sim は cm4_sim が同一ホストで 50100+ID を bind するため
+       crane の受信ポートを 50900+ID にずらし、購読は 127.0.0.1:(12360+ID) へ送る -->
+  <let name="feedback_port_base" value="50900" if="$(var sim)"/>
+  <let name="feedback_subscribe_host" value="127.0.0.1" if="$(var sim)"/>
+  <let name="feedback_subscribe_port_stride" value="1" if="$(var sim)"/>
 
   <!-- sim=false の場合（実機ネットワーク） -->
   <let name="ibis_unicast_to_robot_ip" value="true" unless="$(var sim)"/>
   <let name="vision_port" value="10006" unless="$(var sim)"/>
   <let name="referee_port" value="10003" unless="$(var sim)"/>
+  <let name="feedback_port_base" value="50100" unless="$(var sim)"/>
+  <let name="feedback_subscribe_host" value="" unless="$(var sim)"/>
+  <let name="feedback_subscribe_port_stride" value="0" unless="$(var sim)"/>
+  <!-- referee_port_override > 0 のとき、sim の値に関わらずレフェリーのポートを上書きする。
+       実機で Game Controller がシミュレータ用ポート(11003)に送っている場合などに使う -->
+  <arg name="referee_port_override" default="0" description="レフェリー受信ポートの上書き（0 で無効。例: 実機構成で GC が 11003 に送る場合は 11003）"/>
+  <let name="referee_port" value="$(var referee_port_override)" if="$(eval '$(var referee_port_override) > 0')"/>
 
-  <!-- 共通固定設定 -->
-  <arg name="tracker_port" default="11010" description="Tracker(tracked frame)のUDPポート。実機の環境によって異なる（例: 10010）"/>
+  <!-- 共通設定 -->
+  <arg name="tracker_source" default="$(env CRANE_TRACKER_SOURCE erforce)" description="Crane が使う追跡元。既定は erforce。duck / erforce で名前を指定。port は最初の送信元に固定">
+    <choice value="port"/>
+    <choice value="duck"/>
+    <choice value="erforce"/>
+  </arg>
+  <let name="tracker_source_name" value="*"/>
+  <let name="tracker_source_name" value="duck-crane" if="$(equals $(var tracker_source) duck)"/>
+  <let name="tracker_source_name" value="ER-FORCE" if="$(equals $(var tracker_source) erforce)"/>
+  <arg name="tracker_port" default="11010" description="SSL-Tracker の受信ポート"/>
   <let name="ibis_target_address" value="127.0.0.1"/>
   <let name="ibis_target_port" value="12345"/>
   <!-- cm4_sim の機体別受信ポートの基準（機体 N は 12400 + N） -->
   <let name="ibis_sim_port_base" value="12400"/>
 
   <!-- 使用ポート情報の表示 -->
-  <log message="[crane.launch.xml] sim=$(var sim), team=$(var team), initial_color=$(var team_color) | Ports: Vision=$(var vision_port), Referee=$(var referee_port), Tracker=$(var tracker_port)"/>
+  <log message="[crane.launch.xml] sim=$(var sim), team=$(var team), initial_color=$(var team_color) | Ports: Vision=$(var vision_port), Referee=$(var referee_port), Tracker=$(var tracker_port), tracker_source=$(var tracker_source)"/>
 
   <!-- ============================================================ -->
   <!-- ロボット性能パラメータ -->
@@ -73,16 +121,19 @@ limitations under the License.
   <!-- ============================================================ -->
   <!-- ロボット送信用の加速度パラメータ -->
   <arg name="robot_acceleration.acceleration" default="6.0" description="加速時の加速度 [m/s^2]"/>
-  <arg name="robot_acceleration.deceleration_high" default="3.0" description="減速時・高速域の減速度 [m/s^2]"/>
-  <arg name="robot_acceleration.deceleration_low" default="3.0" description="減速時・低速域の減速度 [m/s^2]"/>
+  <arg name="robot_acceleration.deceleration_high" default="5.5" description="減速時・高速域の減速度 [m/s^2]"/>
+  <arg name="robot_acceleration.deceleration_low" default="5.5" description="減速時・低速域の減速度 [m/s^2]"/>
   <arg name="robot_acceleration.velocity_threshold" default="1.0" description="高速域・低速域のしきい値 [m/s]"/>
 
   <!-- 経路計画用の減速度パラメータ（実行側の90%以下に設定して計画と実行の不一致によるオーバーシュートを防止） -->
-  <arg name="planning_deceleration" default="1.2" description="減速計算用の減速度 [m/s^2]"/>
+  <arg name="planning_deceleration" default="4.0" description="visibility_graph の減速計算と、CM4 の経路追従（version 3 の path_deceleration）に使う減速度 [m/s^2]。rvo2 には効かない"/>
+  <!-- rvo2 は速度指令（mode 3）を送り、CM4 の位置制御と遅延補償を通らない。planning_deceleration の 4.0 は
+       visibility_graph と遅延補償の組み合わせだけで確かめた値なので、rvo2 は別の値にする -->
+  <arg name="rvo2_planning_deceleration" default="1.2" description="rvo2 の減速計算用の減速度 [m/s^2]（目標への制動とペナルティエリア手前の制動）。上げるときは rvo2 の走行で行き過ぎを確かめること"/>
   <!-- 経路計画用の加速度パラメータ（加速フェーズ専用、減速度より高い値を設定可能） -->
   <arg name="use_norm_braking" default="false" description="RVO2の希望速度を、軸ごとでなく距離のノルムで決める（目標付近の方向反転の抑制）"/>
   <arg name="final_approach_gain" default="0.0" description="use_norm_braking 時、目標付近の速さを gain*距離 以下にする係数 [1/s]。0以下で無効"/>
-  <arg name="planning_acceleration" default="3.0" description="加速フェーズの計画用加速度 [m/s^2]"/>
+  <arg name="planning_acceleration" default="5.0" description="加速フェーズの計画用加速度 [m/s^2]"/>
 
   <!-- ============================================================ -->
   <!-- フィールド/試合設定 -->
@@ -95,6 +146,7 @@ limitations under the License.
   <arg name="speak" default="true" description="音声ノードの起動フラグ"/>
   <arg name="commentary" default="false" description="実況システムの起動フラグ"/>
   <arg name="record" default="true" description="rosbag記録フラグ"/>
+  <arg name="log_dir" default="$(env IBIS_LOG_DIR $(env HOME)/ibis_logs)" description="録画の保存先。この下の &lt;日本時間の日付&gt;/rosbag/ に bag を作る（環境変数 IBIS_LOG_DIR でも指定できる）"/>
   <arg name="emplace_robot_voice_announcement" default="true" description="ロボット退場時の音声アナウンス（true: 音声, false: ビープ音）"/>
   <arg name="ball_physics_config_path" default="erforce_ball_physics.yaml" description="ボール物理パラメータ設定ファイル名（configフォルダ内）"/>
   <arg name="field_geometry" default="B" description="フィールドジオメトリ設定: A (Division A), B (Division B), vision (Visionから取得)"/>
@@ -108,7 +160,7 @@ limitations under the License.
   <!-- コアシステム -->
   <!-- ============================================================ -->
   <node pkg="crane_session_coordinator" exec="crane_session_coordinator_node" output="screen">
-    <param name="initial_session" value="HALT"/>
+    <param name="initial_session" value="$(var initial_session)"/>
     <param name="event_config_file_name" value="normal.yaml"/>
     <param name="slack.robot_max_acceleration" value="$(var slack.robot_max_acceleration)"/>
     <param name="slack.robot_max_velocity" value="$(var slack.robot_max_velocity)"/>
@@ -128,8 +180,11 @@ limitations under the License.
     <node pkg="crane_local_planner" exec="crane_local_planner_node" output="screen">
       <param name="planner" value="$(var planner)"/>
       <param name="visibility_graph.enable_path_packets" value="$(var enable_path_packets)"/>
+      <param name="visibility_graph.lateral_acceleration" value="$(var lateral_acceleration)"/>
+      <param name="visibility_graph.corner_tolerance" value="$(var corner_tolerance)"/>
       <param name="max_vel" value="$(var max_vel)"/>
       <param name="planning_deceleration" value="$(var planning_deceleration)"/>
+      <param name="rvo2_planning_deceleration" value="$(var rvo2_planning_deceleration)"/>
       <param name="planning_acceleration" value="$(var planning_acceleration)"/>
       <param name="use_norm_braking" value="$(var use_norm_braking)"/>
       <param name="final_approach_gain" value="$(var final_approach_gain)"/>
@@ -146,8 +201,11 @@ limitations under the License.
     <node pkg="crane_local_planner" exec="crane_local_planner_node" output="screen">
       <param name="planner" value="$(var planner)"/>
       <param name="visibility_graph.enable_path_packets" value="$(var enable_path_packets)"/>
+      <param name="visibility_graph.lateral_acceleration" value="$(var lateral_acceleration)"/>
+      <param name="visibility_graph.corner_tolerance" value="$(var corner_tolerance)"/>
       <param name="max_vel" value="$(var max_vel)"/>
       <param name="planning_deceleration" value="$(var planning_deceleration)"/>
+      <param name="rvo2_planning_deceleration" value="$(var rvo2_planning_deceleration)"/>
       <param name="planning_acceleration" value="$(var planning_acceleration)"/>
       <param name="use_norm_braking" value="$(var use_norm_braking)"/>
       <param name="final_approach_gain" value="$(var final_approach_gain)"/>
@@ -178,18 +236,26 @@ limitations under the License.
     <param name="latency_ms" value="$(var sender_latency_ms)"/>
     <param name="kick_power_limit_straight" value="$(var sender_kick_power_limit_straight)"/>
     <param name="kick_power_limit_chip" value="1.0"/>
-    <param name="position_control.kp" value="2.0"/>
+    <param name="atlas_pad_polar.use_path" value="$(var atlas_use_path)"/>
+    <param name="atlas_pad_polar.stale_vision_start_ms" value="$(var atlas_pad_polar_stale_vision_start_ms)"/>
+    <param name="atlas_pad_polar.stale_vision_full_ms" value="$(var atlas_pad_polar_stale_vision_full_ms)"/>
+    <param name="atlas_pad_polar.stale_vision_min_speed" value="$(var atlas_pad_polar_stale_vision_min_speed)"/>
+    <param name="atlas_position_control.kp" value="$(var atlas_position_control_kp)"/>
+    <param name="atlas_position_control.deceleration" value="$(var atlas_position_control_deceleration)"/>
+    <param name="position_control.kp" value="$(var position_control_kp)"/>
     <!-- CM4 側 PID の積分・微分ゲイン。0 = P 制御（従来の挙動）。
          現地では ros2 param set /ibis_sender position_control.ki <値> で
          再起動せずに変えられる。 -->
-    <param name="position_control.ki" value="0.0"/>
-    <param name="position_control.kd" value="0.0"/>
-    <param name="position_control.deceleration" value="$(var robot_acceleration.deceleration_high)"/>
-    <param name="position_control.tolerance" value="0.01"/>
+    <param name="position_control.ki" value="$(var position_control_ki)"/>
+    <param name="position_control.kd" value="$(var position_control_kd)"/>
+    <param name="position_control.deceleration" value="$(var position_control_deceleration)"/>
+    <param name="position_control.tolerance" value="$(var position_control_tolerance)"/>
     <!-- version 3 の追加項目。config_version を 3 にするのは、全機の CM4 と cm4-sim（CM4_SIM_TAG）が version 3 に対応してから。
          path_deceleration は crane の計画減速度と同じ値を送る（deceleration とは別に管理する） -->
     <param name="position_control.config_version" value="$(var position_control_config_version)"/>
     <param name="position_control.path_deceleration" value="$(var planning_deceleration)"/>
+    <param name="position_control.lateral_acceleration" value="$(var lateral_acceleration)"/>
+    <param name="position_control.lookahead_distance" value="$(var path_lookahead_distance)"/>
     <param name="robot_acceleration.acceleration" value="$(var robot_acceleration.acceleration)"/>
     <param name="robot_acceleration.deceleration_high" value="$(var robot_acceleration.deceleration_high)"/>
     <param name="robot_acceleration.deceleration_low" value="$(var robot_acceleration.deceleration_low)"/>
@@ -214,6 +280,9 @@ limitations under the License.
 
   <node pkg="crane_robot_receiver" exec="robot_receiver_node" output="screen" respawn="true">
     <param name="max_robot_id" value="11"/>
+    <param name="port_base" value="$(var feedback_port_base)"/>
+    <param name="subscribe_host" value="$(var feedback_subscribe_host)"/>
+    <param name="subscribe_port_stride" value="$(var feedback_subscribe_port_stride)"/>
   </node>
 
   <!-- Webデバッガー（ブラウザ http://localhost:8090 でアクセス可能） -->
@@ -230,6 +299,7 @@ limitations under the License.
     <param name="vision_port" value="$(var vision_port)"/>
     <param name="tracker_address" value="224.5.23.2"/>
     <param name="tracker_port" value="$(var tracker_port)"/>
+    <param name="tracker_source_name" value="$(var tracker_source_name)" type="str"/>
     <param name="is_emplace_positive_side" value="$(var is_emplace_positive_side)"/>
     <param name="slack.robot_max_acceleration" value="$(var slack.robot_max_acceleration)"/>
     <param name="slack.robot_max_velocity" value="$(var slack.robot_max_velocity)"/>
@@ -239,11 +309,22 @@ limitations under the License.
     <param name="slack.distance_horizon" value="$(var slack.distance_horizon)"/>
     <param name="slack.velocity_epsilon" value="$(var slack.velocity_epsilon)"/>
     <param name="field_geometry_config_path" value="$(var field_geometry_config_path)"/>
+    <param name="robot_vision_hold_sec" value="$(var robot_vision_hold_sec)"/>
+    <param name="robot_observation_max_age_sec" value="$(var robot_observation_max_age_sec)"/>
+    <param name="robot_odom_fallback_sec" value="$(var robot_odom_fallback_sec)"/>
+    <param name="robot_odom_fallback_max_jump_m" value="$(var robot_odom_fallback_max_jump_m)"/>
+    <param name="tracker_stale_frames" value="$(var tracker_stale_frames)"/>
+    <param name="tracker_stale_gap_sec" value="$(var tracker_stale_gap_sec)"/>
+    <param name="tracker_stale_min_speed" value="$(var tracker_stale_min_speed)"/>
+    <param name="tracker_max_frame_age_sec" value="$(var tracker_max_frame_age_sec)"/>
+    <param name="tracker_resume_gap_sec" value="$(var tracker_resume_gap_sec)"/>
+    <param name="tracker_resume_hold_frames" value="$(var tracker_resume_hold_frames)"/>
   </node>
 
   <!-- プレイ選択（試合状況に応じた戦略切り替え） -->
   <node pkg="crane_play_switcher" exec="play_switcher_node" output="screen">
     <param name="team_name" value="$(var team)"/>
+    <param name="initial_session" value="$(var initial_session)"/>
   </node>
 
   <!-- ============================================================ -->
@@ -278,10 +359,11 @@ limitations under the License.
 
   <!-- ROSバッグ記録（条件付き起動） -->
   <!-- 記録対象トピックを選択的に指定し、zstd圧縮を有効化（容量削減: 4.9GiB → 推定0.5〜1.0GiB） -->
-  <!-- 除外: /diagnostics（/diagnostics_aggで代替）, **/process_time, /parameter_events, /events/write_split -->
+  <!-- 除外: /diagnostics（/diagnostics_aggで代替）, **/process_time, /events/write_split -->
+  <!-- 圧縮はメッセージ単位（異常終了しても bag を読めるようにするため。終了時にまとめて圧縮する file 方式は途中で落ちると読めない） -->
   <group if="$(var record)">
     <executable
-      cmd="ros2 bag record -s mcap --compression-mode file --compression-format zstd --log-level fatal --topics /world_model /control_targets /robot_commands /game_analysis /robot_feedback /referee /play_situation /robot_select_results /game_event /kick_prediction_traces /rosout /aggregated_svgs /diagnostics_agg /ping /visualizer_svgs /position_control_config /sent_robot_commands /cm4_diagnostics"
+      cmd="ros2 bag record -s mcap --compression-mode message --compression-format zstd --log-level fatal -o $(var log_dir)/$(eval &quot;__import__('datetime').datetime.now(__import__('zoneinfo').ZoneInfo('Asia/Tokyo')).strftime('%Y-%m-%d/rosbag/rosbag2_%Y_%m_%d-%H_%M_%S')&quot;) --topics /parameter_events /human_annotations /latency_estimation /practice_mode /world_model /control_targets /robot_commands /game_analysis /robot_feedback /referee /play_situation /robot_select_results /game_event /kick_prediction_traces /rosout /aggregated_svgs /diagnostics_agg /ping /visualizer_svgs /position_control_config /sent_robot_commands /cm4_diagnostics /robot_status /tracker_sources"
     />
   </group>
 

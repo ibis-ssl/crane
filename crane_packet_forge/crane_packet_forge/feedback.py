@@ -4,12 +4,15 @@
 # license that can be found in the LICENSE file or at
 # https://opensource.org/licenses/MIT.
 
-"""128 バイトのロボットフィードバックを multicast で受ける。
+"""128 バイトのロボットフィードバックを購読 unicast で受ける。
 
-crane_robot_receiver と同じ 224.5.20.(100+id):(50100+id) を購読する。
-unicast の 127.0.0.1:50100+id を bind してはいけない。SO_REUSEPORT の 4-tuple
-ハッシュで cm4-sim とパケットを奪い合い、「位置制御が効かない」ように見える
-(docs/network.md)。multicast なら再配信を横から見るだけで済む。
+feedback は multicast をやめ、CM4 の購読ポート（既定 192.168.20.(100+id):12360）へ
+購読パケット(6B)を送った相手の送信元 ip:port へ unicast で届く
+(specs/common/feedback_subscription.md)。このツールは外部ツールとして自分専用の
+ソケットで購読し、crane_robot_receiver とは独立に受ける。購読は TTL 5 秒のリースで、
+1 秒ごとに更新する。止めれば CM4 側が自動で配信をやめる。
+127.0.0.1:50100+id（CM4 内の位置制御用 loopback）を bind してはいけない。
+cm4-sim とパケットを奪い合い、「位置制御が効かない」ように見える。
 """
 
 from __future__ import annotations
@@ -60,20 +63,28 @@ def multicast_endpoint(robot_id: int) -> tuple[str, int]:
     )
 
 
-def open_multicast_socket(
-    group: str, port: int, interface_ip: str | None = None
-) -> socket.socket:
+SUBSCRIBE_PORT = 12360
+SUBSCRIBE_TTL_S = 5
+SUBSCRIBE_RENEW_S = 1.0
+CM4_IP_BASE = "192.168.20"
+
+
+def build_subscribe_packet(ttl_s: int = SUBSCRIBE_TTL_S) -> bytes:
+    """購読パケット(6B)。ttl_s=0 は解除。"""
+    if not 0 <= ttl_s <= 60:
+        raise ValueError("ttl_s must be 0..60")
+    body = bytes((1, ttl_s, 0))
+    return b"\xab\x5b" + bytes((crc8(body),)) + body
+
+
+def subscribe_endpoint(robot_id: int) -> tuple[str, int]:
+    return f"{CM4_IP_BASE}.{robot_id + L.IP_OCTET_OFFSET}", SUBSCRIBE_PORT
+
+
+def open_feedback_socket(interface_ip: str | None = None) -> socket.socket:
+    """購読 unicast の受信ソケット。同じソケットから購読を送るので送信元ポートが返送先になる。"""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("", port))
-    iface = (
-        socket.inet_aton(interface_ip)
-        if interface_ip
-        else struct.pack("=I", socket.INADDR_ANY)
-    )
-    sock.setsockopt(
-        socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton(group) + iface
-    )
+    sock.bind((interface_ip or "", 0))
     sock.settimeout(0.5)
     return sock
 
@@ -235,8 +246,8 @@ class WatchStats:
 class FeedbackWatcher:
     """1 機体ぶんのフィードバックを購読する背景スレッド。
 
-    無音・復帰・リセット直後を検出して on_event へ渡す。crane_robot_receiver が
-    同じ group を購読していても multicast なので競合しない。
+    無音・復帰・リセット直後を検出して on_event へ渡す。購読は専用ソケットで
+    行うので、crane_robot_receiver の購読とは競合しない。
     """
 
     SILENCE_S = 1.5
@@ -249,7 +260,8 @@ class FeedbackWatcher:
         on_event: Callable[[str, str, dict], None] | None = None,
     ) -> None:
         self.robot_id = robot_id
-        self.group, self.port = multicast_endpoint(robot_id)
+        self.cm4_host, self.cm4_port = subscribe_endpoint(robot_id)
+        self.port = 0  # 受信ポート（start() 後に確定）
         self._interface_ip = interface_ip
         self._on_event = on_event or (lambda kind, message, fields: None)
         self.stats = WatchStats()
@@ -258,29 +270,51 @@ class FeedbackWatcher:
         self._sock: socket.socket | None = None
 
     def start(self) -> None:
-        self._sock = open_multicast_socket(self.group, self.port, self._interface_ip)
+        self._sock = open_feedback_socket(self._interface_ip)
+        self.port = self._sock.getsockname()[1]
+        self._subscribe()
         self._thread = threading.Thread(
             target=self._run, name=f"feedback-{self.robot_id}", daemon=True
         )
         self._thread.start()
         self._on_event(
             "WATCH_START",
-            f"robot {self.robot_id}: {self.group}:{self.port} を購読",
-            {"robot_id": self.robot_id, "group": self.group, "port": self.port},
+            f"robot {self.robot_id}: {self.cm4_host}:{self.cm4_port} を購読（受信 UDP {self.port}）",
+            {
+                "robot_id": self.robot_id,
+                "cm4_host": self.cm4_host,
+                "cm4_port": self.cm4_port,
+                "port": self.port,
+            },
         )
+
+    def _subscribe(self, ttl_s: int = SUBSCRIBE_TTL_S) -> None:
+        if self._sock is None:
+            return
+        try:
+            self._sock.sendto(
+                build_subscribe_packet(ttl_s), (self.cm4_host, self.cm4_port)
+            )
+        except OSError:
+            pass  # 経路が無い間は次の更新で再試行する
 
     def stop(self) -> None:
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=2.0)
         if self._sock:
+            self._subscribe(0)  # 解除
             self._sock.close()
             self._sock = None
 
     def _run(self) -> None:
         assert self._sock is not None
         last_rate_report = time.time()
+        next_renew = time.time() + SUBSCRIBE_RENEW_S
         while not self._stop.is_set():
+            if time.time() >= next_renew:
+                self._subscribe()
+                next_renew = time.time() + SUBSCRIBE_RENEW_S
             try:
                 data, _addr = self._sock.recvfrom(2048)
             except TimeoutError:

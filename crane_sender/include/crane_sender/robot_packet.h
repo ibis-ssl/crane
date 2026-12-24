@@ -140,8 +140,10 @@ typedef struct
   bool enable_chip;
   bool stop_emergency;
   // Atlas（4WS）のネットワーク手動操作（FLAGS bit 5、specs common/control_packet.md
-  // 「Atlasの極座標手動操作」）。Mode 3 / 5 のときだけ true にする。Orion と通常の AI 走行では false。
-  // true の指令では is_vision_available / field_yaw / stop_emergency 以外のフラグ、キック、ドリブルを使わない。
+  // 「Atlasの極座標手動操作」）。Mode 3 / 5 のときだけ true にする。
+  // Orion と通常の AI 走行では false。
+  // true の指令では is_vision_available / field_yaw / stop_emergency 以外のフラグ、
+  // キック、ドリブルを使わない。
   bool pad_polar;
   bool field_yaw = false;  // Atlas の PAD_POLAR 専用。方向と目標方位がフィールド基準。
   float acceleration_limit;

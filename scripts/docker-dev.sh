@@ -1,13 +1,14 @@
 #!/bin/bash
 # Docker開発環境の起動スクリプト
 # Usage:
-#   ./scripts/docker-dev.sh [sim|real] [--minimal] [--robot-manager|--no-debug] [docker-compose-args...]
+#   ./scripts/docker-dev.sh [sim|real] [--minimal | --manual-tracker] [--robot-manager|--no-debug] [docker-compose-args...]
 #
 # Examples:
 #   ./scripts/docker-dev.sh                     # sim環境(ER-Force)
 #   ./scripts/docker-dev.sh --minimal           # 最小構成(シミュレータ + GCのみ)
 #   ./scripts/docker-dev.sh -d                  # sim環境(バックグラウンド)
 #   ./scripts/docker-dev.sh --robot-manager     # robot-managerあり(sim環境)
+#   ./scripts/docker-dev.sh sim --manual-tracker up -d # トラッカーはホストで別起動
 #   ./scripts/docker-dev.sh down                # 停止
 
 set -e
@@ -23,6 +24,7 @@ COMPOSE_FILE="docker/dev/docker-compose.yaml"
 MODE="sim"
 ENABLE_ROBOT_MANAGER=""
 MINIMAL=false
+MANUAL_TRACKER=false
 DOCKER_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -37,6 +39,10 @@ while [[ $# -gt 0 ]]; do
         ;;
     --minimal)
         MINIMAL=true
+        shift
+        ;;
+    --manual-tracker)
+        MANUAL_TRACKER=true
         shift
         ;;
     --no-debug)
@@ -101,57 +107,49 @@ detect_compose_command() {
 
 COMPOSE_COMMAND="$(detect_compose_command)"
 
+export CRANE_RECORDER_MODE="$MODE"
 compose=(docker compose -f "$COMPOSE_FILE")
 if [[ $MODE == "sim" ]]; then
     compose+=(--profile sim-erforce)
 fi
 
-# 変更を伴わない照会や、他のサービスだけの起動を Duck のガードで止めない。
-targets_duck() {
-    local services arg targeted=false
-    services=$("${compose[@]}" config --services) || exit 1
-    grep -qx duck-tracker <<<"$services" || return 1
-    if [[ $MINIMAL == true && $COMPOSE_COMMAND == up ]]; then
-        return 0
+if [[ $MANUAL_TRACKER == true ]]; then
+    if [[ $MODE != sim || $MINIMAL == true ]]; then
+        echo "--manual-tracker は sim 専用です。--minimal とは併用できません。" >&2
+        exit 2
     fi
-    # 他サービスだけと確定できる単純な指定だけを除外する。
-    # -p のプロジェクト名や --attach の表示先は、起動対象ではない。
-    set -- "${DOCKER_ARGS[@]}"
-    while (($#)); do
-        arg=$1
-        shift
-        case "$arg" in
-        "$COMPOSE_COMMAND" | -d | --detach | --no-deps) continue ;;
-        -p | --project-name | --attach | --no-attach)
-            (($#)) || return 0
-            shift
-            continue
-            ;;
-        --project-name=* | --attach=* | --no-attach=*) continue ;;
-        duck-tracker | -*) return 0 ;;
-        esac
-        grep -Fxq -- "$arg" <<<"$services" || return 0
-        targeted=true
-    done
-    # 起動対象の指定を省略すると、有効なサービスがすべて選ばれる。
-    [[ $targeted == false ]]
-}
 
-case "$COMPOSE_COMMAND" in
-up | run | start | restart | create | pull)
-    if targets_duck; then
-        if [[ $COMPOSE_COMMAND != start && $COMPOSE_COMMAND != restart && ${DUCK_TRACKER_IMAGE:-} == local && -z ${DUCK_TRACKER_REVISION:-} ]]; then
-            echo "Duck をローカル版で起動するには DUCK_TRACKER_REVISION が必要です。" >&2
-            exit 1
-        fi
-        # 実機時は 11010 を複数の受信者で共有するため LAN にも送信する。これは利用者の確認であり通信の隔離ではない。
-        if [[ $MODE == real && $COMPOSE_COMMAND != create && $COMPOSE_COMMAND != pull && ${DUCK_REAL_EXCLUSIVE:-} != 1 ]]; then
-            echo "実機の Duck は専用 LAN で 224.5.23.2:11010 の他の送信元を止め、DUCK_REAL_EXCLUSIVE=1 を指定してください。" >&2
-            exit 1
-        fi
+    # サービス名や別構成を渡せると、トラッカー除外を保証できない。
+    if [[ ${DOCKER_ARGS[0]:-} == up ]]; then
+        DOCKER_ARGS=("${DOCKER_ARGS[@]:1}")
     fi
-    ;;
-esac
+    if ((${#DOCKER_ARGS[@]} > 1)) || [[ -n ${DOCKER_ARGS[0]+set} && ${DOCKER_ARGS[0]} != -d && ${DOCKER_ARGS[0]} != --detach ]]; then
+        echo "使い方: ./scripts/docker-dev.sh sim --manual-tracker up [-d]" >&2
+        exit 2
+    fi
+    DOCKER_ARGS=(up "${DOCKER_ARGS[@]}")
+
+    export TRACKER_PORT=11010
+    running_services=$("${compose[@]}" ps --all --status running --status restarting --status paused --services) || exit 1
+    if grep -xEq 'duck-tracker|autoref-erforce' <<<"$running_services"; then
+        echo "既存のトラッカーを停止してから再実行してください。./scripts/docker-dev.sh sim ps --all で確認し、対象だけを docker stop <コンテナ名> で停止します。" >&2
+        exit 1
+    fi
+
+    services=$("${compose[@]}" config --services) || exit 1
+    manual_services=()
+    while IFS= read -r service; do
+        case "$service" in
+        "" | duck-tracker | autoref-erforce) ;;
+        *) manual_services+=("$service") ;;
+        esac
+    done <<<"$services"
+    if ((${#manual_services[@]} == 0)); then
+        echo "手動トラッカーモードで起動できるサービスがありません。" >&2
+        exit 1
+    fi
+    DOCKER_ARGS+=(--no-deps "${manual_services[@]}")
+fi
 
 # マルチキャスト設定のチェック＆ブロック実行 (simモードのup時のみ)
 # 注: simモード専用のネットワーク隔離設定であり、realモードで適用すると実機の
@@ -186,6 +184,9 @@ if [[ $MODE == "sim" ]]; then
     echo "シミュレータ: ER-Force"
 fi
 echo "最小構成 (--minimal): $MINIMAL"
+if [[ $MANUAL_TRACKER == true ]]; then
+    echo "トラッカー: 手動起動"
+fi
 echo "robot-manager: $ENABLE_ROBOT_MANAGER"
 echo "compose command: $COMPOSE_COMMAND"
 echo "Compose file: $COMPOSE_FILE"
@@ -217,21 +218,9 @@ else
 fi
 
 if [[ $MODE == "sim" ]]; then
-    export DUCK_TRACKER_PROFILE=sim DUCK_AUTOREF_PORT=11011
+    export DUCK_TRACKER_PROFILE=sim
 else
-    export VISION_PORT=10006 REFEREE_PORT=10003 TRACKER_PORT=10010 DUCK_TRACKER_PROFILE=default DUCK_AUTOREF_PORT=10010
-fi
-
-# 公開済みの main だけ毎回確認し、ローカル版は取得しない。
-if [[ ${DUCK_TRACKER_IMAGE:-local} == local && -n ${DUCK_TRACKER_REVISION:-} ]]; then
-    export DUCK_TRACKER_IMAGE="duck-tracker:$DUCK_TRACKER_REVISION"
-    export DUCK_TRACKER_PULL_POLICY=never
-elif [[ ${DUCK_TRACKER_IMAGE:-} == local ]]; then
-    export DUCK_TRACKER_PULL_POLICY=never
-elif [[ -n ${DUCK_TRACKER_IMAGE:-} && $DUCK_TRACKER_IMAGE != ghcr.io/ibis-ssl/duck-tracker:main ]]; then
-    export DUCK_TRACKER_PULL_POLICY=missing
-else
-    export DUCK_TRACKER_PULL_POLICY=always
+    export VISION_PORT=10006 REFEREE_PORT=10003 DUCK_TRACKER_PROFILE=default
 fi
 
 # 最小構成モード: シミュレータ本体、GC (8081)、Vision Client (8082)、Web Debugger (8090)、AutoRef のみを起動。
@@ -244,12 +233,36 @@ if [[ $MINIMAL == "true" ]] && [[ $COMPOSE_COMMAND == "up" ]]; then
         DOCKER_ARGS+=("ssl-game-controller" "ssl-vision-client" "web-debugger")
     fi
     services=$("${compose[@]}" config --services)
-    if grep -qx autoref-erforce <<<"$services" && { [[ $MODE == sim ]] || grep -qx duck-tracker <<<"$services"; }; then
+    if grep -qx autoref-erforce <<<"$services" && [[ $MODE == sim ]]; then
         DOCKER_ARGS+=("autoref-erforce")
     fi
     if grep -qx duck-tracker <<<"$services"; then
         DOCKER_ARGS+=("duck-tracker")
     fi
 fi
+
+# 録画は <保存先>/<日本時間の日付>/{ssl,duck}/ に置く（rosbag は crane.launch.xml が rosbag/ に作る）。
+LOG_ROOT="${IBIS_LOG_DIR:-$HOME/ibis_logs}"
+LOG_DAY_DIR="$LOG_ROOT/$(TZ=Asia/Tokyo date +%F)"
+export CRANE_SSL_LOG_DIR="$LOG_DAY_DIR/ssl" CRANE_DUCK_LOG_DIR="$LOG_DAY_DIR/duck"
+
+# Duck の標準出力は、コンテナが消える操作の前にファイルへ残す。名前はコンテナの起動時刻（UTC）で、
+# 公式ログ（.log.gz）と同じ書式。同じコンテナを何度保存しても同じファイルを上書きする。
+save_duck_logs() {
+    local started name dir
+    started=$(docker inspect -f '{{.State.StartedAt}}' crane-duck-tracker 2>/dev/null) || return 0
+    name=$(date -u -d "$started" +%Y-%m-%d_%H-%M-%S 2>/dev/null) || return 0
+    dir="$LOG_ROOT/$(TZ=Asia/Tokyo date -d "$started" +%F)/duck"
+    mkdir -p "$dir"
+    docker logs --timestamps crane-duck-tracker >"$dir/$name.duck.log" 2>&1 || true
+}
+
+case "$COMPOSE_COMMAND" in
+up | down | stop | restart | rm | kill | run | create) save_duck_logs ;;
+esac
+# bind mount 元が無いと Docker が root で作り、UID 1000 のコンテナが書けなくなる。
+case "$COMPOSE_COMMAND" in
+up | run | create) mkdir -p "$CRANE_SSL_LOG_DIR" "$CRANE_DUCK_LOG_DIR" ;;
+esac
 
 "${compose[@]}" "${DOCKER_ARGS[@]}"
