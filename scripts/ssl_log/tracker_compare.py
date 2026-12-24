@@ -99,6 +99,8 @@ def load_comparison_input(
                 ("blue", detection.robots_blue),
             ):
                 for r in robots:
+                    if not r.HasField("robot_id"):
+                        continue
                     raw[(team, r.robot_id)].append(
                         (recv, detection.t_capture, r.x / 1000.0, r.y / 1000.0)
                     )
@@ -124,24 +126,29 @@ def load_comparison_input(
                         )
                     )
 
-    # 同じ名前で起動し直した送信元は UUID が違うので、UUID も付けて区別する
-    def label(uuid: str) -> str:
-        return f"{names.get(uuid, '(名前なし)')}:{uuid[:8]}"
-
     detections = {}
     for key, rows in raw.items():
         a = np.array(rows)
         detections[key] = Detections(a[:, 0], a[:, 1], a[:, 2:4])
+    # 起動し直した送信元は UUID が変わる。crane と同じく、名前が同じなら続きとして扱う
+    merged: dict[str, dict[RobotKey, list]] = defaultdict(lambda: defaultdict(list))
+    merged_ages: dict[str, list[float]] = defaultdict(list)
+    for uuid, values in ages.items():
+        name = names.get(uuid, uuid)
+        merged_ages[name] += values
+        for key, rows in tracked[uuid].items():
+            merged[name][key] += rows
     tracks = {}
-    for uuid, robots in tracked.items():
-        tracks[label(uuid)] = {
-            key: Track(a[:, 0], a[:, 1], a[:, 2:4], a[:, 4:6])
-            for key, a in ((k, np.array(rows)) for k, rows in robots.items())
-        }
+    for name, robots in merged.items():
+        tracks[name] = {}
+        for key, rows in robots.items():
+            a = np.array(rows)
+            a = a[np.argsort(a[:, 0], kind="stable")]
+            tracks[name][key] = Track(a[:, 0], a[:, 1], a[:, 2:4], a[:, 4:6])
     return ComparisonInput(
         detections,
         tracks,
-        {label(uuid): np.array(values) for uuid, values in ages.items()},
+        {name: np.array(values) for name, values in merged_ages.items()},
         *np.array(transport).reshape(-1, 2).T,
     )
 
@@ -224,13 +231,17 @@ def _best_lag(
 
     reference(lag) は、values の各行に対応する lag だけ前の基準を返す。
     """
-    shifted = np.stack([reference(lag) for lag in LAG_GRID_SEC])
+    # 長いログでもメモリに収まるよう、lag ごとの基準は同時に持たない。
     # lag ごとに使える点が変わらないよう、全ての lag で基準がある点だけで比べる
-    common = np.isfinite(shifted).all(axis=(0, 2)) & np.isfinite(values).all(axis=1)
+    common = np.isfinite(values).all(axis=1)
+    for lag in LAG_GRID_SEC:
+        common &= np.isfinite(reference(lag)).all(axis=1)
     if common.sum() < MIN_SAMPLES:
         return None, None
-    residual = shifted[:, common] - values[None, common]
-    rms = np.sqrt((residual**2).sum(axis=2).mean(axis=1))
+    rms = [
+        np.sqrt(((reference(lag)[common] - values[common]) ** 2).sum(axis=1).mean())
+        for lag in LAG_GRID_SEC
+    ]
     best = int(np.argmin(rms))
     if best in (0, len(LAG_GRID_SEC) - 1):
         return None, None  # 探索範囲の端は、遅れを決められていない
@@ -270,7 +281,8 @@ def evaluate_loss(track: Track, begin: float, end: float) -> dict | None:
 
 def compare(
     data: ComparisonInput,
-    robots: list[RobotKey] | None = None,
+    robots: list[int] | None = None,
+    team: str | None = None,
     loss_min_sec: float = 0.1,
 ) -> dict:
     """送信元ごとの指標を返す. 長さは m、時間は s."""
@@ -281,7 +293,9 @@ def compare(
     keys = [
         k
         for k in sorted(data.detections)
-        if (robots is None or k in robots) and all(k in data.tracks[s] for s in sources)
+        if (robots is None or k[1] in robots)
+        and (team is None or k[0] == team)
+        and all(k in data.tracks[s] for s in sources)
     ]
     result: dict = {
         "clock_offset_range": [float(clock.offset.min()), float(clock.offset.max())],
@@ -436,12 +450,15 @@ def format_result(result: dict) -> str:
 
 def run_tracker_compare(
     path: Path,
-    robots: list[RobotKey] | None,
+    robots: list[int] | None,
+    team: str | None,
     time_range: tuple[float, float] | None,
     loss_min_sec: float,
     fmt: str,
 ) -> None:
-    result = compare(load_comparison_input(path, time_range), robots, loss_min_sec)
+    result = compare(
+        load_comparison_input(path, time_range), robots, team, loss_min_sec
+    )
     if fmt == "json":
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:

@@ -91,13 +91,10 @@ def cmd_tracker_compare(args: argparse.Namespace) -> None:
     from ssl_log.formatters import parse_time_range
     from ssl_log.tracker_compare import run_tracker_compare
 
-    robots = None
-    if args.robot:
-        teams = [args.team] if args.team else ["blue", "yellow"]
-        robots = [(team, robot) for team in teams for robot in args.robot]
     run_tracker_compare(
         Path(args.log_path),
-        robots=robots,
+        robots=args.robot,
+        team=args.team,
         time_range=parse_time_range(args.time) if args.time else None,
         loss_min_sec=args.loss_min_sec,
         fmt=args.format,

@@ -8,6 +8,7 @@ import struct
 import numpy as np
 import pytest
 
+from ssl_log.proto_loader import load_proto_modules
 from ssl_log.reader import iter_messages
 from ssl_log.tracker_compare import (
     ClockOffset,
@@ -18,6 +19,7 @@ from ssl_log.tracker_compare import (
     compare,
     evaluate_loss,
     find_losses,
+    load_comparison_input,
 )
 
 KEY = ("yellow", 8)
@@ -123,6 +125,53 @@ def test_missing_vision_is_an_error():
     data.vision_transport = np.array([])
     with pytest.raises(ValueError, match="生 Vision"):
         compare(data)
+
+
+def write_log(path, messages):
+    raw = b"SSL_LOG_FILE" + struct.pack(">i", 1)
+    for time_sec, message_id, payload in messages:
+        header = struct.pack(">qii", round(time_sec * 1e9), message_id, len(payload))
+        raw += header + payload
+    path.write_bytes(gzip.compress(raw))
+
+
+def test_loading_merges_restarted_source_and_skips_unidentified_robot(tmp_path):
+    vision_type, tracker_type, _ = load_proto_modules()
+    messages = []
+    for i, uuid in enumerate(("before", "after")):
+        packet = tracker_type(uuid=uuid, source_name="duck-crane")
+        packet.tracked_frame.frame_number = i
+        packet.tracked_frame.timestamp = T0
+        robot = packet.tracked_frame.robots.add(orientation=0.0)
+        robot.robot_id.team, robot.robot_id.id = 1, 8
+        robot.pos.x, robot.pos.y = float(i), 0.0
+        messages.append((T0 + i, 5, packet.SerializeToString()))
+    vision = vision_type()
+    detection = vision.detection
+    detection.frame_number = detection.camera_id = 0
+    detection.t_capture = detection.t_sent = T0
+    for robot_id in (None, 8):
+        robot = detection.robots_yellow.add(
+            confidence=1.0, x=1000.0, y=0.0, pixel_x=0.0, pixel_y=0.0
+        )
+        if robot_id is not None:
+            robot.robot_id = robot_id
+    messages.append((T0 + 2, 4, vision.SerializeToString()))
+    write_log(tmp_path / "a.log.gz", messages)
+
+    data = load_comparison_input(tmp_path / "a.log.gz")
+
+    assert list(data.detections) == [KEY]
+    assert data.detections[KEY].xy.tolist() == [[1.0, 0.0]]
+    assert list(data.tracks) == ["duck-crane"]
+    assert data.tracks["duck-crane"][KEY].xy[:, 0].tolist() == [0.0, 1.0]
+
+
+def test_robots_can_be_limited_by_team():
+    data = make_input({"a": (0.0, 100)}, np.zeros_like)
+    assert compare(data, team="yellow")["robots"] == ["yellow8"]
+    with pytest.raises(ValueError, match="共通する機体"):
+        compare(data, team="blue")
 
 
 def test_reader_uses_unfinished_gzip(tmp_path):
