@@ -196,7 +196,7 @@ def make_decoders(reader: Any, topics: set[str] | None = None) -> dict[str, Deco
         message_class = get_message(type_name)
         return lambda data: deserialize_message(data, message_class)
 
-    definitions: dict[str, Any] | None = None
+    definitions: dict[str, list[Any]] | None = None
     decoders: dict[str, Decoder] = {}
     for topic in reader.get_all_topics_and_types():
         if topics is not None and topic.name not in topics:
@@ -206,10 +206,17 @@ def make_decoders(reader: Any, topics: set[str] | None = None) -> dict[str, Deco
             decoders[topic.name] = installed_decoder(topic.type)
             continue
         if definitions is None:
-            definitions = {
-                d.topic_type: d for d in reader.get_all_message_definitions()
-            }
-        definition = definitions.get(topic.type)
+            definitions = {}
+            for entry in reader.get_all_message_definitions():
+                definitions.setdefault(entry.topic_type, []).append(entry)
+        candidates = definitions.get(topic.type, [])
+        if len({d.encoded_message_definition for d in candidates}) > 1:
+            # rosbag2 の API では、どのトピックがどの定義で書かれたかを特定できない
+            raise ValueError(
+                f"{topic.type} の異なる型定義が bag に複数あり、"
+                f"{topic.name} をどれで読むか決められません"
+            )
+        definition = candidates[0] if candidates else None
         if definition is None or definition.encoding != "ros2msg":
             raise ValueError(
                 f"{topic.name} ({topic.type}) は記録時と型が違い、"

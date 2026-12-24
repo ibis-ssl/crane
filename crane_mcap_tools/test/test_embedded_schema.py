@@ -129,6 +129,27 @@ def test_missing_definition_is_an_error(monkeypatch):
         make_decoders(fake)
 
 
+def test_conflicting_definitions_of_same_type_are_an_error():
+    topic = SimpleNamespace(
+        name="/t", type="pkg/msg/Root", type_description_hash="RIHS01_old"
+    )
+    definitions = [
+        SimpleNamespace(
+            topic_type="pkg/msg/Root",
+            encoding="ros2msg",
+            encoded_message_definition=text,
+        )
+        for text in ("uint32 old", "uint32 new")
+    ]
+    fake = SimpleNamespace(
+        get_all_topics_and_types=lambda: [topic],
+        get_all_message_definitions=lambda: definitions,
+    )
+
+    with pytest.raises(ValueError, match="決められません"):
+        make_decoders(fake)
+
+
 def test_definition_syntax_and_alignment():
     definition = """\
 uint8 MODE_A = 1

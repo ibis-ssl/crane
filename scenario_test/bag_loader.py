@@ -105,7 +105,10 @@ def load_run(bag_path: Path, robot_id: int) -> RunData:
         elif topic == "/sent_robot_commands":
             for c in m.robot_commands:
                 if c.robot_id == robot_id and len(c.position_target_mode) > 0:
-                    path_flags.append(bool(c.position_target_mode[0].path_valid))
+                    # path_valid が無い版の型で記録した bag では、割合の集計から外す
+                    path_valid = getattr(c.position_target_mode[0], "path_valid", None)
+                    if path_valid is not None:
+                        path_flags.append(bool(path_valid))
         elif topic == "/cm4_diagnostics":
             if m.robot_id == robot_id:
                 diag.append((stamp_s(m.header.stamp), m.reason))
