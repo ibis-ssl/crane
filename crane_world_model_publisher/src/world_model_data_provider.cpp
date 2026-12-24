@@ -65,6 +65,8 @@ WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
   use_udp_detection_ = crane::get_or_declare_parameter(node, "use_udp_detection", false);
   crane::get_or_declare_parameter(node, "feedback_stale_timeout_ms", feedback_stale_timeout_ms_);
   crane::get_or_declare_parameter(node, "robot_vision_hold_sec", robot_vision_hold_sec_);
+  crane::get_or_declare_parameter(
+    node, "robot_observation_max_age_sec", robot_observation_max_age_sec_);
   crane::get_or_declare_parameter(node, "robot_odom_fallback_sec", robot_odom_fallback_sec_);
   crane::get_or_declare_parameter(
     node, "robot_odom_fallback_max_jump_m", robot_odom_fallback_max_jump_m_);
@@ -328,6 +330,7 @@ auto WorldModelDataProvider::on_udp_timer() -> void
       robocup_ssl::SSL_WrapperPacket packet;
       if (packet.ParseFromString(vision_packet.data)) {
         if (packet.has_detection()) {
+          updateRobotObservations(packet.detection(), toRosTime(vision_packet.recv_time));
           // Vision ボール生データは常に更新（isBallTrulyLostFromDribblerのクロスリファレンス用）
           if (!packet.detection().balls().empty()) {
             const auto & balls = packet.detection().balls();
@@ -533,6 +536,13 @@ crane_msgs::msg::WorldModel WorldModelDataProvider::getMsg()
   const int our_team_index = (our_team_color_ == TeamColor::BLUE) ? 0 : 1;
   for (int team_idx = 0; team_idx < 2; ++team_idx) {
     auto vision_robots = robot_info_[team_idx];
+    // robot_info_ はトラッカーのフレームごとに作り直されるので、観測の時刻はここで載せる
+    for (size_t i = 0; i < vision_robots.size(); ++i) {
+      if (const auto observed = robot_observations_[team_idx].at(i).lastObservationNs()) {
+        vision_robots[i].last_observation_stamp =
+          rclcpp::Time(*observed, current_time.get_clock_type());
+      }
+    }
 
     // robot_feedbackデータを統合
     for (auto & robot : vision_robots) {
@@ -1193,6 +1203,15 @@ auto WorldModelDataProvider::processTrackedFrame(
     auto & robot = robot_info_[team_index][robot_id];
     robot = convertTrackedRobot(tracked_robot);
     robot.vision.stamp = now;
+    if (robot.available_vision) {
+      robot_observations_[team_index][robot_id].onTracked(
+        {.x = robot.pose.x,
+         .y = robot.pose.y,
+         .theta = tracked_robot.orientation,
+         .vx = robot.velocity.x,
+         .vy = robot.velocity.y,
+         .recv_time_ns = now.nanoseconds()});
+    }
 
     // 味方 4WS のトラッカー外挿を検知したら、外挿の始まり（最後の正常な位置）に戻し、
     // 時刻も据え置く。stamp が古いままなので、robot_vision_hold_sec_ を超えれば利用不可になり、
@@ -1203,6 +1222,11 @@ auto WorldModelDataProvider::processTrackedFrame(
       robot_id < our_robot_is_4ws_.size() && our_robot_is_4ws_[robot_id] &&
       robot.available_vision) {
       applyTrackerStaleHold(robot, tracked_frame, tracked_robot, now);
+    }
+    if (
+      robot_observation_max_age_sec_ > 0.0 && team_index == our_team_index &&
+      robot.available_vision) {
+      applyObservationHold(robot, robot_observations_[team_index][robot_id], now);
     }
   }
 }
@@ -1244,6 +1268,44 @@ auto WorldModelDataProvider::applyTrackerStaleHold(
 
   // 外挿された位置・速度・時刻を捨て、外挿の始まりのものに据え置く。
   const auto & good = result.last_good;
+  holdRobot(
+    robot,
+    {.x = good.x,
+     .y = good.y,
+     .theta = good.theta,
+     .vx = good.vx,
+     .vy = good.vy,
+     .recv_time_ns = good.recv_time_ns},
+    now);
+}
+
+auto WorldModelDataProvider::applyObservationHold(
+  crane_msgs::msg::RobotInfo & robot, const RobotObservationFreshness & observation,
+  const rclcpp::Time & now) -> void
+{
+  if (!observation.isStale(now.nanoseconds(), robot_observation_max_age_sec_)) return;
+  const auto & good = observation.lastGood();
+  if (!good) {
+    RCLCPP_WARN_THROTTLE(
+      node.get_logger(), *node.get_clock(), 1000,
+      "ロボット%d: 生 Vision で一度も検出されていないため、トラッカーの位置を採用しない", robot.id);
+    robot.available_vision = false;
+    robot.available_tracker = false;
+    return;
+  }
+  RCLCPP_WARN_THROTTLE(
+    node.get_logger(), *node.get_clock(), 1000,
+    "ロボット%d: 生 Vision の検出が %.2f 秒を超えて無いため、最後に観測した位置(%.3f, %.3f)に戻す",
+    robot.id, robot_observation_max_age_sec_, good->x, good->y);
+  holdRobot(robot, *good, now);
+}
+
+auto WorldModelDataProvider::holdRobot(
+  crane_msgs::msg::RobotInfo & robot, const TrackedRobotSample & good,
+  const rclcpp::Time & now) const -> void
+{
+  // 位置と時刻は必ず同じ観測の組にする。機体は受け取った位置に経過時間分の移動量を足すので、
+  // 外挿済みの位置に古い時刻を組み合わせると、補償が二重になる。
   const rclcpp::Time good_stamp(good.recv_time_ns, now.get_clock_type());
   robot.pose.x = good.x;
   robot.pose.y = good.y;
@@ -1260,11 +1322,28 @@ auto WorldModelDataProvider::applyTrackerStaleHold(
   // 真のまま保ち、保持時間を超えても利用可能になってしまう。
   robot.last_tracker_detection_stamp = good_stamp;
 
-  const double age = (now - good_stamp).seconds();
-  if (age < 0.0 || age > robot_vision_hold_sec_) {
-    robot.available_vision = false;
-    robot.available_tracker = false;
-  }
+  applyVisionHold(robot, now);
+}
+
+auto WorldModelDataProvider::toRosTime(std::chrono::steady_clock::time_point steady) const
+  -> rclcpp::Time
+{
+  return node.get_clock()->now() - rclcpp::Duration(std::chrono::steady_clock::now() - steady);
+}
+
+auto WorldModelDataProvider::updateRobotObservations(
+  const robocup_ssl::SSL_DetectionFrame & detection, const rclcpp::Time & received) -> void
+{
+  const auto update = [&](const auto & robots, Color color) {
+    auto & observations = robot_observations_[static_cast<int>(color)];
+    for (const auto & robot : robots) {
+      if (!robot.has_robot_id() || robot.robot_id() >= observations.size()) continue;
+      observations[robot.robot_id()].onDetection(
+        robot.x() / 1000.0, robot.y() / 1000.0, received.nanoseconds());
+    }
+  };
+  update(detection.robots_yellow(), Color::YELLOW);
+  update(detection.robots_blue(), Color::BLUE);
 }
 
 auto WorldModelDataProvider::updateTrackerBallState(

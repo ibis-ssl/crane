@@ -26,6 +26,8 @@ bool available_tracker               # トラッカーで検出されている�
 # Latest detection time
 builtin_interfaces/Time last_tracker_detection_stamp
 builtin_interfaces/Time last_feedback_detection_stamp
+# 生 Vision で最後に検出された受信時刻。トラッカーの外挿では進まない。未検出は 0
+builtin_interfaces/Time last_observation_stamp
 
 
 BallContact ball_contact

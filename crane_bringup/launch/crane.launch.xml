@@ -37,6 +37,7 @@ limitations under the License.
   <arg name="position_control_tolerance" default="0.01" description="CM4 位置制御の到達許容誤差 [m]"/>
   <arg name="position_control_config_version" default="3" description="位置制御設定パケットの版(2 か 3)。2 では CM4 の path_deceleration が既定の 1.2 のままになり、planning_deceleration と食い違う。3 に対応していない CM4 は設定を丸ごと拒否する"/>
   <arg name="robot_vision_hold_sec" default="0.15" description="ビジョンの更新が途切れても、最後の位置で利用可能とみなし続ける秒数"/>
+  <arg name="robot_observation_max_age_sec" default="0.0" description="味方機が生 Vision でこの秒数を超えて検出されないとき、トラッカーの外挿を採用せず、最後に観測した位置と時刻に戻す。そのまま robot_vision_hold_sec を超えると利用不可になる。トラッカーの種類や配信周期に依存しない。目安 0.1。0.0 で無効"/>
   <arg name="robot_odom_fallback_sec" default="0.0" description="Atlas(4WS) でビジョンが robot_vision_hold_sec を超えて途切れたとき、feedback の odom 位置で利用可能のままにする上限秒数。0.0 で無効"/>
   <arg name="robot_odom_fallback_max_jump_m" default="0.0" description="odom 代用の開始時に、odom と最後の正常なビジョン位置の距離がこの値 [m] を超えるなら代用しない（odom が壊れている疑い）。目安 0.3〜0.5（最大速度 × 保持時間 0.15 s ≒ 0.4 m）。0.0 で検証なし"/>
   <arg name="tracker_stale_gap_sec" default="0.0" description="Atlas(4WS) でトラッカーのフレーム時刻が直前の新規フレームからこの秒数以上空いた最初のフレームで、速度が直前フレームと同一なら、検出なしの等速外挿（Duck の 1 フレーム型）とみなして位置を採用しない。目安 0.25。0.0 で無効。tracker_stale_frames とは独立に併用できる"/>
@@ -309,6 +310,7 @@ limitations under the License.
     <param name="slack.velocity_epsilon" value="$(var slack.velocity_epsilon)"/>
     <param name="field_geometry_config_path" value="$(var field_geometry_config_path)"/>
     <param name="robot_vision_hold_sec" value="$(var robot_vision_hold_sec)"/>
+    <param name="robot_observation_max_age_sec" value="$(var robot_observation_max_age_sec)"/>
     <param name="robot_odom_fallback_sec" value="$(var robot_odom_fallback_sec)"/>
     <param name="robot_odom_fallback_max_jump_m" value="$(var robot_odom_fallback_max_jump_m)"/>
     <param name="tracker_stale_frames" value="$(var tracker_stale_frames)"/>
