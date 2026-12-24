@@ -7,6 +7,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <cmath>
 #include <crane_geometry/geometry_operations.hpp>
 #include <crane_sessions/test_session.hpp>
 #include <crane_utils/package.hpp>
@@ -60,6 +61,9 @@ auto parseDefaults(const YAML::Node & node, TestDefaultsConfig & defaults) -> vo
   }
   if (node["waypoint_timeout_sec"]) {
     defaults.waypoint_timeout_sec = node["waypoint_timeout_sec"].as<double>();
+  }
+  if (node["abort_on_waypoint_timeout"]) {
+    defaults.abort_on_waypoint_timeout = node["abort_on_waypoint_timeout"].as<bool>();
   }
   if (node["lookahead_waypoints"]) {
     defaults.lookahead_waypoints = std::max(0, node["lookahead_waypoints"].as<int>());
@@ -281,6 +285,16 @@ auto loadTestPlannerConfigFromFile(
         scenario.loop = s["loop"].as<bool>();
       }
       parseDefaults(s["defaults"], scenario.defaults);
+      if (
+        scenario.defaults.abort_on_waypoint_timeout &&
+        !(std::isfinite(scenario.defaults.waypoint_timeout_sec) &&
+          scenario.defaults.waypoint_timeout_sec > 0.0)) {
+        if (error_out) {
+          *error_out =
+            name + ": abort_on_waypoint_timeout には正の有限の waypoint_timeout_sec が必要です";
+        }
+        return false;
+      }
       parseAvoidance(s["avoidance"], scenario.avoidance);
       parseWaypoints(s["waypoints"], scenario.waypoints);
       parsed.scenarios.emplace(name, std::move(scenario));
@@ -359,8 +373,14 @@ TestSession::TestSession(WorldModelWrapper::SharedPtr & world_model, rclcpp::Nod
 
 auto TestSession::resetProgress() -> void
 {
+  if (progress_ == Progress::TimedOut && command) {
+    // 再利用する指令から中断時の停止理由だけを消し、他の計画理由は引き継ぐ。
+    std::erase_if(command->getEditableMsg().planning_factors, [](const auto & factor) {
+      return factor.name == "CommandAction" && factor.value == "STOP_HERE";
+    });
+  }
   current_index = 0;
-  finished_ = false;
+  progress_ = Progress::Running;
   sleep_until.reset();
   last_sleep_log_time_.reset();
   arrival_tracker_.reset();
@@ -434,9 +454,9 @@ auto TestSession::advanceWaypoint(const rclcpp::Time &) -> void
   const size_t next_index = current_index + 1;
   if (next_index >= active_scenario_->waypoints.size()) {
     if (!active_scenario_->loop) {
-      finished_ = true;
+      progress_ = Progress::Finished;
       RCLCPP_INFO(
-        logger(), "シナリオ '%s' の全経由点を完了しました。停止を維持します。",
+        logger(), "シナリオ '%s' の最終経由点を処理しました。停止を維持します。",
         active_scenario_name_.c_str());
       return;
     }
@@ -525,7 +545,10 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
   }
 
   // 有効なシナリオ・経由点が無い場合、または非ループ完了時は安全に停止維持
-  if (!active_scenario_ || active_scenario_->waypoints.empty() || finished_) {
+  if (!active_scenario_ || active_scenario_->waypoints.empty() || progress_ != Progress::Running) {
+    if (progress_ == Progress::TimedOut) {
+      command->setTerminalVelocity(0.0);
+    }
     command->stopHere();
     robot_commands.emplace_back(command->getMsg());
     return {SessionBase::Status::RUNNING, robot_commands};
@@ -554,7 +577,7 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
       sleep_until.reset();
       last_sleep_log_time_.reset();
       advanceWaypoint(now);
-      if (finished_) {
+      if (progress_ == Progress::Finished) {
         command->stopHere();
         robot_commands.emplace_back(command->getMsg());
         return {SessionBase::Status::RUNNING, robot_commands};
@@ -580,8 +603,6 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
   auto resolved = resolveTestWaypoint(*active_scenario_, wp);
   resolved.terminal_velocity =
     resolvePassThroughTerminalVelocity(*active_scenario_, current_index, resolved);
-  applyWaypointCommand(
-    *command, *active_scenario_, wp, resolved, lookaheadFor(current_index, resolved));
 
   // 到着判定は、ビジョンの遅れぶんだけ先へ外挿した位置で行う
   const Point robot_pos = robot->pose.pos;
@@ -602,28 +623,40 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
   if (!waypoint_started_at_.has_value()) {
     waypoint_started_at_ = now;
   }
+  const bool reached = arrival_tracker_.update(
+                         now.seconds(), distance, current_speed, resolved,
+                         defaults.arrival_speed_threshold, defaults.arrival_hold_sec) ||
+                       passed;
   const bool timed_out =
-    defaults.waypoint_timeout_sec > 0.0 &&
+    !reached && defaults.waypoint_timeout_sec > 0.0 &&
     crane::getElapsedSec(*waypoint_started_at_, now) > defaults.waypoint_timeout_sec;
   if (timed_out) {
     RCLCPP_WARN(
-      logger(),
-      "waypoint[%zu] が %.1f 秒以内に到着判定されませんでした。到着扱いで次へ進みます"
-      " (dist=%.3f m, speed=%.2f m/s)",
-      current_index, defaults.waypoint_timeout_sec, distance, current_speed);
+      logger(), "[%s] waypoint[%zu] 未到達: 距離 %.3f m, 速度 %.2f m/s, 期限 %.1f s。%s",
+      active_scenario_name_.c_str(), current_index, distance, current_speed,
+      defaults.waypoint_timeout_sec,
+      defaults.abort_on_waypoint_timeout ? "中断し停止を維持します" : "スキップします");
+    if (defaults.abort_on_waypoint_timeout) {
+      progress_ = Progress::TimedOut;
+      // 周期冒頭で先読みを消去済み。次の走行指令を組み立てず、最初の停止指令から終端速度を消す。
+      command->setTerminalVelocity(0.0).stopHere();
+      robot_commands.emplace_back(command->getMsg());
+      return {SessionBase::Status::RUNNING, robot_commands};
+    }
   }
 
-  if (
-    arrival_tracker_.update(
-      now.seconds(), distance, current_speed, resolved, defaults.arrival_speed_threshold,
-      defaults.arrival_hold_sec) ||
-    passed || timed_out) {
+  applyWaypointCommand(
+    *command, *active_scenario_, wp, resolved, lookaheadFor(current_index, resolved));
+
+  if (reached || timed_out) {
     if (resolved.pass_through) {
-      RCLCPP_INFO(
-        logger(), "Passed waypoint[%zu] (dist=%.3f m, speed=%.2f m/s)", current_index, distance,
-        current_speed);
+      if (reached) {
+        RCLCPP_INFO(
+          logger(), "Passed waypoint[%zu] (dist=%.3f m, speed=%.2f m/s)", current_index, distance,
+          current_speed);
+      }
       advanceWaypoint(now);
-      if (finished_) {
+      if (progress_ == Progress::Finished) {
         command->stopHere();
       } else {
         const auto & next_wp = active_scenario_->waypoints.at(current_index);
@@ -633,9 +666,11 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
           lookaheadFor(current_index, next_resolved));
       }
     } else {
-      RCLCPP_INFO(
-        logger(), "Arrived at waypoint[%zu], sleeping for %.2f sec", current_index,
-        resolved.dwell_sec);
+      if (reached) {
+        RCLCPP_INFO(
+          logger(), "Arrived at waypoint[%zu], sleeping for %.2f sec", current_index,
+          resolved.dwell_sec);
+      }
       sleep_until = now + rclcpp::Duration::from_seconds(resolved.dwell_sec);
       last_sleep_log_time_.reset();
       command->stopHere();
