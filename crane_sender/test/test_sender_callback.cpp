@@ -79,8 +79,10 @@ protected:
   }
 
   // id 1 を vision_age 前に検出したワールドモデルを送り、その検出時刻を返す
-  // odom_offset_x だけ pose をずらすと、world model が odom で代用している状態になる
-  rclcpp::Time publishWorldModel(std::chrono::milliseconds vision_age, double odom_offset_x = 0.0)
+  // pose_source で、pose が観測とは別の値（odom 代用など）である状態を作る
+  rclcpp::Time publishWorldModel(
+    std::chrono::milliseconds vision_age, double pose_x = 0.0,
+    uint8_t pose_source = crane_msgs::msg::RobotInfo::POSE_SOURCE_TRACKER)
   {
     WorldModel wm;
     const auto now = rclcpp::Clock(RCL_ROS_TIME).now();
@@ -92,7 +94,9 @@ protected:
     robot.has_error = false;
     const auto vision_stamp = now - rclcpp::Duration(vision_age);
     robot.vision.stamp = vision_stamp;
-    robot.pose.x = odom_offset_x;
+    robot.pose.x = pose_x;
+    robot.pose_source = pose_source;
+    robot.vision.pose.theta = VISION_THETA;
     wm.robot_info_ours.push_back(robot);
     world_model_pub_->publish(wm);
     // 受信を待つ手段が無いので、配送に十分な時間だけ回す
@@ -109,6 +113,9 @@ protected:
     }
     return sent_.back();
   }
+
+  static constexpr double VISION_THETA = 0.7;
+  static constexpr double THETA_OFFSET = 0.4;  // 半面練習モードの向きの補正
 
   static RobotCommand command(uint8_t id)
   {
@@ -515,6 +522,7 @@ namespace
 {
 using crane_msgs::msg::RobotFeedback;
 using crane_msgs::msg::RobotFeedbackArray;
+using crane_msgs::msg::RobotInfo;
 
 // 届いている分のデータグラムをすべて読み、最後の 1 つを返す。無ければ空
 std::vector<uint8_t> drainLast(boost::asio::ip::udp::socket & rx)
@@ -580,6 +588,7 @@ protected:
     cmd.polar_velocity_target_mode.front().target_velocity_theta = 0.5f;
     cmd.target_theta = 0.2f;
     cmd.current_pose.theta = 1.0;
+    cmd.field_coordinate_theta_offset = THETA_OFFSET;
     cmd.omega_limit = 3.0f;
     cmd.kick_power = 0.5f;
     cmd.dribble_power = 1.0f;
@@ -814,8 +823,18 @@ TEST_F(PadPolarTest, StopsWhenVisionIsStaleUnlessOdomSubstitutes)
   publishWorldModel(600ms);
   EXPECT_TRUE(activate().stop_emergency);
 
-  publishWorldModel(600ms, 0.1);  // odom で代用中は、world model の期限に任せる
-  EXPECT_FALSE(activate().stop_emergency);
+  // pose が観測と違うだけでは代用とみなさない（据え置き・予測では止まる）
+  publishWorldModel(600ms, 0.1);
+  EXPECT_TRUE(activate().stop_emergency);
+  publishWorldModel(600ms, 0.1, RobotInfo::POSE_SOURCE_HELD);
+  EXPECT_TRUE(activate().stop_emergency);
+
+  // odom で代用中は、world model の期限に任せる。機体へ送る観測は最後の Vision のまま
+  publishWorldModel(600ms, 0.1, RobotInfo::POSE_SOURCE_ODOM_FALLBACK);
+  const auto substituted = activate();
+  EXPECT_FALSE(substituted.stop_emergency);
+  EXPECT_NEAR(0.0f, substituted.vision_global_pos[0], 0.002);
+  EXPECT_NEAR(VISION_THETA + THETA_OFFSET, substituted.vision_global_theta, 0.001);
 
   spinUntil([] { return false; }, 600ms);  // world model の配信ごと止まったら、代用中でも止める
   EXPECT_TRUE(activate().stop_emergency);

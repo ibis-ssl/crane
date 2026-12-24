@@ -14,6 +14,7 @@ Crane は Vision から世界モデルを作り、セッションで役割を割
 - [座標・単位](coordinates.md) / [競技ルールへの対応](rule.md)
 - [スキルの追加](skill.md) / [WorldModelの利用](world_model_wrapper.md) / [可視化](visualizer.md)
 - [局所経路計画](rvo2_local_planner.md) / [CM4・cm4-simでの位置制御](network.md#ロボット側の位置制御)
+- [トラッカーと走行制御の接続](duck_control_integration.md)
 - [ボールトラッキング](ball_tracking_system.md)
 - [調査記録: 2026-12-19 Atlas 実機 Test プラン走行](logs/2026-12-19_atlas-test-plan-run.md)
 - [攻撃](offense.md) / [Attacker](attacker.md) / [パス](pass.md) / [守備](defense.md)

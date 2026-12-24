@@ -25,9 +25,11 @@
 #include <crane_msgs/msg/robot_feedback.hpp>
 #include <crane_msgs/msg/robot_feedback_array.hpp>
 #include <crane_msgs/msg/robot_info.hpp>
+#include <crane_msgs/msg/tracker_source_status.hpp>
 #include <crane_msgs/msg/world_model.hpp>
 #include <crane_world_model_publisher/robot_odom_fallback.hpp>
 #include <crane_world_model_publisher/tracker_frame_gate.hpp>
+#include <crane_world_model_publisher/tracker_source_recorder.hpp>
 #include <crane_world_model_publisher/tracker_stale_detector.hpp>
 #include <crane_world_model_publisher/vision_ball_velocity_estimator.hpp>
 #include <deque>
@@ -156,6 +158,12 @@ public:
   [[nodiscard]] auto hasVisionUpdated() const -> bool { return has_vision_updated_; }
   [[nodiscard]] auto hasTrackedFrameUpdated() const -> bool { return has_tracked_frame_updated_; }
 
+  // 前回の呼び出しの後に届いたトラッカーの送信元の記録を取り出す
+  [[nodiscard]] auto takeTrackerSources() -> std::vector<crane_msgs::msg::TrackerSourceStatus>
+  {
+    return tracker_source_recorder_.take();
+  }
+
   // Vision処理関連メソッド
   [[nodiscard]] auto getBallInfo() const -> const crane_msgs::msg::BallInfo & { return ball_info_; }
   [[nodiscard]] auto getRobotInfo(int team_index) const
@@ -214,6 +222,7 @@ private:
   std::chrono::steady_clock::time_point last_accepted_tracker_steady_{};
   double tracker_source_stale_timeout_sec_ = 2.0;
   auto acceptsTracker(const robocup_ssl::TrackerWrapperPacket & packet) -> bool;
+  TrackerSourceRecorder tracker_source_recorder_;
 
   // 直近処理したTrackerフレームのUDP受信時刻・パース完了時刻（DelayCheckpoints用、steady_clock基準）
   std::chrono::steady_clock::time_point last_tracker_udp_recv_steady_{};

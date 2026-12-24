@@ -361,7 +361,7 @@ limitations under the License.
   <!-- 圧縮はメッセージ単位（異常終了しても bag を読めるようにするため。終了時にまとめて圧縮する file 方式は途中で落ちると読めない） -->
   <group if="$(var record)">
     <executable
-      cmd="ros2 bag record -s mcap --compression-mode message --compression-format zstd --log-level fatal -o $(var log_dir)/$(eval &quot;__import__('datetime').datetime.now(__import__('zoneinfo').ZoneInfo('Asia/Tokyo')).strftime('%Y-%m-%d/rosbag/rosbag2_%Y_%m_%d-%H_%M_%S')&quot;) --topics /parameter_events /human_annotations /latency_estimation /practice_mode /world_model /control_targets /robot_commands /game_analysis /robot_feedback /referee /play_situation /robot_select_results /game_event /kick_prediction_traces /rosout /aggregated_svgs /diagnostics_agg /ping /visualizer_svgs /position_control_config /sent_robot_commands /cm4_diagnostics /robot_status"
+      cmd="ros2 bag record -s mcap --compression-mode message --compression-format zstd --log-level fatal -o $(var log_dir)/$(eval &quot;__import__('datetime').datetime.now(__import__('zoneinfo').ZoneInfo('Asia/Tokyo')).strftime('%Y-%m-%d/rosbag/rosbag2_%Y_%m_%d-%H_%M_%S')&quot;) --topics /parameter_events /human_annotations /latency_estimation /practice_mode /world_model /control_targets /robot_commands /game_analysis /robot_feedback /referee /play_situation /robot_select_results /game_event /kick_prediction_traces /rosout /aggregated_svgs /diagnostics_agg /ping /visualizer_svgs /position_control_config /sent_robot_commands /cm4_diagnostics /robot_status /tracker_sources"
     />
   </group>
 

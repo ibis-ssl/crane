@@ -49,6 +49,7 @@ extern "C" {
 #include <crane_comm/diagnosed_publisher.hpp>
 #include <crane_comm/diagnostic_helper.hpp>
 #include <crane_msgs/msg/game_analysis.hpp>
+#include <crane_msgs/msg/tracker_source_status_array.hpp>
 #include <crane_msgs/msg/world_model.hpp>
 #include <memory>
 #include <mutex>
@@ -73,6 +74,8 @@ private:
 
   auto publishWorldModel() -> void;
 
+  auto publishTrackerSources() -> void;
+
   auto publishVisualization() -> void;
 
   auto postProcessWorldModel() -> void;
@@ -86,6 +89,7 @@ private:
   DiagnosticHelper diagnostic_helper_;
 
   DiagnosedPublisher<crane_msgs::msg::WorldModel> pub_world_model;
+  rclcpp::Publisher<crane_msgs::msg::TrackerSourceStatusArray>::SharedPtr pub_tracker_sources_;
 
   rclcpp::TimerBase::SharedPtr timer;
 
