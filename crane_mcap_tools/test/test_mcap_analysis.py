@@ -239,7 +239,7 @@ def annotation_msg():
     )
 
 
-def test_extract_from_mcap_resolves_types_with_cache_and_samples_window(monkeypatch):
+def test_extract_from_mcap_decodes_only_needed_topics_and_samples_window(monkeypatch):
     topics = {
         "/human_annotations": "Annotation",
         "/world_model": "WorldModel",
@@ -263,30 +263,20 @@ def test_extract_from_mcap_resolves_types_with_cache_and_samples_window(monkeypa
             ("/world_model", "w3", EVENT_NS + 3 * SEC),
         ],
     )
-    type_requests = []
+    decoder_requests = []
 
-    def fake_get_message_type(type_name, cache):
-        type_requests.append((type_name, cache))
-        return type_name
+    def fake_make_decoders(requested_reader, requested_topics):
+        decoder_requests.append((requested_reader, requested_topics))
+        return {topic: payloads.__getitem__ for topic in requested_topics}
 
     monkeypatch.setattr(extractor, "resolve_mcap_path", lambda path: path)
     monkeypatch.setattr(extractor, "open_sequential_reader", lambda path: reader)
-    monkeypatch.setattr(extractor, "get_message_type", fake_get_message_type)
-    monkeypatch.setattr(
-        extractor, "deserialize_message", lambda data, _: payloads[data]
-    )
+    monkeypatch.setattr(extractor, "make_decoders", fake_make_decoders)
 
     ex = MCAPAnnotationExtractor(context_before_sec=3.0, context_after_sec=2.0)
     contexts = ex.extract_from_mcap("dummy.mcap")
 
-    assert [name for name, _ in type_requests] == [
-        "WorldModel",
-        "WorldModel",
-        "Annotation",
-        "WorldModel",
-        "WorldModel",
-    ]
-    assert all(cache is ex._msg_types for _, cache in type_requests)
+    assert decoder_requests == [(reader, {"/human_annotations", "/world_model"})]
     assert len(contexts) == 1
     assert contexts[0].category == 3
     assert [s.ball_position[0] for s in contexts[0].world_model_context] == [1.0, 2.0]
