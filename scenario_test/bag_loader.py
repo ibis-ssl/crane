@@ -31,26 +31,24 @@ def stamp_s(stamp) -> float:
 def iter_messages(
     bag_path: Path, topics: tuple[str, ...]
 ) -> Iterator[tuple[str, object]]:
-    """bag の指定トピック（bag にあるものだけ）を (トピック名, 型付きメッセージ) で順に返す。
+    """bag の指定トピック（bag にあるものだけ）を (トピック名, メッセージ) で順に返す。
 
-    圧縮 bag（message / file 方式）も読める。
+    圧縮 bag（message / file 方式）も読める。記録した後に型が変わったトピックは、
+    bag に埋め込まれた型定義で読む。
     """
     import rosbag2_py
-    from rclpy.serialization import deserialize_message
-    from rosidl_runtime_py.utilities import get_message
+    from crane_mcap_tools.embedded_schema import make_decoders
 
     reader = rosbag2_py.SequentialCompressionReader()
     reader.open(
         rosbag2_py.StorageOptions(uri=str(bag_path), storage_id="mcap"),
         rosbag2_py.ConverterOptions("", ""),
     )
-    types = {t.name: t.type for t in reader.get_all_topics_and_types()}
-    wanted = [tp for tp in topics if tp in types]
-    reader.set_filter(rosbag2_py.StorageFilter(topics=wanted))
-    classes = {tp: get_message(types[tp]) for tp in wanted}
+    decoders = make_decoders(reader, set(topics))
+    reader.set_filter(rosbag2_py.StorageFilter(topics=list(decoders)))
     while reader.has_next():
         topic, data, _ = reader.read_next()
-        yield topic, deserialize_message(data, classes[topic])
+        yield topic, decoders[topic](data)
 
 
 def bag_topics(bag_path: Path) -> set[str]:

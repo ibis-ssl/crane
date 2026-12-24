@@ -9,9 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
-from rclpy.serialization import deserialize_message
-
-from ..mcap_utils import get_message_type, open_sequential_reader, resolve_mcap_path
+from ..embedded_schema import make_decoders
+from ..mcap_utils import open_sequential_reader, resolve_mcap_path
 
 logger = logging.getLogger(__name__)
 
@@ -97,8 +96,6 @@ class MCAPAnnotationExtractor:
         self.context_after_ns = int(context_after_sec * 1e9)
         self.sampling_interval_ns = int(world_model_sampling_ms * 1e6)
 
-        self._msg_types: dict[str, Any] = {}
-
     def extract_from_mcap(self, mcap_path: str | Path) -> list[AnnotationContext]:
         """
         MCAPファイルからアノテーションとコンテキストを抽出.
@@ -127,18 +124,17 @@ class MCAPAnnotationExtractor:
             raise ValueError(f"Topic {world_model_topic} not found in bag")
 
         logger.info("Collecting annotations and WorldModel messages...")
+        decoders = make_decoders(reader, {annotations_topic, world_model_topic})
         annotations_raw: list[tuple[int, Any]] = []
         world_model_messages: list[tuple[int, Any]] = []
 
         while reader.has_next():
             topic, data, timestamp = reader.read_next()
             if topic == annotations_topic:
-                msg_type = get_message_type(topics_map[topic], self._msg_types)
-                msg = deserialize_message(data, msg_type)
+                msg = decoders[topic](data)
                 annotations_raw.append((timestamp, msg))
             elif topic == world_model_topic:
-                msg_type = get_message_type(topics_map[topic], self._msg_types)
-                msg = deserialize_message(data, msg_type)
+                msg = decoders[topic](data)
                 world_model_messages.append((timestamp, msg))
 
         logger.info(
