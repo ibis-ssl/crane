@@ -32,15 +32,21 @@ constexpr double HEADING_STUCK_SEC = 1.0;
 constexpr double TOUCH_DISTANCE = 0.1065;  // 機体の半径 0.09 + ボールの半径 0.0215 より 5 mm 内側
 constexpr double RECORD_AFTER_TOUCH_SEC = 0.1;  // 触れた瞬間の速度を集計できるだけ残す
 constexpr int MAX_CONSECUTIVE_FAILURES = 3;
+constexpr double RESUME_WINDOW_SEC = 20.0;
+
+// 通信の途切れで機体が一時的に利用不可になると、割り当てが外れてセッションが作り直される。
+// 作り直されても続きの試行から再開できるよう、進み具合をインスタンスの外に置く
+struct Progress
+{
+  std::string scenario;
+  size_t trial_index = 0;
+  double updated_at = 0.0;
+};
+std::optional<Progress> progress;
 
 auto toPoint(const YAML::Node & node) -> Point
 {
   return Point(node[0].as<double>(), node[1].as<double>());
-}
-
-auto isInside(const Point & p, const Point & bounds) -> bool
-{
-  return std::abs(p.x()) <= bounds.x() && std::abs(p.y()) <= bounds.y();
 }
 
 auto phaseName(KickBenchSession::Phase phase) -> const char *
@@ -66,7 +72,9 @@ auto loadKickBenchConfig(const std::string & path) -> KickBenchConfig
   const YAML::Node root = YAML::LoadFile(path);
   KickBenchConfig config;
   config.robot_id = static_cast<uint8_t>(root["robot_id"].as<int>());
-  if (root["bounds"]) config.bounds = toPoint(root["bounds"]);
+  if (const auto bounds = root["bounds"]) {
+    config.bounds = Box(toPoint(bounds["min"]), toPoint(bounds["max"]));
+  }
 
   std::map<std::string, std::vector<KickBenchTrial>> trial_sets;
   for (const auto & set : root["trial_sets"]) {
@@ -83,8 +91,8 @@ auto loadKickBenchConfig(const std::string & path) -> KickBenchConfig
       trial.duration_sec = node["duration_sec"].as<double>();
       const Point ball_end = trial.ball + trial.ball_velocity * trial.duration_sec;
       if (
-        !isInside(trial.robot, config.bounds) || !isInside(trial.ball, config.bounds) ||
-        !isInside(ball_end, config.bounds)) {
+        !isInBox(config.bounds, trial.robot) || !isInBox(config.bounds, trial.ball) ||
+        !isInBox(config.bounds, ball_end)) {
         throw std::runtime_error("試行 " + trial.label + " の機体かボールが bounds の外に出ます");
       }
       trial_sets[set.first.as<std::string>()].push_back(trial);
@@ -129,10 +137,15 @@ KickBenchSession::KickBenchSession(WorldModelWrapper::SharedPtr & world_model, r
   status_pub_ = rclcpp::create_publisher<std_msgs::msg::String>(topics, "/kick_bench/status", 10);
   scenario_sub_ = rclcpp::create_subscription<std_msgs::msg::String>(
     topics, "/kick_bench/scenario", rclcpp::QoS(1),
-    [this](std_msgs::msg::String::ConstSharedPtr msg) { select(msg->data); });
+    [this](std_msgs::msg::String::ConstSharedPtr msg) { select(msg->data, 0); });
+
+  if (progress && clock_->now().seconds() - progress->updated_at < RESUME_WINDOW_SEC) {
+    RCLCPP_WARN(benchLogger(), "試行 %zu から再開します", progress->trial_index);
+    select(std::string(progress->scenario), progress->trial_index);
+  }
 }
 
-auto KickBenchSession::select(const std::string & name) -> void
+auto KickBenchSession::select(const std::string & name, size_t trial_index) -> void
 {
   scenario_.reset();
   skill_.reset();
@@ -144,8 +157,8 @@ auto KickBenchSession::select(const std::string & name) -> void
   }
   scenario_name_ = name;
   scenario_ = it->second;
-  trial_index_ = 0;
-  trial_order_ = 0;
+  trial_index_ = trial_index;
+  trial_order_ = scenario_->trials.empty() ? 0 : trial_index % scenario_->trials.size();
   consecutive_failures_ = 0;
   enter(
     scenario_->trials.empty() || scenario_->repeat <= 0 ? Phase::FINISHED : Phase::MOVE,
@@ -156,6 +169,7 @@ auto KickBenchSession::enter(Phase phase, double now) -> void
 {
   phase_ = phase;
   phase_started_at_ = now;
+  if (phase == Phase::FINISHED) progress.reset();
   settled_since_.reset();
   if (phase == Phase::RUN) {
     clamped_targets_ = 0;
@@ -216,7 +230,7 @@ auto KickBenchSession::runSkill(double) -> crane_msgs::msg::RobotCommand
 
   for (auto & target : msg.position_target_mode) {
     const auto clamp = [&](float & x, float & y) {
-      const Point clamped = clampPoint(Point(x, y), config_.bounds.x(), config_.bounds.y());
+      const Point clamped = clampPoint(Point(x, y), config_.bounds);
       const bool changed = (clamped - Point(x, y)).norm() > 1e-4;
       x = static_cast<float>(clamped.x());
       y = static_cast<float>(clamped.y());
@@ -316,6 +330,7 @@ KickBenchSession::calculatePositionCommand(const std::vector<RobotIdentifier> & 
   const auto robot = world_model->getOurRobot(robots[0].id);
   // 対象の機体以外には、割り当てられても停止だけを送る
   const bool active = scenario_ && robots[0].id == config_.robot_id;
+  if (active && phase_ != Phase::FINISHED) progress = Progress{scenario_name_, trial_index_, now};
   crane_msgs::msg::RobotCommand msg = stop();
 
   if (active && phase_ == Phase::REST && now - phase_started_at_ > REST_SEC) {
@@ -348,7 +363,7 @@ KickBenchSession::calculatePositionCommand(const std::vector<RobotIdentifier> & 
       touched_at_ = now;
     }
     std::string result;
-    if (!isInside(robot->pose.pos, config_.bounds)) {
+    if (!isInBox(config_.bounds, robot->pose.pos)) {
       result = "OUT_OF_BOUNDS";
     } else if (headingStuck(heading_error, now)) {
       result = "HEADING_STUCK";

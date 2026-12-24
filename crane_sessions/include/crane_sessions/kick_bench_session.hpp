@@ -54,7 +54,8 @@ struct KickBenchScenario
 struct KickBenchConfig
 {
   uint8_t robot_id = 0;
-  Point bounds{1.02, 0.72};  // 機体の中心がこの範囲（絶対値）を出たら試行を中止する
+  // 機体の中心がこの範囲を出たら試行を中止する。目標もこの内側に制限する
+  Box bounds{Point(-1.02, -0.72), Point(1.02, 0.72)};
   std::map<std::string, KickBenchScenario> scenarios;
 };
 
@@ -86,8 +87,8 @@ public:
   auto phase() const -> Phase { return phase_; }
 
 private:
-  // 1 回の走行に含める試行を並べ直し、最初の試行から始める
-  auto select(const std::string & name) -> void;
+  // シナリオの trial_index 番目の試行から始める
+  auto select(const std::string & name, size_t trial_index) -> void;
   auto enter(Phase phase, double now) -> void;
   auto startSkill() -> bool;
   auto runSkill(double now) -> crane_msgs::msg::RobotCommand;

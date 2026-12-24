@@ -4,10 +4,11 @@
 #
 # trial_sets の角度は度、座標は m。label の角度は、キック線の後方（ボールの、キック方向と反対側）を
 # 0 度としたときの機体の開始位置。robot_deg を省くとボールを向いて始める。
-# x < -0.25 は機体番号が誤認識されやすく、x が大きい側は照明が悪いので、内側に収める。
+# x < -0.25 では機体番号が誤認識され、見失って動かせなくなることがある（2026-12-25 に 8 番が 14 番と
+# 認識され続けた）。x が大きい側は照明が悪い。bounds の外に出た試行は中止し、目標も内側に制限する。
 
 robot_id: 8
-bounds: [1.02, 0.72]
+bounds: {min: [-0.22, -0.72], max: [1.02, 0.72]}
 
 trial_sets:
   # 静止したボール（キック方向 +x、開始距離 0.5 m）
@@ -40,3 +41,9 @@ scenarios:
   kick_static: {skill: kick, trials: static, repeat: 5, max_velocity: 2.0, max_acceleration: 4.0}
   kick_move02: {skill: kick, trials: move02, repeat: 5, max_velocity: 2.0, max_acceleration: 4.0}
   kick_move03: {skill: kick, trials: move03, repeat: 5, max_velocity: 2.0, max_acceleration: 4.0}
+
+  # Kick の経路による回り込み（use_path）
+  path_static: {skill: kick, params: {use_path: true}, trials: static, repeat: 5, max_velocity: 2.0, max_acceleration: 4.0}
+  path_move02: {skill: kick, params: {use_path: true}, trials: move02, repeat: 5, max_velocity: 2.0, max_acceleration: 4.0}
+  path_move03: {skill: kick, params: {use_path: true}, trials: move03, repeat: 5, max_velocity: 2.0, max_acceleration: 4.0}
+  path_check: {skill: kick, params: {use_path: true}, trials: static, repeat: 1, max_velocity: 1.0, max_acceleration: 3.0}

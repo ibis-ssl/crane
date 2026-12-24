@@ -114,6 +114,18 @@ TEST_F(KickBenchSessionTest, StopsWhenRobotLeavesBounds)
   EXPECT_FLOAT_EQ(last.position_target_mode.at(0).target_y, 0.75f);  // その場で停止
 }
 
+// 通信の途切れで割り当てが外れると、セッションは作り直される
+TEST_F(KickBenchSessionTest, ResumesAfterSessionIsRecreated)
+{
+  start("kick_old");
+  ASSERT_TRUE(runUntil(KickBenchSession::Phase::RUN));
+  session = std::make_shared<KickBenchSession>(wm, *node);
+  EXPECT_EQ(session->phase(), KickBenchSession::Phase::MOVE);
+  EXPECT_TRUE(runUntil(KickBenchSession::Phase::FINISHED));
+  session = std::make_shared<KickBenchSession>(wm, *node);
+  EXPECT_EQ(session->phase(), KickBenchSession::Phase::IDLE);
+}
+
 TEST_F(KickBenchSessionTest, UnknownParameterStopsBeforeRunning)
 {
   start("kick", "{no_such_parameter: 1.0}");
