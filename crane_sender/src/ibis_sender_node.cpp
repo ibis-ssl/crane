@@ -473,7 +473,7 @@ private:
         robot_id, static_cast<double>(in.velocity_r), static_cast<double>(measured_speed),
         out.stall_count);
     }
-    // 実際に送る値を bag に残す（床座標の極座標速度は yaw0 を引いた後の値）。停滞の解析に使う
+    // 実際に送る値を bag に残す（方向と目標方位はフィールド座標）。停滞の解析に使う
     addOrUpdatePlanningFactor(
       command, "SenderPadPolarWire",
       std::format(
@@ -487,7 +487,7 @@ private:
         out.stall_recovery ? 1 : 0, out.stall_count, out.stall_s, measured_speed,
         in.measured_speed_valid ? 1 : 0));
 
-    // 仕様: PAD_POLAR の指令は Mode 3 で、FLAGS は PAD_POLAR・Vision 有効・STOP_EMERGENCY に限る。
+    // Atlas の Mode 3 / 5 は Vision の有無と独立してフィールド基準を指定する。
     // キック・ドリブルは 0。bit 6・7（経路・連番）は 0。
     // スキルが出したキック・ドリブル指令は command に残し、パケットには載せない。
     // 「指令は出たが送っていない」ことを bag で確認できるよう、抑止した値を残す。
@@ -499,6 +499,7 @@ private:
           command.chip_enable ? 1 : 0, static_cast<double>(command.dribble_power)));
     }
     packet.pad_polar = true;
+    packet.field_yaw = true;
     packet.stop_emergency = out.stop_emergency;
     packet.enable_chip = false;
     packet.kick_power = 0.0f;

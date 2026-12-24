@@ -7,8 +7,8 @@
 #ifndef CRANE_SENDER__ATLAS_PAD_POLAR_HPP_
 #define CRANE_SENDER__ATLAS_PAD_POLAR_HPP_
 
-// Atlas（4WS）のネットワーク手動操作（PAD_POLAR 付き Mode 3）で crane の極座標速度指令を送るための
-// 機体ごとの状態機械。ROS に依存しないので、状態遷移と座標変換を単体でテストできる。
+// Atlas（4WS）のネットワーク手動操作（PAD_POLAR 付き Mode 3 / 5）で crane の極座標速度指令を
+// 送るための機体ごとの状態機械。ROS に依存しないので、状態遷移と座標変換を単体でテストできる。
 //
 // 仕様の正本:
 //   specs common/control_packet.md「Atlasの極座標手動操作」
@@ -19,8 +19,7 @@
 //   - PAD_POLAR は仕様上「手動操作」用で、通常の AI 指令では 0 にする。AI 用の駆動許可（0x80）は
 //     現行の Atlas Main が出さない。この経路は、明示的に有効にした機体だけの
 //     ベンチ試験用の流用である。
-//   - 速度と方位は、駆動許可時の機体前方を +X とする床座標で渡す。Vision による補正は反映されない。
-//     crane のフィールド座標の指令は yaw0（許可時の機体向き）を引いて変換する。
+//   - 速度の方向と目標方位にはフィールド座標を使う。Main で Vision 補正済みの方位が使われる。
 //   - 準備は STOP_EMERGENCY 付きの指令から始める。非停止指令に移ってよいのは、駆動状態が
 //     「準備完了（1）」になってからである。
 
@@ -72,7 +71,7 @@ enum class Phase : uint8_t {
   kOff = 0,       // この機体では使わない（通常の送信経路）
   kPrepare = 1,   // STOP_EMERGENCY 付きの準備指令
   kEnabling = 2,  // 非停止・速度 0。yaw0 を記録し、駆動状態が操作中になるのを待つ
-  kActive = 3,    // 非停止。速度・方位を yaw0 基準に変換して送る
+  kActive = 3,    // 非停止。速度・方位をフィールド座標で送る
 };
 
 struct Feedback
@@ -117,8 +116,8 @@ struct Output
   bool use_pad_polar = false;
   bool stop_emergency = false;
   float velocity_r = 0.0f;
-  float velocity_theta = 0.0f;  // 床座標（駆動許可時の前方が +X）
-  float target_theta = 0.0f;    // 床座標
+  float velocity_theta = 0.0f;  // フィールド座標
+  float target_theta = 0.0f;    // フィールド座標
   float linear_velocity_limit = LINEAR_VELOCITY_LIMIT_MIN;
   float acceleration_limit = ACCELERATION_LIMIT_MIN;
   float angular_velocity_limit = ANGULAR_VELOCITY_LIMIT_MIN;
@@ -203,7 +202,7 @@ public:
       switch (phase_) {
         case Phase::kPrepare:
           if (ready && in.yaw_valid && std::isfinite(in.yaw)) {
-            // 非停止・速度 0 へ。この瞬間の機体向きを、床座標の基準にする（機体は停止中）
+            // 非停止・速度 0 へ。操作中になるまで、この瞬間の機体向きを維持する
             yaw0_ = in.yaw;
             enabling_since_s_ = in.now_s;
             phase_ = Phase::kEnabling;
@@ -250,6 +249,7 @@ public:
         out.stop_emergency = true;
         break;
       case Phase::kEnabling:
+        out.target_theta = wrapAngle(yaw0_);
         out.stop_emergency = false;  // 速度 0 のまま非停止にして、操作中へ進ませる
         break;
       case Phase::kActive:
@@ -259,13 +259,13 @@ public:
         out.velocity_r = in.linear_velocity_limit > 0.0f
                            ? std::clamp(in.velocity_r, 0.0f, out.linear_velocity_limit)
                            : 0.0f;
-        out.velocity_theta = wrapAngle(in.velocity_theta - yaw0_);
+        out.velocity_theta = wrapAngle(in.velocity_theta);
         out.target_theta = resolveTargetTheta(in);
         break;
     }
     if (phase_ != Phase::kActive) {
       holding_heading_ = false;
-      last_target_theta_ = 0.0f;  // yaw0 の向き
+      last_target_theta_ = wrapAngle(yaw0_);
     }
     return out;
   }
@@ -280,17 +280,17 @@ public:
   [[nodiscard]] auto phase() const -> Phase { return phase_; }
 
 private:
-  // 床座標の目標方位。角速度の上限が 0 の間は、0 になった時点の機体の向きを保持する。
+  // フィールド座標の目標方位。角速度の上限が 0 の間は、0 になった時点の機体の向きを保持する。
   // 指令の目標方位をそのまま送ると、引き上げられた上限（0.1 rad/s）で回り続ける
   auto resolveTargetTheta(const Input & in) -> float
   {
     if (in.angular_velocity_limit > 0.0f) {
       holding_heading_ = false;
-      last_target_theta_ = wrapAngle(in.target_theta - yaw0_);
+      last_target_theta_ = wrapAngle(in.target_theta);
     } else if (!holding_heading_) {
       holding_heading_ = true;
       if (in.yaw_valid && std::isfinite(in.yaw)) {
-        last_target_theta_ = wrapAngle(in.yaw - yaw0_);
+        last_target_theta_ = wrapAngle(in.yaw);
       }
     }
     return last_target_theta_;
@@ -330,7 +330,7 @@ private:
   uint32_t stall_count_ = 0;
   float yaw0_ = 0.0f;
   bool holding_heading_ = false;    // 角速度の上限が 0 で、向きを保持している
-  float last_target_theta_ = 0.0f;  // 最後に送った目標方位（床座標）
+  float last_target_theta_ = 0.0f;  // 最後に送った目標方位（フィールド座標）
 };
 
 }  // namespace crane::atlas_pad_polar
