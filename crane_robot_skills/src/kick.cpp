@@ -40,10 +40,14 @@ void Kick::initialize()
   setParameter("path_clearance", path_config.clearance);
   setParameter("path_push_distance", path_config.push_distance);
   setParameter("path_line_width", path_config.line_width);
+  setParameter("path_push_lateral", path_config.push_lateral);
   setParameter("path_lateral_gain", path_config.lateral_gain);
   setParameter("path_average_speed", path_config.average_speed);
   setParameter("path_response_delay", path_config.response_delay);
-  setParameter("path_end_speed", 0.42);
+  // 機体の位置は観測の遅れぶん古い。経路を作るときだけ、速度を使ってこの秒数だけ先へ進める
+  setParameter("path_robot_lead", 0.05);
+  setParameter("path_end_speed", 0.23);     // 押し込む点での速さ [m/s]
+  setParameter("path_behind_speed", 0.15);  // 後方の点で経路が終わるときの速さ [m/s]
   setParameter("enable_pivot_turn", false);
   setParameter("pivot_dribble_power", 0.6);
   setParameter("pivot_omega_limit", 3.0);
@@ -259,24 +263,28 @@ auto Kick::goAroundByPath() -> Status
   config.clearance = getParameter<double>("path_clearance");
   config.push_distance = getParameter<double>("path_push_distance");
   config.line_width = getParameter<double>("path_line_width");
+  config.push_lateral = getParameter<double>("path_push_lateral");
   config.lateral_gain = getParameter<double>("path_lateral_gain");
   config.average_speed = getParameter<double>("path_average_speed");
   config.response_delay = getParameter<double>("path_response_delay");
 
   const Point ball_pos = world_model()->ball().pos;
   const Vector2 kick_vec = computeKickVec();
-  const auto path = planAroundBall(
-    robot()->pose.pos, ball_pos, world_model()->ball().vel, kick_vec, around_side_, config);
+  const Point robot_pos =
+    robot()->pose.pos + robot()->vel.linear * getParameter<double>("path_robot_lead");
+  const auto path =
+    planAroundBall(robot_pos, ball_pos, world_model()->ball().vel, kick_vec, around_side_, config);
   around_side_ = path.side;
 
   drawKickDirectionVisualization(ball_pos, kick_vec);
   visualizer->drawDebugLabel(robot()->pose.pos, "Kick::AROUND_BALL");
 
   command->disableBallAvoidance();
-  if (path.vertices.size() == 1) command->disableCollisionAvoidance();
+  if (path.pushing && path.vertices.size() == 1) command->disableCollisionAvoidance();
   command->setTargetTheta(getAngle(kick_vec))
     .setTargetPosition(path.vertices.front())
-    .setTerminalVelocity(getParameter<double>("path_end_speed"));
+    .setTerminalVelocity(
+      getParameter<double>(path.pushing ? "path_end_speed" : "path_behind_speed"));
   // 2 点目以降は先読み頂点として渡し、角の速度は CM4 の経路追従に決めさせる
   auto & target = command->getEditableMsg().position_target_mode.front();
   target.path_valid = false;

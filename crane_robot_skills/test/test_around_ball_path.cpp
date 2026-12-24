@@ -25,14 +25,17 @@ TEST(AroundBallPath, KeepsClearOfBallFromEveryDirection)
       ASSERT_GE(path.vertices.size(), 1u);
       ASSERT_LE(path.vertices.size(), 3u);  // 機体の位置を足して、経路パケットの上限 4 頂点に収まる
       Point from = robot;
-      for (size_t i = 0; i + 1 < path.vertices.size(); ++i) {
+      const size_t clear_count = path.vertices.size() - (path.pushing ? 1 : 0);
+      for (size_t i = 0; i < clear_count; ++i) {
         const Segment segment{from, path.vertices[i]};
         EXPECT_GT(getClosestPointAndDistance(ball, segment).distance, TOUCH)
           << "kick=" << kick_deg << " robot=" << deg << " segment=" << i;
         from = path.vertices[i];
       }
       // 最後はキック方向へ押し込む
-      EXPECT_GT((path.vertices.back() - from).normalized().dot(kick), 0.95);
+      if (path.pushing) {
+        EXPECT_GT((path.vertices.back() - from).normalized().dot(kick), 0.95);
+      }
     }
   }
 }

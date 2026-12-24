@@ -17,21 +17,25 @@ namespace crane::skills
 {
 struct AroundBallPathConfig
 {
-  double side_offset = 0.20;     // ボールの横を通る点の、ボールからの距離 [m]
-  double behind_offset = 0.23;   // キック線に乗る点の、ボールからの距離 [m]
-  double clearance = 0.15;       // 直進してよいとみなす、経路とボール中心の最短距離 [m]
-  double push_distance = 0.055;  // 触れる位置からさらに押し込む距離 [m]
-  double line_width = 0.014;     // キック線からの横ずれがこれ以下なら、そのまま押し込む [m]
+  double side_offset = 0.22;     // ボールの横を通る点の、ボールからの距離 [m]
+  double behind_offset = 0.25;   // キック線に乗る点の、ボールからの距離 [m]
+  double clearance = 0.13;       // 直進してよいとみなす、経路とボール中心の最短距離 [m]
+  double push_distance = 0.064;  // 触れる位置からさらに押し込む距離 [m]
+  double line_width = 0.009;     // キック線からの横ずれがこれ以下なら、そのまま押し込む [m]
+  // キック線からの横ずれがこれより大きい間は、押し込む点を経路に入れない [m]。CM4 は後方の点の
+  // 0.1 m ほど手前で次の点へ曲がり始めるので、入れておくと線に乗る前にボールへ向かってしまう
+  double push_lateral = 0.04;
   // キック線からの横ずれの、この倍だけ反対側を狙って押し込む。押し込む点は触れる位置より先にあり、
   // 線上を狙うだけでは触れる時点で横ずれが残る
-  double lateral_gain = 2.1;
-  double average_speed = 1.1;    // ボールの動きを見越すときに仮定する、経路上の平均の速さ [m/s]
-  double response_delay = 0.08;  // 指令が動きに表れるまでの遅れ [s]
+  double lateral_gain = 1.7;
+  double average_speed = 1.15;   // ボールの動きを見越すときに仮定する、経路上の平均の速さ [m/s]
+  double response_delay = 0.25;  // 指令が動きに表れるまでの遅れ [s]
 };
 
 struct AroundBallPath
 {
-  std::vector<Point> vertices;  // 機体中心が通る点。最後はボールを押し込む点
+  std::vector<Point> vertices;  // 機体中心が通る点
+  bool pushing = false;         // 最後の点がボールを押し込む点か（false なら後方の点で終わる）
   double side = 1.0;            // 回り込む側（キック方向に対して左が +1）
 };
 
@@ -83,9 +87,11 @@ inline auto planAroundBall(
     } else {
       path.side = previous_side;
     }
+    path.pushing = on_line || (back > 0.0 && std::abs(lateral) <= config.push_lateral);
     touch_time = go(on_line ? Point(push - left * lateral * config.lateral_gain) : push) -
                  std::min(config.push_distance, length) / config.average_speed;
   }
+  if (!path.pushing) path.vertices.pop_back();
   return path;
 }
 }  // namespace crane::skills
