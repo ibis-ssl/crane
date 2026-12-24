@@ -46,6 +46,9 @@ WorldModelPublisherComponent::WorldModelPublisherComponent(const rclcpp::NodeOpt
         msg, field_w, field_h, data_provider_->getLatestPlaySituation().command.name);
     });
 
+  pub_tracker_sources_ =
+    create_publisher<crane_msgs::msg::TrackerSourceStatusArray>("/tracker_sources", 10);
+
   auto robot_id_mask_str = crane::get_or_declare_parameter(this, "robot_id_mask", "1, 2, 3");
   data_provider_->setRobotIDsMask(parseStringToIntArray(robot_id_mask_str));
 
@@ -74,6 +77,7 @@ WorldModelPublisherComponent::WorldModelPublisherComponent(const rclcpp::NodeOpt
 
   using std::chrono::operator""ms;
   timer = rclcpp::create_timer(this, get_clock(), 16ms, [this]() {
+    publishTrackerSources();
     bool available = data_provider_->available();
     RCLCPP_DEBUG_THROTTLE(
       get_logger(), *get_clock(), 1000, "data_provider.available() = %s",
@@ -138,6 +142,15 @@ auto WorldModelPublisherComponent::publishWorldModel() -> void
   // 物理的に反映できない（getMsg()のコピーは既にpublish済み）ため、publish直前に打刻する。
   wrapper_->addDelayCheckpoint("world_model_published", "");
   pub_world_model.publish(wrapper_->getMsg());
+}
+
+auto WorldModelPublisherComponent::publishTrackerSources() -> void
+{
+  crane_msgs::msg::TrackerSourceStatusArray msg;
+  msg.sources = data_provider_->takeTrackerSources();
+  if (msg.sources.empty()) return;
+  msg.header.stamp = now();
+  pub_tracker_sources_->publish(msg);
 }
 
 auto WorldModelPublisherComponent::publishVisualization() -> void

@@ -1,6 +1,13 @@
 uint8 id
 
+# 計画・制御に使う推定位置
 geometry_msgs/Pose2D pose
+
+# pose の出どころ。TRACKER 以外では、機体へ観測として送るのは pose ではなく vision
+uint8 POSE_SOURCE_TRACKER=0        # トラッカーの最新フレーム
+uint8 POSE_SOURCE_ODOM_FALLBACK=1  # ビジョン途絶中の feedback の odom による代用
+uint8 POSE_SOURCE_HELD=2           # トラッカーの外挿を捨て、最後の正常な位置に据え置いた値
+uint8 pose_source
 
 geometry_msgs/Pose2D velocity
 float32 velocity_norm
@@ -8,8 +15,7 @@ float32 velocity_norm
 geometry_msgs/Pose2D acceleration
 float32 acceleration_norm
 
-# If robot is detected by vision in this frame, this field is set to true
-
+# 最後の正常な観測。pose と stamp は同じ観測の組
 Pose2DStamped vision
 
 # 入力ソース別の検出状態

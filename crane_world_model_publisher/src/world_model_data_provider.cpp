@@ -26,6 +26,18 @@
 namespace crane
 {
 
+namespace
+{
+// steady_clock の受信時刻をシステム時計に直す（処理待ちの時間を差し引く）
+auto toSystemTime(std::chrono::steady_clock::time_point steady)
+  -> std::chrono::system_clock::time_point
+{
+  return std::chrono::system_clock::now() -
+         std::chrono::duration_cast<std::chrono::system_clock::duration>(
+           std::chrono::steady_clock::now() - steady);
+}
+}  // namespace
+
 WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
 : node(node),
   our_team_color_(TeamColor::BLUE),
@@ -350,6 +362,8 @@ auto WorldModelDataProvider::on_udp_timer() -> void
       if (
         wrapper_packet.ParseFromString(tracker_packet.data) && wrapper_packet.has_tracked_frame() &&
         acceptsTracker(wrapper_packet)) {
+        tracker_source_recorder_.record(
+          wrapper_packet, true, toSystemTime(tracker_packet.recv_time));
         auto tracked_frame_msg = parseTrackedFrameFromWrapper(wrapper_packet);
         latest_tracked_frame = tracked_frame_msg;
         has_tracked_frame_updated_ = true;
@@ -720,6 +734,7 @@ auto WorldModelDataProvider::applyOdomFallback(
   // ずれが累積する。観測を固定すれば閉ループにならない。
   robot.pose.x = input.odom_x;
   robot.pose.y = input.odom_y;
+  robot.pose_source = crane_msgs::msg::RobotInfo::POSE_SOURCE_ODOM_FALLBACK;
   if (
     feedback.odom_speed.size() >= 2 && std::isfinite(feedback.odom_speed[0]) &&
     std::isfinite(feedback.odom_speed[1])) {
@@ -1074,8 +1089,7 @@ auto WorldModelDataProvider::processTrackedFrame(
   // 受信時刻は UDP 受信時の wall clock（ROS 時計は sim time のことがあるため使わない）。
   TrackerFrameDecision gate_decision;
   {
-    const auto queue_delay = std::chrono::steady_clock::now() - recv_steady;
-    const auto recv_wall = std::chrono::system_clock::now() - queue_delay;
+    const auto recv_wall = toSystemTime(recv_steady);
     TrackerFrameSample sample;
     sample.has_frame_id = tracked_frame.frame_number != 0 || tracked_frame.timestamp != 0.0;
     sample.frame_number = tracked_frame.frame_number;
@@ -1227,6 +1241,7 @@ auto WorldModelDataProvider::applyTrackerStaleHold(
   robot.pose.x = good.x;
   robot.pose.y = good.y;
   robot.pose.theta = crane::normalizeAngle(good.theta);
+  robot.pose_source = crane_msgs::msg::RobotInfo::POSE_SOURCE_HELD;
   robot.velocity.x = good.vx;
   robot.velocity.y = good.vy;
   robot.velocity_norm = static_cast<float>(std::hypot(good.vx, good.vy));

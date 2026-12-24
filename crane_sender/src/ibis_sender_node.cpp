@@ -665,19 +665,13 @@ private:
     freeifaddrs(interfaces);
   }
 
-  // Radxa へ送る観測位置。world model が odom 代用中なら最後の正常な観測、それ以外は current_pose。
-  std::pair<double, double> selectVisionObservation(const crane_msgs::msg::RobotCommand & command)
+  // world model の味方機体。無ければ nullptr
+  const crane_msgs::msg::RobotInfo * findOurRobot(uint8_t robot_id) const
   {
-    if (world_model) {
-      for (const auto & robot : world_model->getMsg().robot_info_ours) {
-        if (robot.id != command.robot_id) continue;
-        const bool stamp_valid = robot.vision.stamp.sec != 0 || robot.vision.stamp.nanosec != 0;
-        return vision_observation::selectObservationXY(
-          command.current_pose.x, command.current_pose.y, robot.pose.x, robot.pose.y,
-          robot.vision.pose.x, robot.vision.pose.y, stamp_valid);
-      }
-    }
-    return {command.current_pose.x, command.current_pose.y};
+    if (!world_model) return nullptr;
+    const auto & robots = world_model->getMsg().robot_info_ours;
+    const auto it = std::ranges::find(robots, robot_id, &crane_msgs::msg::RobotInfo::id);
+    return it == robots.end() ? nullptr : &*it;
   }
 
   // Atlas を止めるべきほど Vision が古いか。odom 代用中は、続けてよい期限を world model が管理して
@@ -693,14 +687,8 @@ private:
     const auto & wm = world_model->getMsg();
     const double wm_age_ms = (clock.now() - rclcpp::Time(wm.header.stamp)).nanoseconds() / 1e6;
     if (wm_age_ms > vision_observation::VISION_AGE_LIMIT_MS) return true;
-    for (const auto & robot : wm.robot_info_ours) {
-      if (robot.id != command.robot_id) continue;
-      const bool stamp_valid = robot.vision.stamp.sec != 0 || robot.vision.stamp.nanosec != 0;
-      // 代用中でも odom が最後の観測と一致していれば代用と見分けられず、止まる側になる
-      return !vision_observation::isOdomSubstituted(
-        robot.pose.x, robot.pose.y, robot.vision.pose.x, robot.vision.pose.y, stamp_valid);
-    }
-    return true;
+    const auto * robot = findOurRobot(command.robot_id);
+    return robot == nullptr || !vision_observation::isOdomSubstituted(*robot);
   }
 
   RobotCommandV2 createRobotPacket(
@@ -723,13 +711,16 @@ private:
     packet.header = 0x00;
     packet.check_counter = counter;
     {
-      // odom 代用中は、制御用の current_pose（odom）ではなく最後の正常な観測を送る。
-      // 経過時間は観測の時刻から計算しているので、この組で Radxa の移動量の加算が整合する。
-      auto [obs_x, obs_y] = selectVisionObservation(command);
-      packet.vision_global_pos[0] = obs_x;
-      packet.vision_global_pos[1] = obs_y;
+      // 推定位置が観測でないとき（odom 代用など）は、最後の正常な観測を送る。
+      // 経過時間は観測の時刻から計算しているので、この組で機体側の移動量の加算が整合する。
+      const auto * robot = findOurRobot(command.robot_id);
+      const auto observation =
+        robot ? vision_observation::selectObservation(command.current_pose, *robot)
+              : command.current_pose;
+      packet.vision_global_pos[0] = observation.x;
+      packet.vision_global_pos[1] = observation.y;
+      packet.vision_global_theta = observation.theta;
     }
-    packet.vision_global_theta = command.current_pose.theta;
     packet.is_vision_available =
       std::count(available_ids.begin(), available_ids.end(), command.robot_id) == 1;
     packet.target_global_theta = command.target_theta;

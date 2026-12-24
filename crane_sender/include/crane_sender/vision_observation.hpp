@@ -7,52 +7,55 @@
 #ifndef CRANE_SENDER__VISION_OBSERVATION_HPP_
 #define CRANE_SENDER__VISION_OBSERVATION_HPP_
 
-// Radxa(Orion_CM4 の AtlasOdometry)へ送る「Vision 観測位置」の選択。ROS に依存しない。
+// 機体へ送る「Vision 観測」の選択。ノードに依存しない。
 //
-// Radxa は「受け取った観測位置 + 観測後の移動量（経過時間分）」を odom として返す。
-// world_model_publisher が odom 代用（robot_odom_fallback_sec > 0）で制御用の pose を odom に
-// 置き換えている間、その pose を観測として送ると、
+// RobotInfo は 2 つの位置を持つ。pose は計画・制御に使う推定、vision は最後の正常な観測。
+// 機体（Main・Radxa）は「受け取った観測 + 観測後の移動量（経過時間分）」で現在位置を求めるので、
+// 観測でない値を観測として送ると移動量が二重に足される。odom 代用中に pose を送ると、
 //   - 観測が odom なのに経過時間も足される（移動量の二重加算）
 //   - 送り返した odom がフィードバックの遅れ分だけ古く、1 周期ごとにその分の移動が失われる
-// という閉ループになり、位置が発散する。そこで代用中は、world model が残している
-// 最後の正常な観測（vision.pose / vision.stamp）をそのまま送る。経過時間は vision.stamp から
-// 計算されるので、観測と経過時間の組は常に整合する。
-//
-// 代用中かどうかは world model の既存フィールドで判定する。通常は pose と vision.pose が
-// 同じ値（トラッカー由来）だが、代用中だけ pose が odom になり vision.pose と食い違う。
+// という閉ループになり、位置が発散する。そこで pose がトラッカーの値でないときは vision を送る。
+// 経過時間は vision.stamp から計算されるので、観測と経過時間の組は常に整合する。
 
 #include <cmath>
-#include <utility>
+#include <crane_msgs/msg/robot_info.hpp>
+#include <geometry_msgs/msg/pose2_d.hpp>
+#include <numbers>
 
 namespace crane::vision_observation
 {
 // 最後の Vision の検出からこの時間を超えたら止まる [ms]。CM4・G474 の停止判定と同じ値
 constexpr int VISION_AGE_LIMIT_MS = 500;
 
-// 代用中とみなす pose と vision.pose の最小の食い違い [m]。通常は完全に一致する。
-constexpr double SUBSTITUTION_MIN_DIFF_M = 1e-4;
-
-inline auto isOdomSubstituted(
-  double pose_x, double pose_y, double vision_x, double vision_y, bool vision_stamp_valid) -> bool
+inline auto hasObservation(const crane_msgs::msg::RobotInfo & robot) -> bool
 {
-  if (!vision_stamp_valid) return false;
-  if (
-    !std::isfinite(pose_x) || !std::isfinite(pose_y) || !std::isfinite(vision_x) ||
-    !std::isfinite(vision_y)) {
-    return false;
-  }
-  return std::hypot(pose_x - vision_x, pose_y - vision_y) > SUBSTITUTION_MIN_DIFF_M;
+  return (robot.vision.stamp.sec != 0 || robot.vision.stamp.nanosec != 0) &&
+         std::isfinite(robot.vision.pose.x) && std::isfinite(robot.vision.pose.y) &&
+         std::isfinite(robot.vision.pose.theta);
 }
 
-// Radxa へ送る観測位置 (x, y)。代用中は最後の正常な観測、それ以外は指令の current_pose。
-inline auto selectObservationXY(
-  double command_x, double command_y, double pose_x, double pose_y, double vision_x,
-  double vision_y, bool vision_stamp_valid) -> std::pair<double, double>
+// 観測が古くても走り続けてよい odom 代用中か。代用の期限は world model が管理する。
+// ほかの出どころ（据え置き・予測など）は位置の根拠が増えていないので、ここに含めない。
+inline auto isOdomSubstituted(const crane_msgs::msg::RobotInfo & robot) -> bool
 {
-  if (isOdomSubstituted(pose_x, pose_y, vision_x, vision_y, vision_stamp_valid)) {
-    return {vision_x, vision_y};
+  return robot.pose_source == crane_msgs::msg::RobotInfo::POSE_SOURCE_ODOM_FALLBACK &&
+         hasObservation(robot);
+}
+
+// 機体へ送る観測。pose がトラッカーの値なら指令の current_pose、それ以外は最後の正常な観測。
+inline auto selectObservation(
+  const geometry_msgs::msg::Pose2D & command_pose, const crane_msgs::msg::RobotInfo & robot)
+  -> geometry_msgs::msg::Pose2D
+{
+  if (
+    robot.pose_source == crane_msgs::msg::RobotInfo::POSE_SOURCE_TRACKER ||
+    !hasObservation(robot)) {
+    return command_pose;
   }
-  return {command_x, command_y};
+  auto observation = robot.vision.pose;
+  // vision.pose.theta はトラッカーの値のままで、送信形式の範囲（±π）に収まるとは限らない
+  observation.theta = std::remainder(observation.theta, 2.0 * std::numbers::pi);
+  return observation;
 }
 }  // namespace crane::vision_observation
 
