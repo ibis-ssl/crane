@@ -46,8 +46,21 @@ void Kick::initialize()
   setParameter("path_response_delay", path_config.response_delay);
   // 観測の遅れぶん古い機体とボールの位置を、経路を作るときだけ、この秒数だけ先へ進める
   setParameter("path_observation_lead", 0.105);
-  setParameter("path_end_speed", 0.25);     // 押し込む点での速さ [m/s]
-  setParameter("path_behind_speed", 0.02);  // 後方の点で経路が終わるときの速さ [m/s]
+  setParameter("path_end_speed", 0.25);        // 押し込む点での速さ [m/s]
+  setParameter("path_behind_speed", 0.02);     // 後方の点で経路が終わるときの速さ [m/s]
+  setParameter("path_behind_tolerance", 0.0);  // 後方の点の許容誤差 [m]。0 ならプランナの既定
+  // use_path のとき、後方に着いたらキック線を追う（調整中。既定は無効）
+  const KickLineConfig line_config;
+  setParameter("use_line", false);
+  setParameter("line_enter", line_config.enter_lateral);
+  setParameter("line_exit", line_config.exit_lateral);
+  setParameter("line_ok", line_config.push_lateral);
+  setParameter("line_carrot", line_config.carrot);
+  setParameter("line_margin", line_config.margin);
+  setParameter("line_cone", line_config.cone);
+  setParameter("line_lead", line_config.lead);
+  setParameter("line_integral", line_config.integral);
+  setParameter("line_push_speed", 0.213);  // ボールに対する押し込みの速さ [m/s]
   setParameter("enable_pivot_turn", false);
   setParameter("pivot_dribble_power", 0.6);
   setParameter("pivot_omega_limit", 3.0);
@@ -272,10 +285,37 @@ auto Kick::goAroundByPath() -> Status
   const Vector2 kick_vec = computeKickVec();
   const double lead = getParameter<double>("path_observation_lead");
   const Vector2 ball_vel = world_model()->ball().vel;
-  const auto path = planAroundBall(
+  auto path = planAroundBall(
     robot()->pose.pos + robot()->vel.linear * lead, ball_pos + ball_vel * lead, ball_vel, kick_vec,
     around_side_, config);
   around_side_ = path.side;
+  double end_speed = getParameter<double>(path.pushing ? "path_end_speed" : "path_behind_speed");
+  if (getParameter<bool>("use_line")) {
+    KickLineConfig line_config;
+    line_config.enter_lateral = getParameter<double>("line_enter");
+    line_config.exit_lateral = getParameter<double>("line_exit");
+    line_config.push_lateral = getParameter<double>("line_ok");
+    line_config.carrot = getParameter<double>("line_carrot");
+    line_config.push_distance = config.push_distance;
+    line_config.margin = getParameter<double>("line_margin");
+    line_config.cone = getParameter<double>("line_cone");
+    line_config.lead = getParameter<double>("line_lead");
+    line_config.integral = getParameter<double>("line_integral");
+    const auto now = std::chrono::steady_clock::now();
+    const double elapsed = std::chrono::duration<double>(now - last_line_update_).count();
+    last_line_update_ = now;
+    if (elapsed > 0.2) line_follower_.reset();  // 間が空いたら、前の追従の続きとみなさない
+    const Vector2 rel = robot()->pose.pos + (robot()->vel.linear - ball_vel) * lead - ball_pos;
+    if (
+      const auto line = line_follower_.update(
+        rel, ball_pos, ball_vel, kick_vec, std::min(elapsed, 0.05), line_config)) {
+      path.vertices = {line->target};
+      path.pushing = line->pushing;
+      // 経路の終わりの速さは最後の区間の向きにしか効かないので、キック方向の成分だけを足す
+      end_speed = std::max(0.0, ball_vel.dot(kick_vec)) +
+                  (path.pushing ? getParameter<double>("line_push_speed") : 0.02);
+    }
+  }
 
   drawKickDirectionVisualization(ball_pos, kick_vec);
   visualizer->drawDebugLabel(robot()->pose.pos, "Kick::AROUND_BALL");
@@ -284,14 +324,18 @@ auto Kick::goAroundByPath() -> Status
   if (path.pushing && path.vertices.size() == 1) command->disableCollisionAvoidance();
   command->setTargetTheta(getAngle(kick_vec))
     .setTargetPosition(path.vertices.front())
-    .setTerminalVelocity(
-      getParameter<double>(path.pushing ? "path_end_speed" : "path_behind_speed"));
+    .setTerminalVelocity(end_speed);
   // 2 点目以降は先読み頂点として渡し、角の速度は CM4 の経路追従に決めさせる
   auto & target = command->getEditableMsg().position_target_mode.front();
   target.path_valid = false;
   target.path_vertex_x.clear();
   target.path_vertex_y.clear();
   target.path_vertex_tolerance.clear();
+  const float behind_tolerance = getParameter<double>("path_behind_tolerance");
+  for (size_t i = 0; i < path.vertices.size(); ++i) {  // 先頭は目標の分
+    const bool is_behind = path.pushing && i + 2 == path.vertices.size();
+    target.path_vertex_tolerance.push_back(is_behind ? behind_tolerance : 0.0f);
+  }
   for (size_t i = 1; i < path.vertices.size(); ++i) {
     target.path_vertex_x.push_back(static_cast<float>(path.vertices[i].x()));
     target.path_vertex_y.push_back(static_cast<float>(path.vertices[i].y()));

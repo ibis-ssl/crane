@@ -81,4 +81,52 @@ TEST(AroundBallPath, AimsBeyondLineToRemoveLateralError)
   ASSERT_EQ(path.vertices.size(), 1u);
   EXPECT_LT(path.vertices.front().y(), 0.0);
 }
+
+// 線に入る幅と出る幅が違うので、境目の横ずれで回り込みと行き来しない
+TEST(KickLineFollower, KeepsFollowingUntilExitLateral)
+{
+  const KickLineConfig config;
+  const Vector2 kick(1.0, 0.0);
+  const double between = (config.enter_lateral + config.exit_lateral) / 2;
+  KickLineFollower follower;
+  const auto update = [&](double back, double lateral) {
+    return follower.update({-back, lateral}, {0.0, 0.0}, {0.0, 0.0}, kick, 0.016, config);
+  };
+  EXPECT_FALSE(update(0.2, between));
+  EXPECT_TRUE(update(0.2, config.enter_lateral - 0.01));
+  EXPECT_TRUE(update(0.2, between));
+  EXPECT_FALSE(update(0.2, config.exit_lateral + 0.01));
+  EXPECT_FALSE(update(0.2, between));
+  EXPECT_FALSE(update(-0.2, 0.0));  // ボールの前にいるときは追わない
+}
+
+// 横ずれが残っている間は、ボールに触れない位置で待つ
+TEST(KickLineFollower, WaitsBehindBallUntilAligned)
+{
+  const KickLineConfig config;
+  KickLineFollower follower;
+  const auto wait =
+    follower.update({-0.2, 0.03}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 0.016, config);
+  ASSERT_TRUE(wait);
+  EXPECT_FALSE(wait->pushing);
+  EXPECT_LT(wait->target.x(), -TOUCH);
+  const auto push =
+    follower.update({-0.12, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 0.016, config);
+  ASSERT_TRUE(push);
+  EXPECT_TRUE(push->pushing);
+  EXPECT_GT(push->target.x(), -TOUCH);
+}
+
+// 残り続ける横ずれの分だけ目標を反対側へ動かす。量には上限がある
+TEST(KickLineFollower, IntegratesRemainingLateralErrorWithinLimit)
+{
+  const KickLineConfig config;
+  KickLineFollower follower;
+  std::optional<KickLineFollower::Output> out;
+  for (int i = 0; i < 1000; ++i) {
+    out = follower.update({-0.2, 0.02}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 0.016, config);
+  }
+  ASSERT_TRUE(out);
+  EXPECT_NEAR(out->target.y(), -config.integral_limit, 1e-9);
+}
 }  // namespace crane::skills

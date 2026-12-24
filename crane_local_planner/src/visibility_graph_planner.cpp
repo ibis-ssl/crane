@@ -437,6 +437,17 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
   output.terminal_velocity_x = direction.x() * terminal_speed;
   output.terminal_velocity_y = direction.y() * terminal_speed;
 
+  // 途中の頂点の許容誤差。スキルの指定（目標、先読み頂点の順）を座標で対応づけ、なければ既定値
+  const auto vertexTolerance = [&](const Point & vertex) {
+    const auto & tolerance = input.path_vertex_tolerance;
+    for (size_t i = 0; i < tolerance.size() && i <= input.path_vertex_x.size(); ++i) {
+      const Point p = i == 0 ? Point(input.target_x, input.target_y)
+                             : Point(input.path_vertex_x[i - 1], input.path_vertex_y[i - 1]);
+      if (tolerance[i] > 0.0f && (p - vertex).norm() < 1e-3) return tolerance[i];
+    }
+    return static_cast<float>(corner_tolerance_);
+  };
+
   // 経路パケット（byte 38..60）用の頂点・世代番号・終端速度を設定
   output.path_valid = false;
   output.path_generation = 0;
@@ -520,7 +531,7 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
         output.path_vertex_y.push_back(static_cast<float>(tx_path[i].y()));
         const bool is_intermediate = (i > 0 && i + 1 < tx_path.size());
         output.path_vertex_tolerance.push_back(
-          is_intermediate ? static_cast<float>(corner_tolerance_) : 0.0f);
+          is_intermediate ? vertexTolerance(tx_path[i]) : 0.0f);
       }
     }
   }

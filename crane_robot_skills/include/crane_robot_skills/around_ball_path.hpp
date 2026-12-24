@@ -11,6 +11,7 @@
 #include <cmath>
 #include <crane_geometry/boost_geometry.hpp>
 #include <crane_geometry/geometry_operations.hpp>
+#include <optional>
 #include <vector>
 
 namespace crane::skills
@@ -106,6 +107,68 @@ inline auto planAroundBall(
   if (!path.pushing) path.vertices.pop_back();
   return path;
 }
+
+struct KickLineConfig
+{
+  double enter_lateral = 0.057;  // 横ずれがこれより小さくなったら線を追い始める [m]
+  double exit_lateral = 0.104;   // 追い始めた後は、横ずれがこれを超えるまで回り込みに戻さない [m]
+  double push_lateral =
+    0.010;                // 横ずれがこれより小さければ押し込む（始めた後は 1.6 倍まで許す）[m]
+  double carrot = 0.162;  // 押し込むとき、機体からこれだけ先の線上の点を目標にする [m]
+  double push_distance = 0.08;   // 目標は、触れる位置からこれより先へは進めない [m]
+  double margin = 0.005;         // 押し込む前に待つ位置の、触れる位置からの余裕 [m]
+  double cone = 0.169;           // 横ずれのこの倍だけ、待つ位置をさらに後ろへ下げる
+  double lead = 0.357;           // 動くボールに並走するため、目標を先へ進める時間 [s]
+  double integral = 3.47;        // 残った横ずれを打ち消す積分の強さ [1/s]
+  double integral_limit = 0.04;  // 積分で動かす目標の上限 [m]
+};
+
+// ボールの後方に着いた後、ボールと一緒に動くキック線を追う。
+// 毎周期 planAroundBall に任せると、少しの横ずれで後方や横の点が経路に戻り、押し込みと後退を
+// 繰り返すことがある。出入りの幅を変えてそれを防ぎ、機体が横へ流れる分は積分で打ち消す。
+class KickLineFollower
+{
+public:
+  struct Output
+  {
+    Point target;
+    bool pushing;
+  };
+
+  void reset() { *this = KickLineFollower(); }
+
+  // rel は同じ時刻の、ボールから見た機体の位置。線を追わないときは nullopt を返す
+  std::optional<Output> update(
+    const Vector2 & rel, const Point & ball, const Vector2 & ball_velocity,
+    const Vector2 & kick_dir, double dt, const KickLineConfig & config)
+  {
+    constexpr double TOUCH_DISTANCE = 0.09 + 0.0215;
+    constexpr double MIN_BACK = 0.05;
+    const Vector2 left(-kick_dir.y(), kick_dir.x());
+    const double back = -rel.dot(kick_dir);
+    const double lateral = rel.dot(left);
+    const double limit = active_ ? config.exit_lateral : config.enter_lateral;
+    if (back <= (active_ ? MIN_BACK : TOUCH_DISTANCE) || std::abs(lateral) >= limit) {
+      reset();
+      return std::nullopt;
+    }
+    active_ = true;
+    pushing_ = std::abs(lateral) < config.push_lateral * (pushing_ ? 1.6 : 1.0);
+    bias_ = std::clamp(
+      bias_ - lateral * config.integral * dt, -config.integral_limit, config.integral_limit);
+    const double target_back =
+      pushing_
+        ? std::clamp(back - config.carrot, TOUCH_DISTANCE - config.push_distance, TOUCH_DISTANCE)
+        : TOUCH_DISTANCE + config.margin + config.cone * std::abs(lateral);
+    return Output{
+      ball + ball_velocity * config.lead - kick_dir * target_back + left * bias_, pushing_};
+  }
+
+private:
+  bool active_ = false;
+  bool pushing_ = false;
+  double bias_ = 0.0;  // 目標を横へずらす量 [m]
+};
 }  // namespace crane::skills
 
 #endif  // CRANE_ROBOT_SKILLS__AROUND_BALL_PATH_HPP_
