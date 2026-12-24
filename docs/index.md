@@ -17,6 +17,7 @@ Crane は Vision から世界モデルを作り、セッションで役割を割
 - [トラッカーと走行制御の接続](duck_control_integration.md)
 - [ボールトラッキング](ball_tracking_system.md)
 - [調査記録: 2026-12-19 Atlas 実機 Test プラン走行](logs/2026-12-19_atlas-test-plan-run.md)
+- [調査記録: 2026-12-20 の走行での ER-Force と Duck の比較](logs/2026-12-25_tracker-compare.md)
 - [攻撃](offense.md) / [Attacker](attacker.md) / [パス](pass.md) / [守備](defense.md)
 
 ロボット全体の仕様（パケット・ポート・停止判定）は [ibis-ssl/specs](https://github.com/ibis-ssl/specs) が正本です。API・設定値・実装一覧はソースが正本です。このガイドには手順・設計理由・制約を残します。
