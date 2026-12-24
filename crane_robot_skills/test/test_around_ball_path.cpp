@@ -63,6 +63,18 @@ TEST(AroundBallPath, LeadsMovingBall)
   EXPECT_LT(lead, 0.3);
 }
 
+// 横切るボールの後ろ側を通るとき、まだ手前にいるボールからも間隔を取る
+TEST(AroundBallPath, KeepsSideOffsetFromBallThatHasNotMovedYet)
+{
+  const Vector2 kick(0.0, 1.0);
+  const Point robot(0.0, 0.25);
+  const auto path = planAroundBall(robot, {0.0, 0.0}, {-0.3, 0.0}, kick, -1.0, CONFIG);
+  ASSERT_GE(path.vertices.size(), 2u);
+  EXPECT_EQ(path.side, -1.0);  // キック方向に対して右（+x）が、ボールの後ろ側
+  const double pass_time = (path.vertices.front() - robot).norm() / CONFIG.average_speed;
+  EXPECT_GE(path.vertices.front().x() + 0.3 * pass_time, CONFIG.side_offset - 0.01);
+}
+
 TEST(AroundBallPath, AimsBeyondLineToRemoveLateralError)
 {
   const auto path = planAroundBall({-0.3, 0.01}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 1.0, CONFIG);

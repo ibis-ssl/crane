@@ -44,10 +44,10 @@ void Kick::initialize()
   setParameter("path_lateral_gain", path_config.lateral_gain);
   setParameter("path_average_speed", path_config.average_speed);
   setParameter("path_response_delay", path_config.response_delay);
-  // 機体の位置は観測の遅れぶん古い。経路を作るときだけ、速度を使ってこの秒数だけ先へ進める
-  setParameter("path_robot_lead", 0.05);
-  setParameter("path_end_speed", 0.23);     // 押し込む点での速さ [m/s]
-  setParameter("path_behind_speed", 0.15);  // 後方の点で経路が終わるときの速さ [m/s]
+  // 観測の遅れぶん古い機体とボールの位置を、経路を作るときだけ、この秒数だけ先へ進める
+  setParameter("path_observation_lead", 0.105);
+  setParameter("path_end_speed", 0.25);     // 押し込む点での速さ [m/s]
+  setParameter("path_behind_speed", 0.02);  // 後方の点で経路が終わるときの速さ [m/s]
   setParameter("enable_pivot_turn", false);
   setParameter("pivot_dribble_power", 0.6);
   setParameter("pivot_omega_limit", 3.0);
@@ -270,10 +270,11 @@ auto Kick::goAroundByPath() -> Status
 
   const Point ball_pos = world_model()->ball().pos;
   const Vector2 kick_vec = computeKickVec();
-  const Point robot_pos =
-    robot()->pose.pos + robot()->vel.linear * getParameter<double>("path_robot_lead");
-  const auto path =
-    planAroundBall(robot_pos, ball_pos, world_model()->ball().vel, kick_vec, around_side_, config);
+  const double lead = getParameter<double>("path_observation_lead");
+  const Vector2 ball_vel = world_model()->ball().vel;
+  const auto path = planAroundBall(
+    robot()->pose.pos + robot()->vel.linear * lead, ball_pos + ball_vel * lead, ball_vel, kick_vec,
+    around_side_, config);
   around_side_ = path.side;
 
   drawKickDirectionVisualization(ball_pos, kick_vec);
