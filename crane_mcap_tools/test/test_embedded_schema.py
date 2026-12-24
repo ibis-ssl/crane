@@ -113,6 +113,37 @@ def test_changed_type_is_read_with_embedded_definition(reader, monkeypatch):
     assert_same(messages["/robot_commands"], robot_commands())
 
 
+def fake_reader(definitions, type_description_hash):
+    topic = SimpleNamespace(
+        name="/t",
+        type="crane_msgs/msg/WorldModel",
+        type_description_hash=type_description_hash,
+    )
+    return SimpleNamespace(
+        get_all_topics_and_types=lambda: [topic],
+        get_all_message_definitions=lambda: definitions,
+    )
+
+
+def test_bag_without_hash_prefers_embedded_definition():
+    definition = SimpleNamespace(
+        topic_type="crane_msgs/msg/WorldModel",
+        encoding="ros2msg",
+        encoded_message_definition="uint32 old",
+    )
+    old = b"\x00\x01\x00\x00" + struct.pack("<I", 7)
+
+    assert make_decoders(fake_reader([definition], ""))["/t"](old).old == 7
+    # 定義も無ければ、インストール済みの型で読むしかない
+    decoder = make_decoders(fake_reader([], ""))["/t"]
+    assert decoder(serialize_message(world_model())) == world_model()
+
+
+def test_unsupported_cdr_representation_is_an_error():
+    with pytest.raises(ValueError, match="CDR 表現"):
+        compile_decoder("pkg/msg/Root", "uint32 a")(b"\x00\x07\x00\x00" + bytes(4))
+
+
 def test_only_requested_topics_are_returned(reader):
     assert set(make_decoders(reader, {"/world_model", "/missing"})) == {"/world_model"}
 

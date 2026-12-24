@@ -46,6 +46,9 @@ class _Cursor:
     """CDR の読み取り位置. 整列はカプセル化ヘッダーの直後を基準にする."""
 
     def __init__(self, data: bytes):
+        # 0x0000 / 0x0001 は通常の CDR。ほかの表現は整列の規則が違う
+        if data[0] != 0 or data[1] > 1:
+            raise ValueError(f"未対応の CDR 表現です: {data[:2].hex()}")
         self.data = data
         self.pos = _CDR_HEADER_SIZE
         self.endian = "<" if data[1] & 1 else ">"
@@ -187,7 +190,7 @@ def make_decoders(reader: Any, topics: set[str] | None = None) -> dict[str, Deco
     """トピックごとの復号関数を返す. topics を省くと bag の全トピックが対象.
 
     記録時と型が同じなら通常の `deserialize_message`、違えば埋め込みの定義で読む。
-    ハッシュが記録されていない bag は、比べられないので通常の方法で読む。
+    ハッシュが無い bag は型が同じか分からないので、定義があれば定義で読む。
     """
     from rclpy.serialization import deserialize_message
     from rosidl_runtime_py.utilities import get_message
@@ -202,7 +205,7 @@ def make_decoders(reader: Any, topics: set[str] | None = None) -> dict[str, Deco
         if topics is not None and topic.name not in topics:
             continue
         recorded = topic.type_description_hash
-        if not recorded or recorded == installed_type_hash(topic.type):
+        if recorded and recorded == installed_type_hash(topic.type):
             decoders[topic.name] = installed_decoder(topic.type)
             continue
         if definitions is None:
@@ -210,6 +213,11 @@ def make_decoders(reader: Any, topics: set[str] | None = None) -> dict[str, Deco
             for entry in reader.get_all_message_definitions():
                 definitions.setdefault(entry.topic_type, []).append(entry)
         candidates = definitions.get(topic.type, [])
+        if not recorded and not any(
+            d.encoding == "ros2msg" and d.encoded_message_definition for d in candidates
+        ):
+            decoders[topic.name] = installed_decoder(topic.type)
+            continue
         if len({d.encoded_message_definition for d in candidates}) > 1:
             # rosbag2 の API では、どのトピックがどの定義で書かれたかを特定できない
             raise ValueError(
