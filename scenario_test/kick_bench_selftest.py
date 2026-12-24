@@ -14,7 +14,7 @@ def run(xy, theta=0.0, ball_v=(0.0, 0.0), kick_angle=0.0):
     robot = np.column_stack((xy, np.full(n, theta)))
     ball_v = np.tile(ball_v, (n, 1))
     ball = ball_v * t[:, None]
-    return evaluate(t, robot, np.gradient(xy, DT, axis=0), ball, ball_v, kick_angle)
+    return evaluate(t, robot, ball, ball_v, kick_angle)
 
 
 def line(start, end, seconds=1.0):

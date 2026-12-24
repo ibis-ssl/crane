@@ -31,6 +31,13 @@ if pgrep -f "crane_sender/ibis_sender_node|crane_bringup crane.launch.xml" >/dev
     exit 1
 fi
 
+# 電池交換などで CM4 が再起動すると、制御プロセスは止まったままになる
+ROBOT_URL="${ROBOT_URL:-http://192.168.20.108:8000}"
+if ! curl -s -m 3 "$ROBOT_URL/status" | grep -q '"running":true'; then
+    echo "error: 機体の制御が動いていません（$ROBOT_URL/start への POST が必要）" >&2
+    exit 1
+fi
+
 BAGS_BEFORE="$(find "$LOG_ROOT" -mindepth 3 -maxdepth 3 -type d -name 'rosbag2_*' 2>/dev/null | sort)"
 
 setsid ros2 launch crane_bringup crane.launch.xml \
@@ -49,10 +56,10 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 
 sleep 20 # ノード起動と受信（Vision・Tracker・feedback）の安定待ち
-ros2 topic pub --once /session_injection std_msgs/msg/String "{data: KICK_BENCH}" >/dev/null 2>&1
+timeout 10 ros2 topic pub --once /session_injection std_msgs/msg/String "{data: KICK_BENCH}" >/dev/null 2>&1
 sleep 1
 for name in ${SCENARIO//,/ }; do
-    ros2 topic pub --once /kick_bench/scenario std_msgs/msg/String "{data: ${name}}" >/dev/null 2>&1
+    timeout 10 ros2 topic pub --once /kick_bench/scenario std_msgs/msg/String "{data: ${name}}" >/dev/null 2>&1
     timeout "$LIMIT" ros2 topic echo /kick_bench/status --field data 2>/dev/null |
         grep -m1 "\"scenario\":\"${name}\".*\"phase\":\"FINISHED\"" >/dev/null ||
         echo "warning: ${name} が上限秒数までに終わりませんでした" >&2

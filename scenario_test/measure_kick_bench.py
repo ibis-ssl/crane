@@ -28,6 +28,7 @@ MAX_LATERAL_M = 0.02
 MAX_HEADING_DEG = 5.0
 MAX_LATERAL_SPEED = 0.2
 
+VELOCITY_WINDOW = 4  # 速度を求めるときに使う、前後の点の数（約 100 Hz）
 TOUCH_DEPTH_M = 0.002  # 位置の雑音による見かけの接触は数えない
 CM4_NORMAL_REASONS = (0, 1)  # Ok, AtTarget
 
@@ -52,10 +53,18 @@ def wrap(a):
     return (np.asarray(a) + np.pi) % (2 * np.pi) - np.pi
 
 
+def velocity_at(t: np.ndarray, xy: np.ndarray, i: int) -> np.ndarray:
+    """位置の前後 VELOCITY_WINDOW 点に直線を当てはめた速度。
+
+    Tracker の速度は位置の微分より約 50 ms 遅れるので、減速しながら触れる動きでは使えない。
+    """
+    window = slice(max(0, i - VELOCITY_WINDOW), i + VELOCITY_WINDOW + 1)
+    return np.polyfit(t[window] - t[i], xy[window], 1)[0]
+
+
 def evaluate(
     t: np.ndarray,
     robot: np.ndarray,
-    robot_v: np.ndarray,
     ball: np.ndarray,
     ball_v: np.ndarray,
     kick_angle: float,
@@ -71,7 +80,7 @@ def evaluate(
     left = np.array([-forward[1], forward[0]])
     lateral = abs(rel[i] @ left)
     heading = abs(np.degrees(wrap(robot[i, 2] - kick_angle)))
-    rel_v = robot_v[i] - ball_v[i]
+    rel_v = velocity_at(t, robot[:, :2], i) - ball_v[i]
     lateral_speed = abs(rel_v @ left)
     good = (
         rel[i] @ forward > 0  # ボールの後ろ側にいる
@@ -144,20 +153,22 @@ def split_trials(
     trials: list[Trial] = []
     rows: list[dict] = []
     for s in status:
-        if not s["event"]:
-            if s["phase"] == "RUN":
-                rows.append(s)
+        if s["phase"] == "RUN" and not s["event"]:
+            rows.append(s)
             continue
-        event, run, rows = s["event"], rows, []
-        trial = Trial(s["scenario"], s["trial"], s["label"], event)
+        # 終わりを知らせる event は 1 回しか出ず、bag に残らないことがある。
+        # そのときは RUN でなくなったことで終わりとみなす
+        if not s["event"] and not rows:
+            continue
+        first = rows[0] if rows else s
+        event, run, rows = s["event"] or "DONE", rows, []
+        trial = Trial(first["scenario"], first["trial"], first["label"], event)
         trials.append(trial)
         if len(run) < 2:
             continue
         t0, t1 = run[0]["stamp"], run[-1]["stamp"]
         w = world[(world[:, 0] >= t0) & (world[:, 0] <= t1) & (world[:, 10] > 0)]
-        r = evaluate(
-            w[:, 0], w[:, 1:4], w[:, 4:6], w[:, 6:8], w[:, 8:10], run[0]["kick_angle"]
-        )
+        r = evaluate(w[:, 0], w[:, 1:4], w[:, 6:8], w[:, 8:10], run[0]["kick_angle"])
         if r["result"] == "TIMEOUT" and event != "DONE":
             r["result"] = event
         for key, value in r.items():
