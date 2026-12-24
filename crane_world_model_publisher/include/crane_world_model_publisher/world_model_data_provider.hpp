@@ -27,6 +27,7 @@
 #include <crane_msgs/msg/robot_info.hpp>
 #include <crane_msgs/msg/tracker_source_status.hpp>
 #include <crane_msgs/msg/world_model.hpp>
+#include <crane_world_model_publisher/robot_observation_freshness.hpp>
 #include <crane_world_model_publisher/robot_odom_fallback.hpp>
 #include <crane_world_model_publisher/tracker_frame_gate.hpp>
 #include <crane_world_model_publisher/tracker_source_recorder.hpp>
@@ -236,6 +237,9 @@ private:
   bool has_vision_updated_;
   int feedback_stale_timeout_ms_{100};
   double robot_vision_hold_sec_{0.15};
+  // 味方機が生 Vision でこの秒数を超えて検出されなければ、トラッカーの位置を採用せず、
+  // 最後に観測した位置と時刻に戻す。0 以下で無効（既定）。
+  double robot_observation_max_age_sec_{0.0};
   // 4WS（Atlas）でビジョンが robot_vision_hold_sec_ を超えて途切れたとき、feedback の odom 位置で
   // 利用可能のままにする上限 [s]。0 以下で無効（既定）。
   double robot_odom_fallback_sec_{0.0};
@@ -286,6 +290,9 @@ private:
   rclcpp::Time last_tracker_recv_time_;
 
   static constexpr size_t MAX_ROBOT_COUNT = 20;
+
+  // 生 Vision から求めた機体ごとの観測の鮮度。添字は Color（BLUE, YELLOW）と機体番号
+  std::array<std::array<RobotObservationFreshness, MAX_ROBOT_COUNT>, 2> robot_observations_{};
 
   // ボール状態管理（Vision/Tracker分離）
   VisionBallState vision_ball_state_;
@@ -447,6 +454,16 @@ private:
   auto applyTrackerStaleHold(
     crane_msgs::msg::RobotInfo & robot, const robocup_ssl_msgs::msg::TrackedFrame & tracked_frame,
     const robocup_ssl_msgs::msg::TrackedRobot & tracked_robot, const rclcpp::Time & now) -> void;
+  auto applyObservationHold(
+    crane_msgs::msg::RobotInfo & robot, const RobotObservationFreshness & observation,
+    const rclcpp::Time & now) -> void;
+  // 位置・速度・時刻を good の組に戻す。保持時間を超えていれば利用不可にする
+  auto holdRobot(
+    crane_msgs::msg::RobotInfo & robot, const TrackedRobotSample & good,
+    const rclcpp::Time & now) const -> void;
+  auto updateRobotObservations(
+    const robocup_ssl::SSL_DetectionFrame & detection,
+    std::chrono::steady_clock::time_point received) -> void;
 };
 }  // namespace crane
 
