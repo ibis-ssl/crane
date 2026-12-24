@@ -29,6 +29,8 @@ constexpr double MOVE_TIMEOUT_SEC = 8.0;
 constexpr double SETTLE_SEC = 0.4;
 constexpr double REST_SEC = 0.3;
 constexpr double HEADING_STUCK_SEC = 1.0;
+constexpr double TOUCH_DISTANCE = 0.1065;  // 機体の半径 0.09 + ボールの半径 0.0215 より 5 mm 内側
+constexpr double RECORD_AFTER_TOUCH_SEC = 0.1;  // 触れた瞬間の速度を集計できるだけ残す
 constexpr int MAX_CONSECUTIVE_FAILURES = 3;
 
 auto toPoint(const YAML::Node & node) -> Point
@@ -157,6 +159,7 @@ auto KickBenchSession::enter(Phase phase, double now) -> void
   settled_since_.reset();
   if (phase == Phase::RUN) {
     clamped_targets_ = 0;
+    touched_at_.reset();
     best_heading_error_ = M_PI;
     heading_progress_at_ = now;
   }
@@ -341,12 +344,18 @@ KickBenchSession::calculatePositionCommand(const std::vector<RobotIdentifier> & 
   } else if (active && phase_ == Phase::RUN) {
     msg = runSkill(now);
     const double heading_error = std::abs(getAngleDiff(msg.target_theta, robot->pose.theta));
+    if (!touched_at_ && robot->getDistance(world_model->ball().pos) < TOUCH_DISTANCE) {
+      touched_at_ = now;
+    }
     std::string result;
     if (!isInside(robot->pose.pos, config_.bounds)) {
       result = "OUT_OF_BOUNDS";
     } else if (headingStuck(heading_error, now)) {
       result = "HEADING_STUCK";
-    } else if (now - phase_started_at_ >= trial().duration_sec) {
+    } else if (
+      now - phase_started_at_ >= trial().duration_sec ||
+      // 実ボールは最初に触れた時点で動くので、その先の動きには意味がない
+      (touched_at_ && now - *touched_at_ > RECORD_AFTER_TOUCH_SEC)) {
       result = "DONE";
     }
     if (!result.empty()) {

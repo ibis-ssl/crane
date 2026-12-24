@@ -3,9 +3,11 @@
 
 使い方: measure_kick_bench.py <bag>... [--robot-id 8] [--json 出力先] [--trials]
 
-スキル自身の判定は使わず、同じ /world_model に載っている機体とボールから
-「蹴れる状態」になるまでの時間を求める。接触は、蹴れる状態になる前に
-機体の外形とボールが重なったことを指す。CM4 が安全停止した試行は集計から外す。
+スキル自身の判定は使わず、同じ /world_model に載っている機体とボールから求める。
+実際のキッカーは触れた瞬間に蹴るので、機体がボールに最初に触れたときの状態で成否を決める。
+正面で触れ、横ずれ・向き・横方向の相対速度が条件を満たせば KICK、満たさなければ
+ボールを弾いたとみなして BAD_TOUCH とする。
+触れる前に CM4 が安全停止した試行は集計から外す。
 """
 
 from __future__ import annotations
@@ -19,45 +21,35 @@ from pathlib import Path
 import numpy as np
 
 ROBOT_RADIUS = 0.09
-KICKER_DISTANCE = 0.09  # RobotInfo::getDribblerDistance と同じ
 BALL_RADIUS = 0.0215
 
-# 蹴れる状態の条件
+# 最初に触れた瞬間が、これをすべて満たせば KICK
 MAX_LATERAL_M = 0.02
-MAX_GAP_M = 0.03
-MIN_GAP_M = -0.02  # 押し込みすぎ（ボールを通り抜けた）を除く
 MAX_HEADING_DEG = 5.0
 MAX_LATERAL_SPEED = 0.2
-MAX_CLOSING_SPEED = 0.5
-HOLD_SEC = 0.05
 
-CONTACT_DEPTH_M = 0.005  # 位置の雑音による見かけの重なりは数えない
-CM4_NORMAL_REASONS = (0, 1)  # Tracking, AtTarget
+TOUCH_DEPTH_M = 0.002  # 位置の雑音による見かけの接触は数えない
+CM4_NORMAL_REASONS = (0, 1)  # Ok, AtTarget
 
 
 @dataclass
 class Trial:
+    scenario: str
     index: int
     label: str
-    result: str  # KICKABLE / TIMEOUT / 中止の理由
-    time_s: float | None
-    contact_mm: float  # 蹴れる状態になる前の最大の重なり
-    lateral_mm: float | None
-    heading_deg: float | None
-    max_radius_m: float  # ボールから最も離れた距離
-    clamped: int
-    safety_stops: int
+    result: str  # KICK / BAD_TOUCH / TIMEOUT / 中止の理由
+    time_s: float | None = None  # 最初に触れるまでの時間
+    lateral_mm: float | None = None  # ここから closing_speed までは触れた瞬間の値
+    heading_deg: float | None = None
+    lateral_speed: float | None = None
+    closing_speed: float | None = None
+    max_radius_m: float = 0.0  # 触れるまでにボールから最も離れた距離
+    clamped: int = 0
+    safety_stops: int = 0
 
 
 def wrap(a):
     return (np.asarray(a) + np.pi) % (2 * np.pi) - np.pi
-
-
-def outline_distance(rel_body: np.ndarray) -> np.ndarray:
-    """機体座標のボール中心から、前面が平らな円形の外形までの距離（内側は負）。"""
-    x, y = rel_body[:, 0], rel_body[:, 1]
-    # 前面は x = KICKER_DISTANCE の平面。円の半径と同じなので、外形は円で近似できる
-    return np.hypot(x, y) - ROBOT_RADIUS
 
 
 def evaluate(
@@ -70,54 +62,31 @@ def evaluate(
 ) -> dict:
     """1 試行の軌跡を評価する。robot は (N,3) の x, y, theta。"""
     rel = ball - robot[:, :2]
-    c, s = np.cos(kick_angle), np.sin(kick_angle)
-    along = rel @ np.array([c, s])
-    lateral = rel @ np.array([-s, c])
-    gap = along - KICKER_DISTANCE - BALL_RADIUS
-    heading = wrap(robot[:, 2] - kick_angle)
-    rel_v = robot_v - ball_v
-    ok = (
-        (np.abs(lateral) <= MAX_LATERAL_M)
-        & (gap <= MAX_GAP_M)
-        & (gap >= MIN_GAP_M)
-        & (np.abs(heading) <= np.radians(MAX_HEADING_DEG))
-        & (np.abs(rel_v @ np.array([-s, c])) <= MAX_LATERAL_SPEED)
-        & (np.abs(rel_v @ np.array([c, s])) <= MAX_CLOSING_SPEED)
+    distance = np.linalg.norm(rel, axis=1)
+    touched = np.flatnonzero(distance < ROBOT_RADIUS + BALL_RADIUS - TOUCH_DEPTH_M)
+    if len(touched) == 0:
+        return {"result": "TIMEOUT", "max_radius_m": float(distance.max())}
+    i = int(touched[0])
+    forward = np.array([np.cos(kick_angle), np.sin(kick_angle)])
+    left = np.array([-forward[1], forward[0]])
+    lateral = abs(rel[i] @ left)
+    heading = abs(np.degrees(wrap(robot[i, 2] - kick_angle)))
+    rel_v = robot_v[i] - ball_v[i]
+    lateral_speed = abs(rel_v @ left)
+    good = (
+        rel[i] @ forward > 0  # ボールの後ろ側にいる
+        and lateral <= MAX_LATERAL_M
+        and heading <= MAX_HEADING_DEG
+        and lateral_speed <= MAX_LATERAL_SPEED
     )
-    start = None
-    kick_at = None
-    for i, good in enumerate(ok):
-        if not good:
-            start = None
-        elif start is None:
-            start = i
-        if start is not None and t[i] - t[start] >= HOLD_SEC:
-            kick_at = start
-            break
-
-    theta = robot[:, 2]
-    body = np.column_stack(
-        (
-            rel[:, 0] * np.cos(theta) + rel[:, 1] * np.sin(theta),
-            -rel[:, 0] * np.sin(theta) + rel[:, 1] * np.cos(theta),
-        )
-    )
-    end = kick_at if kick_at is not None else len(t)
-    before = slice(0, max(end, 1))
-    depth = BALL_RADIUS - outline_distance(body[before])
-    # 正面からの接触は蹴る直前の正常な動きなので、横と後ろの重なりだけを数える
-    front = (np.abs(np.arctan2(body[before, 1], body[before, 0])) < np.radians(20)) & (
-        np.abs(heading[before]) <= np.radians(2 * MAX_HEADING_DEG)
-    )
-    side_depth = np.where(front, 0.0, depth)
     return {
-        "time_s": None if kick_at is None else float(t[kick_at] - t[0]),
-        "contact_mm": float(max(0.0, side_depth.max()) * 1000),
-        "lateral_mm": None if kick_at is None else float(abs(lateral[kick_at]) * 1000),
-        "heading_deg": None
-        if kick_at is None
-        else float(abs(np.degrees(heading[kick_at]))),
-        "max_radius_m": float(np.linalg.norm(rel[before], axis=1).max()),
+        "result": "KICK" if good else "BAD_TOUCH",
+        "time_s": float(t[i] - t[0]),
+        "lateral_mm": float(lateral * 1000),
+        "heading_deg": float(heading),
+        "lateral_speed": float(lateral_speed),
+        "closing_speed": float(rel_v @ forward),
+        "max_radius_m": float(distance[: i + 1].max()),
     }
 
 
@@ -172,46 +141,72 @@ def load(bag: Path, robot_id: int):
 def split_trials(
     world: np.ndarray, status: list[dict], diag: np.ndarray
 ) -> list[Trial]:
-    runs: dict[int, list[dict]] = defaultdict(list)
-    events: dict[int, str] = {}
+    trials: list[Trial] = []
+    rows: list[dict] = []
     for s in status:
-        if s["event"]:
-            events[s["trial"]] = s["event"]
-        elif s["phase"] == "RUN":
-            runs[s["trial"]].append(s)
-    trials = []
-    for index, event in sorted(events.items()):
-        rows = runs.get(index, [])
-        if len(rows) < 2:
-            trials.append(Trial(index, "", event, None, 0, None, None, 0, 0, 0))
+        if not s["event"]:
+            if s["phase"] == "RUN":
+                rows.append(s)
             continue
-        t0, t1 = rows[0]["stamp"], rows[-1]["stamp"]
+        event, run, rows = s["event"], rows, []
+        trial = Trial(s["scenario"], s["trial"], s["label"], event)
+        trials.append(trial)
+        if len(run) < 2:
+            continue
+        t0, t1 = run[0]["stamp"], run[-1]["stamp"]
         w = world[(world[:, 0] >= t0) & (world[:, 0] <= t1) & (world[:, 10] > 0)]
         r = evaluate(
-            w[:, 0], w[:, 1:4], w[:, 4:6], w[:, 6:8], w[:, 8:10], rows[0]["kick_angle"]
+            w[:, 0], w[:, 1:4], w[:, 4:6], w[:, 6:8], w[:, 8:10], run[0]["kick_angle"]
         )
-        d = diag[(diag[:, 0] >= t0) & (diag[:, 0] <= t1)]
-        stops = int((~np.isin(d[:, 1], CM4_NORMAL_REASONS)).sum())
-        if r["time_s"] is not None:
-            result = "KICKABLE"
-        else:
-            result = "TIMEOUT" if event == "DONE" else event
-        trials.append(
-            Trial(
-                index,
-                rows[0]["label"],
-                result,
-                clamped=rows[-1]["clamped"],
-                safety_stops=stops,
-                **r,
-            )
-        )
+        if r["result"] == "TIMEOUT" and event != "DONE":
+            r["result"] = event
+        for key, value in r.items():
+            setattr(trial, key, value)
+        end = t1 if trial.time_s is None else t0 + trial.time_s
+        d = diag[(diag[:, 0] >= t0) & (diag[:, 0] <= end)]
+        trial.safety_stops = int((~np.isin(d[:, 1], CM4_NORMAL_REASONS)).sum())
+        trial.clamped = run[-1]["clamped"]
     return trials
 
 
 def med(values) -> float:
     values = [v for v in values if v is not None]
     return float(np.median(values)) if values else float("nan")
+
+
+HEADER = (
+    "条件",
+    "成功",
+    "時間 中央値 [最小, 最大] s",
+    "弾いた",
+    "時間切れ・中止",
+    "横ずれ mm",
+    "向き deg",
+    "横速度 m/s",
+    "接近速度 m/s",
+    "最大距離 m",
+    "除外",
+)
+
+
+def table_row(name: str, trials: list[Trial]) -> tuple:
+    used = [tr for tr in trials if tr.safety_stops == 0]
+    times = [tr.time_s for tr in used if tr.result == "KICK"]
+    span = f"{med(times):.2f} [{min(times):.2f}, {max(times):.2f}]" if times else "-"
+    bad = sum(tr.result == "BAD_TOUCH" for tr in used)
+    return (
+        name,
+        f"{len(times)}/{len(used)}",
+        span,
+        bad,
+        len(used) - len(times) - bad,
+        f"{med(tr.lateral_mm for tr in used):.0f}",
+        f"{med(tr.heading_deg for tr in used):.1f}",
+        f"{med(tr.lateral_speed for tr in used):.2f}",
+        f"{med(tr.closing_speed for tr in used):.2f}",
+        f"{max((tr.max_radius_m for tr in used), default=0.0):.2f}",
+        len(trials) - len(used),
+    )
 
 
 def main() -> None:
@@ -225,41 +220,23 @@ def main() -> None:
     out = []
     for bag in args.bags:
         world, status, diag, kicks, foreign, volts = load(bag, args.robot_id)
-        names = sorted({s["scenario"] for s in status if s["scenario"]})
         trials = split_trials(world, status, diag)
         volt = f"{np.mean(volts):.1f} V (最低 {np.min(volts):.1f})" if volts else "不明"
-        print(f"\n## {bag.name} {','.join(names)} 電圧 {volt}")
+        print(f"\n## {bag.name} 電圧 {volt}")
         if kicks:
             print(f"!! キックかドリブルの指令が {kicks} 件あります")
         if foreign:
             print(f"!! 位置指令以外の指令が {foreign} 件混ざっています")
         groups: dict[str, list[Trial]] = defaultdict(list)
         for tr in trials:
-            groups[tr.label].append(tr)
+            groups[f"{tr.scenario}/{tr.label}"].append(tr)
             if args.trials:
                 print(asdict(tr))
-        print(
-            "| 条件 | 成功 | 時間 中央値 [最小, 最大] s | 接触 | 重なり最大 mm | 横ずれ mm | 向き deg | 最大距離 m | 除外 |"
-        )
-        print("|---|---|---|---|---|---|---|---|---|")
-        for label, all_trials in groups.items():
-            used = [tr for tr in all_trials if tr.safety_stops == 0]
-            times = [tr.time_s for tr in used if tr.time_s is not None]
-            span = (
-                f"{med(times):.2f} [{min(times):.2f}, {max(times):.2f}]"
-                if times
-                else "-"
-            )
-            contacts = sum(tr.contact_mm > CONTACT_DEPTH_M * 1000 for tr in used)
-            worst = max((tr.contact_mm for tr in used), default=0.0)
-            print(
-                f"| {label} | {len(times)}/{len(used)} | {span} | {contacts} | {worst:.0f} "
-                f"| {med(tr.lateral_mm for tr in used):.0f} | {med(tr.heading_deg for tr in used):.1f} "
-                f"| {max((tr.max_radius_m for tr in used), default=0):.2f} | {len(all_trials) - len(used)} |"
-            )
-        out.append(
-            {"bag": str(bag), "scenario": names, "trials": [asdict(t) for t in trials]}
-        )
+        print("| " + " | ".join(HEADER) + " |")
+        print("|---" * len(HEADER) + "|")
+        for name, group in groups.items():
+            print("| " + " | ".join(map(str, table_row(name, group))) + " |")
+        out.append({"bag": str(bag), "trials": [asdict(t) for t in trials]})
     if args.json:
         args.json.write_text(json.dumps(out, ensure_ascii=False, indent=1))
 

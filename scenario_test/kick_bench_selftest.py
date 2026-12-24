@@ -1,10 +1,10 @@
 """measure_kick_bench.py の判定を、作った軌跡で確かめる（ROS 不要）。"""
 
 import numpy as np
-from measure_kick_bench import BALL_RADIUS, KICKER_DISTANCE, evaluate
+from measure_kick_bench import BALL_RADIUS, ROBOT_RADIUS, evaluate
 
 DT = 0.01
-BEHIND = KICKER_DISTANCE + BALL_RADIUS + 0.01  # 隙間 1 cm
+TOUCH = ROBOT_RADIUS + BALL_RADIUS
 
 
 def run(xy, theta=0.0, ball_v=(0.0, 0.0), kick_angle=0.0):
@@ -17,39 +17,34 @@ def run(xy, theta=0.0, ball_v=(0.0, 0.0), kick_angle=0.0):
     return evaluate(t, robot, np.gradient(xy, DT, axis=0), ball, ball_v, kick_angle)
 
 
-def approach(start, end, seconds, hold=0.3):
-    n = int(seconds / DT)
-    path = np.linspace(start, end, n)
-    return np.vstack((path, np.tile(end, (int(hold / DT), 1))))
+def line(start, end, seconds=1.0):
+    return np.linspace(start, end, int(seconds / DT))
 
 
-def test_kickable_when_arriving_behind_ball():
-    r = run(approach((-0.5, 0.0), (-BEHIND, 0.0), 1.0))
-    assert 0.8 < r["time_s"] <= 1.05
-    assert r["contact_mm"] == 0.0
+def test_kick_when_front_reaches_ball():
+    r = run(line((-0.5, 0.0), (-0.05, 0.0)))
+    assert r["result"] == "KICK"
+    assert abs(r["time_s"] - (0.5 - TOUCH) / 0.45) < 0.03
 
 
-def test_moving_ball_uses_relative_state():
-    xy = np.column_stack((-BEHIND + 0.3 * np.arange(50) * DT, np.zeros(50)))
-    assert run(xy, ball_v=(0.3, 0.0))["time_s"] == 0.0
-    # 動くボールの横で止まっていても蹴れない
-    assert run(np.tile((-BEHIND, 0.0), (50, 1)), ball_v=(0.0, 0.3))["time_s"] is None
+def test_moving_ball_uses_relative_speed():
+    # ボールと同じ 0.3 m/s で横に動きながら、後ろから近づく
+    assert run(line((-0.3, 0.0), (0.0, 0.3)), ball_v=(0.0, 0.3))["result"] == "KICK"
+    # 止まっている機体に、ボールが横から当たる
+    still = np.tile((-0.1, 0.12), (100, 1))
+    assert run(still, ball_v=(0.0, 0.3))["result"] == "BAD_TOUCH"
 
 
-def test_passing_across_is_not_kickable():
-    y = np.arange(-0.4, 0.4, 1.0 * DT)
-    assert run(np.column_stack((np.full_like(y, -BEHIND), y)))["time_s"] is None
+def test_bad_touches():
+    assert run(line((-0.1, -0.4), (-0.1, 0.4)))["result"] == "BAD_TOUCH"  # 横から
+    assert run(line((0.5, 0.0), (-0.5, 0.0)))["result"] == "BAD_TOUCH"  # 前から
+    approach = line((-0.5, 0.0), (0.0, 0.0))
+    assert run(approach, theta=np.radians(10))["result"] == "BAD_TOUCH"
+    assert run(line((-0.5, 0.03), (0.0, 0.03)))["result"] == "BAD_TOUCH"
 
 
-def test_wrong_heading_is_not_kickable():
-    xy = np.tile((-BEHIND, 0.0), (50, 1))
-    assert run(xy, theta=np.radians(10))["time_s"] is None
-
-
-def test_running_through_ball_is_contact():
-    r = run(approach((0.5, 0.0), (-0.5, 0.0), 1.0), theta=np.pi)
-    assert r["contact_mm"] > 50
-    # 0.15 m 離れて回れば接触ではない
+def test_never_touching_is_timeout():
     a = np.linspace(0, np.pi, 100)
     r = run(np.column_stack((0.15 * np.cos(a), 0.15 * np.sin(a))))
-    assert r["contact_mm"] == 0.0
+    assert r["result"] == "TIMEOUT"
+    assert "time_s" not in r

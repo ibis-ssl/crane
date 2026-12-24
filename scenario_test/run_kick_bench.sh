@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 実機 8 番機で、仮想ボールへの回り込み試験を実行し、rosbag を残して必ず止める。
 #
-# 使い方: run_kick_bench.sh <シナリオ名> <上限秒数> [launch の追加引数...]
-#   例: WS=~/workspace/ibis_ws/worktrees/xxx_ws run_kick_bench.sh old_static 120
+# 使い方: run_kick_bench.sh <シナリオ名>[,<シナリオ名>...] <1 シナリオの上限秒数> [launch の追加引数...]
+#   例: WS=~/workspace/ibis_ws/worktrees/xxx_ws run_kick_bench.sh old_static,kick_static 120
 #
 # - シナリオは crane_sessions/config/kick_bench.yaml（CRANE_KICK_BENCH_CONFIG で差し替え可）。
 # - 全試行が終わるか上限秒数を過ぎたら、自分が起動した launch だけを止める。
@@ -51,9 +51,12 @@ trap 'exit 1' INT TERM
 sleep 20 # ノード起動と受信（Vision・Tracker・feedback）の安定待ち
 ros2 topic pub --once /session_injection std_msgs/msg/String "{data: KICK_BENCH}" >/dev/null 2>&1
 sleep 1
-ros2 topic pub --once /kick_bench/scenario std_msgs/msg/String "{data: ${SCENARIO}}" >/dev/null 2>&1
-timeout "$LIMIT" ros2 topic echo /kick_bench/status --field data 2>/dev/null |
-    grep -m1 '"phase":"FINISHED"' >/dev/null || echo "warning: 上限秒数までに終わりませんでした" >&2
+for name in ${SCENARIO//,/ }; do
+    ros2 topic pub --once /kick_bench/scenario std_msgs/msg/String "{data: ${name}}" >/dev/null 2>&1
+    timeout "$LIMIT" ros2 topic echo /kick_bench/status --field data 2>/dev/null |
+        grep -m1 "\"scenario\":\"${name}\".*\"phase\":\"FINISHED\"" >/dev/null ||
+        echo "warning: ${name} が上限秒数までに終わりませんでした" >&2
+done
 trap - EXIT
 cleanup
 sleep 1

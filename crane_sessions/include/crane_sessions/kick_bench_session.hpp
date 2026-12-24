@@ -113,6 +113,7 @@ private:
   Phase phase_ = Phase::IDLE;
   double phase_started_at_ = 0.0;
   std::optional<double> settled_since_;
+  std::optional<double> touched_at_;  // 機体が仮想ボールに最初に触れた時刻
   int consecutive_failures_ = 0;
   int clamped_targets_ = 0;
   double best_heading_error_ = 0.0;
