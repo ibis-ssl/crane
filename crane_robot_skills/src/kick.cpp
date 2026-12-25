@@ -247,7 +247,8 @@ auto Kick::goAroundByPath() -> Status
   constexpr double OBSERVATION_LEAD = 0.132;  // 観測が古いぶん、機体とボールを先へ進める時間 [s]
   constexpr double BEHIND_SPEED = 0.138;      // 後方の点に着くときの速さ [m/s]
   constexpr double PUSH_SPEED = 0.213;        // ボールに対する押し込みの速さ [m/s]
-  constexpr double WAIT_SPEED = 0.02;         // 押し込む前に待つ点での、ボールに対する速さ [m/s]
+  constexpr double PUSH_DISTANCE = 0.3;  // ボールにこれより近ければ、衝突回避を切って押し込む [m]
+  constexpr double WAIT_SPEED = 0.02;    // 押し込む前に待つ点での、ボールに対する速さ [m/s]
 
   const auto now = std::chrono::steady_clock::now();
   const double elapsed = std::chrono::duration<double>(now - last_path_update_).count();
@@ -286,7 +287,9 @@ auto Kick::goAroundByPath() -> Status
   visualizer->drawDebugLabel(robot()->pose.pos, "Kick::AROUND_BALL");
 
   command->disableBallAvoidance();
-  if (pushing) command->disableCollisionAvoidance();
+  // command は使い回されるので、切った衝突回避は明示的に戻す。遠くから線に乗ったときは切らない
+  command->getEditableMsg().local_planner_config.disable_collision_avoidance =
+    pushing && rel.norm() < PUSH_DISTANCE;
   command->setTargetTheta(getAngle(kick_vec))
     .setTargetPosition(vertices.front())
     .setTerminalVelocity(end_speed);
