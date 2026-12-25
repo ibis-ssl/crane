@@ -8,6 +8,7 @@
 #define CRANE_PHYSICS__SLACK_TIME_CONFIG_HPP_
 
 #include <crane_msgs/msg/slack_time_config.hpp>
+#include <crane_physics/robot_motion_profile.hpp>
 #include <crane_utils/parameter.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <string>
@@ -32,11 +33,11 @@ struct SlackTimeConfig
 
   /// @brief ロボットの最大加速度 [m/s^2]
   /// @details slack時間計算で仮定する台形速度プロファイルの加速度
-  double robot_max_acceleration = 2.5;
+  double robot_max_acceleration = motion_profiles::FRIEND_INTERCEPT.max_acceleration;
 
   /// @brief ロボットの最大速度 [m/s]
   /// @details slack時間計算で仮定する台形速度プロファイルの最大速度
-  double robot_max_velocity = 5.0;
+  double robot_max_velocity = motion_profiles::FRIEND_INTERCEPT.max_velocity;
 
   // ===== slack時間計算パラメータ =====
 

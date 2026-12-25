@@ -24,8 +24,8 @@ struct PassRatingConfig
   double slack_scale = 1.0;  ///< intercept_score 正規化スケール [s]
   /// 敵インターセプト評価の物理パラメータ（PassTargetMetric の既定と一致）
   SlackTimeConfig enemy_slack{
-    .robot_max_acceleration = 3.0,
-    .robot_max_velocity = 5.5,
+    .robot_max_acceleration = motion_profiles::ENEMY_INTERCEPT.max_acceleration,
+    .robot_max_velocity = motion_profiles::ENEMY_INTERCEPT.max_velocity,
   };
   /// 指定時はこの初速・減速で全敵の経路上迎撃を評価する（直進パス用）。
   std::optional<StraightPassFlight> straight_flight = std::nullopt;

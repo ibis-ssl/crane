@@ -234,7 +234,7 @@ auto ThreatEvaluator::calcBallAccessScore(
   const Point & ball_pos, const std::shared_ptr<RobotInfo> & robot) const -> double
 {
   double travel_time =
-    getTravelTimeTrapezoidal(robot->pose.pos, robot->vel.linear, ball_pos, 3.0, 2.0);
+    getTravelTime(robot->pose.pos, robot->vel.linear, ball_pos, motion_profiles::ENEMY_SHORT_MOVE);
 
   // 2秒以内でアクセス可能なら高スコア（1秒以内で最大）
   return std::clamp(1.0 - travel_time / 2.0, 0.0, 1.0);
