@@ -67,13 +67,11 @@ services:
     # command 内の $${VAR} はコンテナ内 bash が展開するため、environment で明示的に
     # 渡さないと常に既定値になる（compose はホストの環境変数を自動転送しない）。
     environment:
-      # mode 4（位置指令）を出すのは visibility_graph だけ。rvo2 は mode 3 を出す。
-      - PLANNER=${PLANNER:-visibility_graph}
       - CRANE_TRACKER_SOURCE=port
     command: |
       bash -c "
       source /root/ibis_ws/install/setup.bash &&
-      ros2 launch crane_bringup crane.launch.xml sim:=true speak:=false team:=Yellow planner:=$${PLANNER:-visibility_graph}
+      ros2 launch crane_bringup crane.launch.xml sim:=true speak:=false team:=Yellow
       "
     depends_on:
       - cm4-sim

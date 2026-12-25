@@ -35,7 +35,7 @@ BAGS_BEFORE="$(find "$LOG_ROOT" -mindepth 3 -maxdepth 3 -type d -name 'rosbag2_*
 # 起動待ちの間に referee の状態で機体が動き出さないよう ROBOT_TEST で起動する
 setsid ros2 launch crane_bringup crane.launch.xml \
     initial_session:=ROBOT_TEST \
-    sim:=false record:=true planner:=visibility_graph \
+    sim:=false record:=true \
     tracker_port:=11010 referee_port_override:=11003 \
     "$@" >"/tmp/motion_bench_launch.log" 2>&1 &
 LPID=$!

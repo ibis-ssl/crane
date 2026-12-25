@@ -445,8 +445,6 @@ public:
     loadSituationNames();
     robot_test_target_pub_ =
       this->create_publisher<crane_msgs::msg::RobotCommand>("/robot_test/target", 10);
-    local_planner_params_client_ =
-      std::make_shared<rclcpp::AsyncParametersClient>(this, "local_planner");
     ibis_sender_params_client_ =
       std::make_shared<rclcpp::AsyncParametersClient>(this, "ibis_sender");
 
@@ -670,8 +668,6 @@ private:
         handleDeactivateRobotTest(connection);
       } else if (type == "robot_test_target") {
         handleRobotTestTarget(connection, request);
-      } else if (type == "set_planner_param") {
-        handleSetPlannerParam(connection, request);
       } else if (type == "get_position_control_config") {
         handleGetPositionControlConfig(connection);
       } else if (type == "set_position_control_param") {
@@ -1385,42 +1381,6 @@ private:
     connection->sendMessage(result.dump());
   }
 
-  void handleSetPlannerParam(std::shared_ptr<WebSocketConnection> connection, const json & request)
-  {
-    std::vector<rclcpp::Parameter> params;
-    if (request.contains("velocity_damping_gain")) {
-      double v = std::clamp(request.value("velocity_damping_gain", 0.5), 0.0, 2.0);
-      params.emplace_back("velocity_damping_gain", v);
-    }
-    if (params.empty()) {
-      json err = {{"type", "error"}, {"message", "no known param"}};
-      connection->sendMessage(err.dump());
-      return;
-    }
-    if (!local_planner_params_client_->service_is_ready()) {
-      RCLCPP_WARN(this->get_logger(), "local_planner parameter service not ready");
-      json err = {
-        {"type", "set_planner_param_result"}, {"success", false}, {"message", "not ready"}};
-      connection->sendMessage(err.dump());
-      return;
-    }
-    local_planner_params_client_->set_parameters(
-      params,
-      [this](std::shared_future<std::vector<rcl_interfaces::msg::SetParametersResult>> future) {
-        try {
-          for (const auto & r : future.get()) {
-            if (!r.successful) {
-              RCLCPP_WARN(this->get_logger(), "set param failed: %s", r.reason.c_str());
-            }
-          }
-        } catch (const std::exception & e) {
-          RCLCPP_WARN(this->get_logger(), "set param exception: %s", e.what());
-        }
-      });
-    json ok = {{"type", "set_planner_param_result"}, {"success", true}};
-    connection->sendMessage(ok.dump());
-  }
-
   /**
    * 位置制御ゲインの遠隔調整（ibis-ssl/crane#1442）
    *
@@ -1648,7 +1608,6 @@ private:
   std::deque<std::pair<std::string, int64_t>> injection_history_;
   std::mutex injection_mutex_;
   rclcpp::Publisher<crane_msgs::msg::RobotCommand>::SharedPtr robot_test_target_pub_;
-  rclcpp::AsyncParametersClient::SharedPtr local_planner_params_client_;
   rclcpp::AsyncParametersClient::SharedPtr ibis_sender_params_client_;
 
   // Cached world model state for move commands

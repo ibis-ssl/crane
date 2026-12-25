@@ -17,7 +17,6 @@ export const ROUTE_DIRECT = 'direct';
 export const LIMITS = {
     maxVelocity: { min: 0, max: 6, step: 0.1, def: 2.0, unit: 'm/s' },
     maxAcceleration: { min: 0, max: 8, step: 0.1, def: 2.5, unit: 'm/s²' },
-    dampingGain: { min: 0, max: 2, step: 0.05, def: 0.5, unit: '' },
 };
 
 export class TestSession {
@@ -27,7 +26,6 @@ export class TestSession {
         this.targetTheta = 0;           // [rad]
         this.maxVelocity = LIMITS.maxVelocity.def;
         this.maxAcceleration = LIMITS.maxAcceleration.def;
-        this.dampingGain = LIMITS.dampingGain.def;
         this.cursorFollow = false;
         this.route = ROUTE_PLANNER;
         this._subs = new Set();

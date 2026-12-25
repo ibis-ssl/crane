@@ -220,7 +220,7 @@ services:
   #
   # 位置制御ループは cm4-sim が閉じる。crane 本体は dev では docker ではなく
   # ホスト上で起動するので、あわせて次のように起動すること:
-  #   ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph
+  #   ros2 launch crane_bringup crane.launch.xml sim:=true
   #
   # feedback は購読 unicast（specs/common/feedback_subscription.md）。crane は
   # sim:=true のとき cm4-sim の購読ポート 127.0.0.1:(12360+id) へ購読を送り、

@@ -493,12 +493,6 @@ class CraneViewer {
         });
     }
 
-    sendPlannerDamping() {
-        const s = this.testSession;
-        if (!s) return;
-        this.hub.send({ type: 'set_planner_param', velocity_damping_gain: s.dampingGain });
-    }
-
     // C-3 のピルとヘルプバー。所有権がテストレイヤーにあることを画面上で示す
     _syncTestChrome() {
         const pill = document.getElementById('test-ownership-pill');

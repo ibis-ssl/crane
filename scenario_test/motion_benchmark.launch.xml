@@ -2,7 +2,6 @@
 <!-- 走行制御ベンチマーク用の最小 launch 構成（session_coordinator なし）。
      /control_targets にテスト用目標を直接投入して local_planner + sender + cm4_sim + sim を評価する。 -->
 <launch>
-  <arg name="planner" default="visibility_graph"/>
   <arg name="max_vel" default="6.0"/>
   <!-- 以下の既定は crane.launch.xml と同じ値にする（本番の既定を評価するため） -->
   <arg name="planning_deceleration" default="4.0"/>
@@ -18,13 +17,9 @@
   <arg name="enable_path_packets" default="false"/>
 
   <node pkg="crane_local_planner" exec="crane_local_planner_node" output="screen">
-    <param name="planner" value="$(var planner)"/>
     <param name="max_vel" value="$(var max_vel)"/>
     <param name="planning_deceleration" value="$(var planning_deceleration)"/>
-    <param name="rvo2_planning_deceleration" value="$(var planning_deceleration)"/>
     <param name="planning_acceleration" value="$(var planning_acceleration)"/>
-    <param name="rvo_radius" value="0.15"/>
-    <param name="velocity_damping_gain" value="0.0"/>
     <param name="update_rate_hz" value="0.0"/>
     <param name="visibility_graph.latency_compensation_time" value="$(var latency_compensation_time)"/>
     <param name="visibility_graph.lateral_acceleration" value="$(var lateral_acceleration)"/>

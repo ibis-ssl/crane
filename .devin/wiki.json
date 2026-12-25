@@ -200,8 +200,8 @@
       ]
     },
     {
-      "title": "RVO2 Collision Avoidance",
-      "purpose": "Explain the RVO2Planner including target override, ORCA constraints, and multi-agent planning",
+      "title": "Visibility Graph Planner",
+      "purpose": "Explain the VisibilityGraphPlanner including obstacle prediction, path retention, and speed limits",
       "parent": "Local Motion Planning",
       "page_notes": [
         {

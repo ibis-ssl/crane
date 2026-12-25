@@ -78,7 +78,7 @@ WorldModelWrapper::WorldModelWrapper(rclcpp::Node & node, bool setup_subscriber)
   constexpr uint8_t MAX_ROBOT_NUM = 20;
   for (uint8_t i = 0; i < MAX_ROBOT_NUM; i++) {
     // IDはスロット番号で固定する。未検出のスロットもIDを持っていないと、
-    // RobotInfo::id経由でスロットを参照する側（RVOのエージェント番号など）が
+    // RobotInfo::id経由でスロットを参照する側（配列の添字に使うプランナーなど）が
     // すべて0番に化けて、0番ロボットの状態を壊す。
     auto our_robot = std::make_shared<RobotInfo>();
     our_robot->id = i;

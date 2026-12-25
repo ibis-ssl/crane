@@ -9,9 +9,8 @@
     python3 scenario_test/dump_ibis_packets.py --port 12345
     # 端末2
     ros2 launch crane_bringup crane.launch.xml \
-        sim:=true packet_type:=ibis planner:=visibility_graph
+        sim:=true packet_type:=ibis
 
-mode 4 は planner:=visibility_graph（既定）のときだけ出る。rvo2 では mode 3 になる。
 
 注意: このスクリプトは 12345 を占有する。simulator-cli や cm4_sim が同じポートを
 listen していると取り合いになるので、ダンプ中はそれらを起動しないか、
@@ -323,7 +322,7 @@ def main() -> int:
             print(f"\n=> 全指令が byte23 == {expected} でした。")
         elif expected not in all_modes:
             if expected == MODE_POSITION_TARGET_WITH_TERMINAL_VELOCITY:
-                hint = "planner:=visibility_graph で起動しているか確認してください。"
+                hint = "local_planner を通る指令か確認してください。"
             else:
                 hint = "cm4_sim が経路に入っているか確認してください。"
             print(f"\n=> byte23 == {expected} が 1 つも出ていません。{hint}")
