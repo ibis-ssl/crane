@@ -71,8 +71,11 @@ private:
     -> crane_msgs::msg::RobotCommand;
 
   /// 敵への接近速度の制限を、速度上限の 1 つとして指令に登録する
+  /// @param direction 機体に実際に向かわせる向き（現在位置からサブゴールへ）
+  /// @param max_velocity ほかの制限を反映した速度上限
   auto addCrashAvoidanceFactor(
-    crane_msgs::msg::RobotCommand & command, const std::vector<Point> & path) const -> void;
+    crane_msgs::msg::RobotCommand & command, const Point & current, const Vector2 & direction,
+    double max_velocity) const -> void;
 
   visibility_graph::VisibilityGraph visibility_graph_;
   std::array<RobotPathState, 20> path_states_;

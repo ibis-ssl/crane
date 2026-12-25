@@ -257,7 +257,13 @@ auto VisibilityGraphPlanner::selectPath(
   // 障害物が直線経路から退いた場合は即座に最短の直線へ戻す。
 
   const std::vector<Point> direct_path{current, goal};
-  const bool direct_path_visible = visibility_graph_.isPathVisible(direct_path, obstacles);
+  // 目標が現在位置と同じ（その場で停止）でも、禁止域の中なら外へ出す経路を探す
+  const bool inside_static = visibility_graph::isInsideStaticObstacle(current, obstacles);
+  if (inside_static) {
+    retained.clear();
+  }
+  const bool direct_path_visible =
+    !inside_static && visibility_graph_.isPathVisible(direct_path, obstacles);
   const auto now = std::chrono::steady_clock::now();
   const bool full_replan_due = now >= state.next_full_replan;
   const auto action =
@@ -311,17 +317,17 @@ auto VisibilityGraphPlanner::selectPath(
 }
 
 auto VisibilityGraphPlanner::addCrashAvoidanceFactor(
-  crane_msgs::msg::RobotCommand & command, const std::vector<Point> & path) const -> void
+  crane_msgs::msg::RobotCommand & command, const Point & current, const Vector2 & direction,
+  double max_velocity) const -> void
 {
-  if (command.local_planner_config.disable_crash_avoidance || path.size() < 2) {
+  if (command.local_planner_config.disable_crash_avoidance) {
     return;
   }
-  double limit = max_velocity_;
+  double limit = max_velocity;
   std::optional<uint8_t> nearest_enemy;
   for (const auto & enemy : world_model->theirs().robotsWhere().available().get()) {
     const double candidate = visibility_graph::crashAvoidanceSpeedLimit(
-      path[0], path[1] - path[0], enemy->pose.pos, enemy->vel.linear, max_velocity_,
-      crash_avoidance_);
+      current, direction, enemy->pose.pos, enemy->vel.linear, max_velocity, crash_avoidance_);
     if (candidate < limit) {
       limit = candidate;
       nearest_enemy = enemy->id;
@@ -400,6 +406,9 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
     std::vector<Point> lookahead;
     for (size_t i = 0; i < count; ++i) {
       Point next(input.path_vertex_x[i], input.path_vertex_y[i]);
+      if (!next.allFinite()) {
+        break;
+      }
       if (!command.local_planner_config.disable_field_boundary) {
         next = visibility_graph::clampInsideFieldBoundary(
           next, world_model->fieldSize().x() / 2.0 + field_boundary_offset_,
@@ -432,10 +441,13 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
   const bool final_target = (subgoal - path.back()).norm() < 1e-4;
 
   addMaxVelocityFactor(result, "VisibilityGraphPlanner::max_vel", max_velocity_);
-  addCrashAvoidanceFactor(result, path);
   if (isStopSpeedLimited()) {
     addMaxVelocityFactor(result, "VisibilityGraphPlanner STOP制限", stop_state_max_velocity_);
   }
+  // 保持経路の頂点 1 は射影点（経路への垂線の足）のことがあり、進行方向を表さない。
+  // 接近の向きには、機体に実際に送るサブゴールの方向を使う
+  addCrashAvoidanceFactor(
+    result, current, subgoal - current, resolveMaxVelocityFactors(result, max_velocity_));
   const double max_velocity = resolveMaxVelocityFactors(result, max_velocity_);
   const double max_acceleration = resolveMaxAccelerationFactors(result, planning_acceleration);
   const double deceleration =
