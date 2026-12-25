@@ -108,7 +108,7 @@ TEST_F(LineKickTest, StopsWhenBallIsLost)
   EXPECT_EQ(vertexCount(lost), 0u);
 }
 
-TEST_F(LineKickTest, KicksOnlyWhenAlignedAndPushing)
+TEST_F(LineKickTest, KicksOnlyWhenAligned)
 {
   EXPECT_EQ(runAt(-0.13, 0.04).kick_power, 0.0f);      // 横ずれが残っている
   EXPECT_EQ(runAt(-0.13, 0.0, 1.0).kick_power, 0.0f);  // 向きが合っていない

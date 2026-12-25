@@ -27,11 +27,9 @@ void LineKick::initialize()
 auto LineKick::update() -> Status
 {
   constexpr double OBSERVATION_LEAD = 0.132;  // 観測が古いぶん、機体とボールを先へ進める時間 [s]
-  constexpr double BEHIND_SPEED = 0.138;      // 後方の点に着くときの速さ [m/s]
-  constexpr double PUSH_SPEED = 0.213;        // ボールに対する押し込みの速さ [m/s]
-  constexpr double WAIT_SPEED = 0.02;         // 押し込む前に待つ点での、ボールに対する速さ [m/s]
-  // ボールにこれより近ければ、押し込むときにキックの指令を出す [m]
-  constexpr double PUSH_DISTANCE = 0.3;
+  constexpr double END_SPEED = 0.138;         // 経路の終わりでの速さ [m/s]
+  // ボールにこれより近ければ、キック線を追うときにキックの指令を出す [m]
+  constexpr double KICK_DISTANCE = 0.3;
   // ボールにこれより近ければ、衝突回避を切る。
   // 相手がボールのそばにいると、回避が働いて後方の点に入れない [m]
   constexpr double NO_AVOIDANCE_DISTANCE = 0.5;
@@ -63,14 +61,13 @@ auto LineKick::update() -> Status
   const Vector2 rel = robot_pos - (ball_pos + ball_vel * OBSERVATION_LEAD);
 
   std::vector<Point> vertices;
-  double end_speed = BEHIND_SPEED;
+  double end_speed = END_SPEED;
   const auto line = line_follower_.update(
-    rel, robot()->vel.linear - ball_vel, ball_pos, ball_vel, kick_dir, std::min(elapsed, 0.05),
-    KickLineConfig());
+    rel, ball_pos, ball_vel, kick_dir, std::min(elapsed, 0.05), KickLineConfig());
   if (line) {
     vertices = {line->target};
     // 経路の終わりの速さは最後の区間の向きにしか効かないので、キック方向の成分だけを足す
-    end_speed = std::max(0.0, ball_vel.dot(kick_dir)) + (line->pushing ? PUSH_SPEED : WAIT_SPEED);
+    end_speed += std::max(0.0, ball_vel.dot(kick_dir));
   } else {
     const auto path = planAroundBall(
       robot_pos, ball_pos + ball_vel * OBSERVATION_LEAD, ball_vel, kick_dir, around_side_,
@@ -78,7 +75,6 @@ auto LineKick::update() -> Status
     around_side_ = path.side;
     vertices = path.vertices;
   }
-  const bool pushing = line && line->pushing && rel.norm() < PUSH_DISTANCE;
 
   command->disableBallAvoidance();
   // command は使い回されるので、切った衝突回避は明示的に戻す
@@ -94,7 +90,9 @@ auto LineKick::update() -> Status
   }
 
   const double heading_error = std::abs(getAngleDiff(getAngle(kick_dir), robot()->pose.theta));
-  if (pushing && heading_error < deg2rad(getParameter<double>("angle_threshold_deg"))) {
+  if (
+    line && line->can_touch && rel.norm() < KICK_DISTANCE &&
+    heading_error < deg2rad(getParameter<double>("angle_threshold_deg"))) {
     kick();
   } else {
     command->kickStraight(0.0);
@@ -102,7 +100,7 @@ auto LineKick::update() -> Status
   if (getParameter<bool>("with_dribble")) {
     command->withDribble(getParameter<double>("dribble_power"));
   } else {
-    command->withDribble(rel.norm() < PUSH_DISTANCE ? 0.3 : 0.0);
+    command->withDribble(rel.norm() < KICK_DISTANCE ? 0.3 : 0.0);
   }
   return Status::RUNNING;
 }
