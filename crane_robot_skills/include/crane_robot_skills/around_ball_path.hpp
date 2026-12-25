@@ -21,8 +21,17 @@ struct AroundBallPathConfig
   double side_offset = 0.20;     // ボールの横を通る点の、ボールからの距離 [m]
   double behind_offset = 0.235;  // キック線に乗る点の、ボールからの距離 [m]
   double clearance = 0.122;      // 直進してよいとみなす、経路とボール中心の最短距離 [m]
-  double push_distance = 0.08;   // 触れる位置からさらに押し込む距離 [m]
-  double line_width = 0.023;     // キック線からの横ずれがこれ以下なら、そのまま押し込む [m]
+  // ボールより前（キック方向側）にいる間の clearance [m]。余裕が小さいと、直進で内側へ勢いがついて
+  // から横の点に切り替わり、膨らみきれずに触れる。clearance より小さければ clearance を使う
+  double ahead_clearance = 0.0;
+  // 回り込む側を変えるのに必要な、逆側への横ずれ [m]。
+  // 小さいと、横へ動くボールで側が入れ替わり続ける
+  double side_switch = 0.03;
+  // 直進してよいかを、ボールから見た機体の動きで判定する。false なら、横を通る時刻に先へ動いた
+  // ボールとの間隔で判定するので、まだ手前にいるボールに近すぎることを見落とす
+  bool relative_clearance = false;
+  double push_distance = 0.08;  // 触れる位置からさらに押し込む距離 [m]
+  double line_width = 0.023;    // キック線からの横ずれがこれ以下なら、そのまま押し込む [m]
   // キック線からの横ずれがこれより大きい間は、押し込む点を経路に入れない [m]。CM4 は後方の点の
   // 0.1 m ほど手前で次の点へ曲がり始めるので、入れておくと線に乗る前にボールへ向かってしまう
   double push_lateral = 0.05;
@@ -82,19 +91,34 @@ inline auto planAroundBall(
       std::abs(lateral) <= config.line_width * std::max(1.0, back / config.behind_offset);
     if (!on_line) {
       const double side_lateral = (robot - ball_at_side).dot(left);
-      path.side = std::abs(side_lateral) > 0.03 ? std::copysign(1.0, side_lateral) : previous_side;
+      path.side = std::abs(side_lateral) > config.side_switch ? std::copysign(1.0, side_lateral)
+                                                              : previous_side;
       // side_time は指令の遅れを含むので、横を通る瞬間のボールはまだ手前にいることがある。
       // 遅れがある場合とない場合のボールの両方から間隔を取る
       const Point ball_without_delay =
         ball + ball_velocity * std::max(0.0, side_time - config.response_delay);
       const Segment to_behind{robot, behind};
-      const double distance = std::min(
+      double distance = std::min(
         getClosestPointAndDistance(ball_at_side, to_behind).distance,
         getClosestPointAndDistance(ball_without_delay, to_behind).distance);
-      if (distance < config.clearance) {
+      if (config.relative_clearance) {
+        const double travel_time = (behind - robot).norm() / config.average_speed;
+        const Segment relative_motion{robot, Point(behind - ball_velocity * travel_time)};
+        distance = std::min(distance, getClosestPointAndDistance(ball, relative_motion).distance);
+      }
+      const double clearance =
+        back < 0.0 ? std::max(config.clearance, config.ahead_clearance) : config.clearance;
+      if (distance < clearance) {
         const bool outer = (ball_without_delay - ball_at_side).dot(left) * path.side > 0.0;
-        const Point & passing_ball = outer ? ball_without_delay : ball_at_side;
-        side_time = go(passing_ball + left * path.side * config.side_offset);
+        Point passing_ball = outer ? ball_without_delay : ball_at_side;
+        // CM4 は角の内側を通るので、逃げるボールの横では、今のボールからも間隔を取る
+        if (config.relative_clearance && (ball - passing_ball).dot(left) * path.side > 0.0) {
+          passing_ball = ball;
+        }
+        // ボールの横を過ぎていたら、横の点まで戻らずにその場で外へ離れる
+        const double passed =
+          config.relative_clearance ? std::clamp(back, 0.0, config.behind_offset) : 0.0;
+        side_time = go(passing_ball + left * path.side * config.side_offset - kick_dir * passed);
       }
       behind_time = go(behind);
     } else {

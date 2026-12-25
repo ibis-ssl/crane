@@ -36,6 +36,9 @@ void Kick::initialize()
   setParameter("use_path", false);
   const AroundBallPathConfig path_config;
   setParameter("path_side_offset", path_config.side_offset);
+  setParameter("path_ahead_clearance", path_config.ahead_clearance);
+  setParameter("path_side_switch", path_config.side_switch);
+  setParameter("path_relative_clearance", path_config.relative_clearance);
   setParameter("path_behind_offset", path_config.behind_offset);
   setParameter("path_clearance", path_config.clearance);
   setParameter("path_push_distance", path_config.push_distance);
@@ -274,12 +277,20 @@ auto Kick::goAroundByPath() -> Status
   config.side_offset = getParameter<double>("path_side_offset");
   config.behind_offset = getParameter<double>("path_behind_offset");
   config.clearance = getParameter<double>("path_clearance");
+  config.ahead_clearance = getParameter<double>("path_ahead_clearance");
+  config.relative_clearance = getParameter<bool>("path_relative_clearance");
   config.push_distance = getParameter<double>("path_push_distance");
   config.line_width = getParameter<double>("path_line_width");
   config.push_lateral = getParameter<double>("path_push_lateral");
   config.lateral_gain = getParameter<double>("path_lateral_gain");
   config.average_speed = getParameter<double>("path_average_speed");
   config.response_delay = getParameter<double>("path_response_delay");
+
+  const auto now = std::chrono::steady_clock::now();
+  const double elapsed = std::chrono::duration<double>(now - last_path_update_).count();
+  last_path_update_ = now;
+  const bool resumed = elapsed > 0.2;  // 間が空いたら、前の回り込みの続きとみなさない
+  if (!resumed) config.side_switch = getParameter<double>("path_side_switch");
 
   const Point ball_pos = world_model()->ball().pos;
   const Vector2 kick_vec = computeKickVec();
@@ -301,10 +312,7 @@ auto Kick::goAroundByPath() -> Status
     line_config.cone = getParameter<double>("line_cone");
     line_config.lead = getParameter<double>("line_lead");
     line_config.integral = getParameter<double>("line_integral");
-    const auto now = std::chrono::steady_clock::now();
-    const double elapsed = std::chrono::duration<double>(now - last_line_update_).count();
-    last_line_update_ = now;
-    if (elapsed > 0.2) line_follower_.reset();  // 間が空いたら、前の追従の続きとみなさない
+    if (resumed) line_follower_.reset();
     const Vector2 rel = robot()->pose.pos + (robot()->vel.linear - ball_vel) * lead - ball_pos;
     if (
       const auto line = line_follower_.update(

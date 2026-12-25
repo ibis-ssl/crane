@@ -82,6 +82,54 @@ TEST(AroundBallPath, AimsBeyondLineToRemoveLateralError)
   EXPECT_LT(path.vertices.front().y(), 0.0);
 }
 
+// 斜め前から始めるとき、直進するとボールの脇すれすれを抜けるなら、始めから横の点を通る
+TEST(AroundBallPath, UsesSidePointEarlyWhenAheadOfBall)
+{
+  AroundBallPathConfig config;
+  config.side_offset = 0.234;
+  config.behind_offset = 0.261;
+  config.clearance = 0.127;
+  const Point robot(0.35, -0.35);
+  const auto direct = planAroundBall(robot, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 1.0, config);
+  EXPECT_LT(direct.vertices.front().x(), -0.2);
+  config.ahead_clearance = 0.16;
+  const auto wide = planAroundBall(robot, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 1.0, config);
+  EXPECT_NEAR(wide.vertices.front().x(), 0.0, 1e-6);
+  EXPECT_NEAR(wide.vertices.front().y(), -config.side_offset, 1e-6);
+}
+
+// 逃げるボールの横を回るとき、先へ動いたボールだけでなく、今のボールからも間隔を取る
+TEST(AroundBallPath, KeepsClearOfCurrentBallWhenBallMovesAway)
+{
+  AroundBallPathConfig config;
+  config.side_offset = 0.234;
+  config.behind_offset = 0.261;
+  config.clearance = 0.127;
+  config.ahead_clearance = 0.16;
+  const Point ball(0.0, 0.0);
+  const Vector2 ball_vel(0.18, 0.17);
+  const Vector2 kick(1.0, 0.0);
+  const auto near = planAroundBall({0.31, -0.29}, ball, ball_vel, kick, -1.0, config);
+  EXPECT_GT(near.vertices.front().y(), -config.side_offset + 0.01);
+  config.relative_clearance = true;
+  const auto far = planAroundBall({0.31, -0.29}, ball, ball_vel, kick, -1.0, config);
+  EXPECT_LE(far.vertices.front().y(), -config.side_offset + 1e-6);
+
+  // 横を過ぎた後は、前へ戻らずに外へ離れる
+  const auto passed = planAroundBall({-0.05, -0.12}, ball, ball_vel, kick, -1.0, config);
+  EXPECT_LT(passed.vertices.front().y(), -0.12);
+  EXPECT_LE(passed.vertices.front().x(), -0.05 + 1e-6 + ball_vel.x() * 0.5);
+}
+
+TEST(AroundBallPath, KeepsSideUntilClearlyOnOtherSide)
+{
+  AroundBallPathConfig config;
+  config.side_switch = 0.12;
+  const Vector2 kick(1.0, 0.0);
+  EXPECT_EQ(planAroundBall({0.4, -0.10}, {0.0, 0.0}, {0.0, 0.0}, kick, 1.0, config).side, 1.0);
+  EXPECT_EQ(planAroundBall({0.4, -0.14}, {0.0, 0.0}, {0.0, 0.0}, kick, 1.0, config).side, -1.0);
+}
+
 // 線に入る幅と出る幅が違うので、境目の横ずれで回り込みと行き来しない
 TEST(KickLineFollower, KeepsFollowingUntilExitLateral)
 {

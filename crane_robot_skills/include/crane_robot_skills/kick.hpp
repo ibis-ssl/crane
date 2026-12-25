@@ -62,7 +62,7 @@ private:
   /// @brief 回り込む側（キック方向に対して左が +1）。真正面にいるときに左右が入れ替わるのを防ぐ
   double around_side_ = 1.0;
   KickLineFollower line_follower_;
-  std::chrono::steady_clock::time_point last_line_update_{};
+  std::chrono::steady_clock::time_point last_path_update_{};
 
   /// @brief PIVOT_TURN に入った時刻（タイムアウト検出用）
   std::optional<std::chrono::steady_clock::time_point> pivot_turn_entry_time_;
