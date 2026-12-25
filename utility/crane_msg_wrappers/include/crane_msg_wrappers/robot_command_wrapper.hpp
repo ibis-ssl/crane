@@ -124,6 +124,31 @@ public:
 
   auto getWorldModel() const -> WorldModelWrapper::SharedPtr { return world_model; }
 
+  /// 周期の始めに、前の周期の指令を消す。
+  ///
+  /// 指令のオブジェクトは周期をまたいで使い回すので、消さないと回避の無効化・速度の上限・
+  /// キック・ドリブルなどが、それを設定した状態を抜けたあとも残る。
+  /// 呼ぶのは指令を所有する側だけ（スキルなら最上位のスキル、直接持つならセッション）。
+  /// 指令を共有する子スキルが呼ぶと、親がその周期に設定した内容を消してしまう。
+  ///
+  /// 目標の位置と向きは残す。設定しない周期では、前の目標へ向かい続ける。
+  auto beginCycle() -> RobotCommandWrapper &
+  {
+    crane_msgs::msg::RobotCommand fresh;
+    fresh.target_theta = latest_msg.target_theta;
+    if (!latest_msg.position_target_mode.empty()) {
+      const auto & previous = latest_msg.position_target_mode.front();
+      auto & target = fresh.position_target_mode.emplace_back();
+      target.target_x = previous.target_x;
+      target.target_y = previous.target_y;
+      target.position_tolerance = previous.position_tolerance;
+    }
+    const uint8_t id = latest_msg.robot_id;
+    latest_msg = fresh;
+    usePositionMode();
+    return changeID(id);
+  }
+
   // ===== 共通操作関数 =====
   auto changeID(uint8_t id) -> RobotCommandWrapper &
   {
