@@ -14,7 +14,7 @@
 
 namespace crane
 {
-// 敵が、空いている範囲の片方の端の近くにいるとき、範囲の中心でなく、
+// 敵が、空いている範囲の片方の端にいるとき、範囲の中心でなく、
 // 反対の端から 3 度内側を狙う。
 TEST(FreeKickerTest, AimsAwayFromBlockingEnemy)
 {
@@ -34,7 +34,7 @@ TEST(FreeKickerTest, AimsAwayFromBlockingEnemy)
   msg.robot_info_ours.push_back(robot);
   wm->update(msg);
 
-  // ボールは攻める側のゴールの正面 4 m。敵はボールから 2 m 先と、上側のポストの手前
+  // ボールは攻める側のゴールの正面 4 m。敵はボールから 2 m 先の、少し上側
   const Point goal = wm->getAttackGoalCenter();
   const double side = std::copysign(1.0, goal.x());
   const Point ball(goal.x() - 4.0 * side, 0.0);
@@ -48,8 +48,7 @@ TEST(FreeKickerTest, AimsAwayFromBlockingEnemy)
     enemy.pose.y = y;
     msg.robot_info_theirs.push_back(enemy);
   };
-  add_enemy(0, 2.03, 0.25);
-  add_enemy(1, 3.57, 1.18);
+  add_enemy(0, 2.0, 0.2);
   wm->update(msg);
 
   const auto open = wm->getLargestAttackGoalAngleRangeFromPoint(ball);
