@@ -32,18 +32,6 @@ namespace crane
 {
 using RobotList = std::vector<std::shared_ptr<RobotInfo>>;
 
-class BallOwnerCalculator;
-
-// ボール所有者計算の結果を表す構造体
-struct BallOwnerScore
-{
-  std::shared_ptr<RobotInfo> robot = nullptr;
-  double min_slack = 100.;
-  double min_slack_pos_distance = 100.;
-  double max_slack = -100.;
-  double score = 0.0;
-};
-
 struct TeamInfo
 {
   Box penalty_area;
@@ -353,13 +341,6 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
   [[nodiscard]] auto penaltyAreaSize() const -> const Point & { return penalty_area_size_; }
   [[nodiscard]] auto goalSize() const -> const Point & { return goal_size_; }
   [[nodiscard]] auto goal() const -> const Point & { return goal_; }
-
-private:
-  std::unique_ptr<BallOwnerCalculator> ball_owner_calculator_;
-  bool ball_owner_calculator_enabled_ = false;
-
-public:
-  auto setBallOwnerCalculatorEnabled(bool enabled = true) -> void;
 
   auto getPenaltyAreaCorners(double offset_x, double offset_y) const
     -> std::tuple<Point, Point, Point, Point>;

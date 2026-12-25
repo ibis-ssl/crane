@@ -7,7 +7,6 @@
 #ifndef CRANE_PHYSICS__BALL_PHYSICS_MODEL_HPP_
 #define CRANE_PHYSICS__BALL_PHYSICS_MODEL_HPP_
 
-#include <Eigen/Dense>
 #include <crane_physics/ball_info.hpp>
 #include <memory>
 
@@ -37,13 +36,6 @@ public:
 
   // YAML設定ファイル読み込み
   static auto loadConfigFromYAML(const std::string & yaml_file_path) -> Config;
-
-  // EKF用の物理計算
-  [[nodiscard]] auto getStateTransitionMatrix(Ball::State state, double dt) const
-    -> Eigen::Matrix<double, 6, 6>;
-
-  [[nodiscard]] auto getControlInput(Ball::State state, double dt) const
-    -> Eigen::Matrix<double, 6, 1>;
 
   // 状態推定
   [[nodiscard]] auto estimateStateFromMeasurement(

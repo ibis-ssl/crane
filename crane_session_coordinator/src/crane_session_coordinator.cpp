@@ -30,8 +30,6 @@ SessionCoordinatorComponent::SessionCoordinatorComponent(const rclcpp::NodeOptio
 {
   crane::CraneVisualizerBuffer::activate(*this);
 
-  world_model->setBallOwnerCalculatorEnabled(true);
-
   auto session_config_file_name = crane::get_or_declare_parameter(
     this, "session_config_file_name", "unified_session_config.yaml");
   auto session_config_path = crane::resolve_package_path(

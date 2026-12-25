@@ -4,10 +4,12 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
+#include <cmath>
 #include <crane_msgs/msg/ball_info.hpp>
 #include <crane_msgs/msg/ball_physics_config.hpp>
 #include <crane_physics/ball_info.hpp>
 #include <crane_physics/ball_physics_model.hpp>
+#include <crane_physics/pass_kick.hpp>
 #include <rclcpp/rclcpp.hpp>
 
 namespace crane
@@ -54,39 +56,22 @@ auto Ball::getMaxDistance() const -> double
 
 auto Ball::getRollingTimeToReachDistance(double distance) const -> std::optional<double>
 {
-  double speed = vel.norm();
+  const double speed = vel.norm();
   if (speed <= 0) {
     return distance == 0 ? std::make_optional(0.0) : std::nullopt;
   }
 
-  double decel = physics_model_->getDeceleration();
-  double stop_time = speed / decel;
-  double max_distance = speed * stop_time - 0.5 * decel * stop_time * stop_time;
-
+  const double decel = physics_model_->getDeceleration();
+  const double stop_time = speed / decel;
+  const double max_distance = speed * stop_time - 0.5 * decel * stop_time * stop_time;
   if (distance > max_distance) {
     return std::nullopt;
   }
 
-  double a = -0.5 * decel;
-  double b = speed;
-  double c = -distance;
-
-  double discriminant = b * b - 4 * a * c;
-  if (discriminant < 0) {
-    return std::nullopt;
-  }
-
-  double sqrt_discriminant = sqrt(discriminant);
-  double t1 = (-b + sqrt_discriminant) / (2 * a);
-  double t2 = (-b - sqrt_discriminant) / (2 * a);
-
-  if (t1 > 0 && t1 <= stop_time) {
-    return t1;
-  } else if (t2 > 0 && t2 <= stop_time) {
-    return t2;
-  }
-
-  return std::nullopt;
+  // 等減速の到達時間は pass_kick の実装を使う。
+  // 停止点ちょうどは「届かない」（無限大）と返るので、停止時刻に読み替える。
+  const double time = rollingTravelTime(distance, speed, decel);
+  return std::isfinite(time) ? time : stop_time;
 }
 
 void Ball::updatePhysicsConfigFromMsg(const crane_msgs::msg::BallPhysicsConfig & physics_config)

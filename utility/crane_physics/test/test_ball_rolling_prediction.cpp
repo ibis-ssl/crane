@@ -86,6 +86,16 @@ TEST(BallRollingPrediction, TimeToReachDistanceMatchesPassKick)
   }
 }
 
+// 停止点ちょうどは届く。到達時間は停止時刻になる。
+TEST(BallRollingPrediction, StopPointIsReachedAtStopTime)
+{
+  const Ball ball = makeRollingBall();
+
+  const auto time = ball.getTimeToReachClosestPointFrom(Point(ball.getMaxDistance(), 0.0));
+  ASSERT_TRUE(time.has_value());
+  EXPECT_NEAR(*time, ball.getStopTime(), 1e-6);
+}
+
 // 届かない距離の表し方は実装ごとに違う。Ball は空、pass_kick は無限大を返す。
 TEST(BallRollingPrediction, UnreachableDistanceIsReportedDifferently)
 {
