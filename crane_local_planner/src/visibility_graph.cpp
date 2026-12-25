@@ -793,4 +793,50 @@ auto appendLookaheadVertices(
   }
 }
 
+auto crashAvoidanceSpeedLimit(
+  const Point & position, const Vector2 & direction, const Point & enemy_position,
+  const Vector2 & enemy_velocity, double max_velocity, const CrashAvoidanceConfig & config)
+  -> double
+{
+  const Vector2 to_enemy = enemy_position - position;
+  const double distance = to_enemy.norm();
+  if (distance >= config.distance || distance < 0.01 || direction.norm() < EPSILON) {
+    return max_velocity;
+  }
+  const Vector2 enemy_direction = to_enemy / distance;
+  const double approach_ratio = direction.normalized().dot(enemy_direction);
+  if (approach_ratio <= 0.0) {
+    return max_velocity;
+  }
+
+  const double enemy_approach = std::max(0.0, -enemy_velocity.dot(enemy_direction));
+  const double safe_approach =
+    std::max(config.min_approach_speed, config.speed_limit - enemy_approach - config.safety_margin);
+  const double factor =
+    1.0 -
+    std::clamp(
+      (distance - config.decel_distance) / (config.distance - config.decel_distance), 0.0, 1.0);
+  const double approach = max_velocity * approach_ratio;
+  const double max_approach = approach * (1.0 - factor) + safe_approach * factor;
+  if (approach <= max_approach) {
+    return max_velocity;
+  }
+  return std::min(max_velocity, max_approach / approach_ratio);
+}
+
+auto isInsideStaticObstacle(const Point & point, const std::vector<Obstacle> & obstacles) -> bool
+{
+  return std::any_of(obstacles.begin(), obstacles.end(), [&point](const Obstacle & obstacle) {
+    return !obstacle.is_dynamic_robot && obstacle.signedDistance(point) < -EDGE_CLEARANCE_EPSILON;
+  });
+}
+
+auto clampInsideFieldBoundary(const Point & point, double half_width, double half_height) -> Point
+{
+  constexpr double kInset = 2e-3;
+  return {
+    std::clamp(point.x(), -half_width + kInset, half_width - kInset),
+    std::clamp(point.y(), -half_height + kInset, half_height - kInset)};
+}
+
 }  // namespace crane::visibility_graph

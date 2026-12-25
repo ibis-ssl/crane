@@ -550,4 +550,112 @@ TEST(VisibilityGraphTest, ProjectionRemovalCanBreakVisibility)
   EXPECT_FALSE(graph.isPathVisible({removed[0], removed[1]}, obstacles));
 }
 
+TEST(FieldBoundaryTest, GoalOutsideFieldStillHasPath)
+{
+  // 境界の障害物は x = 5 から外側。目標は場外の x = 8
+  constexpr double HALF_WIDTH = 5.0;
+  constexpr double HALF_HEIGHT = 4.0;
+  const std::vector<Obstacle> obstacles = {
+    Obstacle::makeBox(Box(Point(HALF_WIDTH, -20.0), Point(20.0, 20.0)))};
+  VisibilityGraph graph;
+
+  // 境界ちょうどに丸めると、接触を交差とみなすので経路が見つからない
+  EXPECT_FALSE(graph.plan(Point(0.0, 0.0), Point(HALF_WIDTH, 0.0), obstacles).has_value());
+
+  const Point goal = clampInsideFieldBoundary(Point(8.0, 0.0), HALF_WIDTH, HALF_HEIGHT);
+  const auto path = graph.plan(Point(0.0, 0.0), goal, obstacles);
+  ASSERT_TRUE(path.has_value());
+  EXPECT_NEAR(path->back().x(), HALF_WIDTH, 0.01);
+}
+
+TEST(CrashAvoidanceTest, NoLimitWhenFarOrMovingAway)
+{
+  const CrashAvoidanceConfig config;
+  const Point origin(0.0, 0.0);
+  const Vector2 still = Vector2::Zero();
+  EXPECT_DOUBLE_EQ(
+    crashAvoidanceSpeedLimit(origin, Vector2(1, 0), Point(1.5, 0.0), still, 5.0, config), 5.0);
+  EXPECT_DOUBLE_EQ(
+    crashAvoidanceSpeedLimit(origin, Vector2(-1, 0), Point(0.4, 0.0), still, 5.0, config), 5.0);
+  EXPECT_DOUBLE_EQ(
+    crashAvoidanceSpeedLimit(origin, Vector2::Zero(), Point(0.4, 0.0), still, 5.0, config), 5.0);
+}
+
+TEST(CrashAvoidanceTest, LimitsApproachComponentNearEnemy)
+{
+  const CrashAvoidanceConfig config;
+  const Point origin(0.0, 0.0);
+  const Point enemy(0.4, 0.0);
+  const Vector2 still = Vector2::Zero();
+  // 正面: 許す接近速度 1.5 - 0.3 = 1.2 m/s がそのまま上限になる
+  EXPECT_NEAR(
+    crashAvoidanceSpeedLimit(origin, Vector2(1, 0), enemy, still, 5.0, config), 1.2, 1e-9);
+  // 斜め 60 度: 敵へ向かう成分は半分なので、上限は 2 倍
+  const Vector2 oblique(std::cos(M_PI / 3), std::sin(M_PI / 3));
+  EXPECT_NEAR(crashAvoidanceSpeedLimit(origin, oblique, enemy, still, 5.0, config), 2.4, 1e-9);
+  // もともと遅ければ制限しない
+  EXPECT_DOUBLE_EQ(crashAvoidanceSpeedLimit(origin, Vector2(1, 0), enemy, still, 1.0, config), 1.0);
+}
+
+TEST(CrashAvoidanceTest, KeepsMinimumApproachWhenEnemyRushes)
+{
+  const CrashAvoidanceConfig config;
+  // 敵が 3 m/s で迫る: 引き算では負になるが、敵へ向かう成分は下限まで許す
+  EXPECT_DOUBLE_EQ(
+    crashAvoidanceSpeedLimit(
+      Point(0.0, 0.0), Vector2(1, 0), Point(0.4, 0.0), Vector2(-3.0, 0.0), 5.0, config),
+    config.min_approach_speed);
+}
+
+TEST(CrashAvoidanceTest, LimitIsContinuousAcrossPerpendicular)
+{
+  const CrashAvoidanceConfig config;
+  // 敵のほぼ真横を通る向き。敵が速く迫っていても、直角の前後で上限が跳ばない
+  for (const double angle : {M_PI_2 - 0.02, M_PI_2 + 0.02}) {
+    EXPECT_DOUBLE_EQ(
+      crashAvoidanceSpeedLimit(
+        Point(0.0, 0.0), Vector2(std::cos(angle), std::sin(angle)), Point(0.4, 0.0),
+        Vector2(-3.0, 0.0), 5.0, config),
+      5.0);
+  }
+}
+
+TEST(CrashAvoidanceTest, BlendsFromResolvedLimit)
+{
+  const CrashAvoidanceConfig config;
+  // 0.75 m は制限の効き始めと最大の中間。1.5 m/s と 1.2 m/s の平均になる
+  EXPECT_NEAR(
+    crashAvoidanceSpeedLimit(
+      Point(0.0, 0.0), Vector2(1, 0), Point(0.75, 0.0), Vector2::Zero(), 1.5, config),
+    1.35, 1e-9);
+}
+
+TEST(StaticObstacleTest, HoldingInsideStaticObstacleIsDetectedAndEscapes)
+{
+  const Point robot(0.1, 0.0);
+  const std::vector<Obstacle> ball = {Obstacle::makeCircle(Point(0.0, 0.0), 0.5)};
+  EXPECT_TRUE(isInsideStaticObstacle(robot, ball));
+  EXPECT_FALSE(isInsideStaticObstacle(Point(0.6, 0.0), ball));
+
+  // 目標が現在位置と同じでも、経路探索は外へ出る経路を返す
+  VisibilityGraph graph;
+  const auto path = graph.plan(robot, robot, ball);
+  ASSERT_TRUE(path.has_value());
+  EXPECT_GT(path->back().x(), 0.5);
+
+  // 移動ロボットは専用の退避判定が扱うので、対象にしない
+  const std::vector<Obstacle> other = {
+    Obstacle::makeCapsule(Capsule{Segment(Point(0.0, 0.0), Point(0.0, 0.0)), 0.5}, true)};
+  EXPECT_FALSE(isInsideStaticObstacle(robot, other));
+}
+
+TEST(CrashAvoidanceTest, LimitIsContinuousAtOuterDistance)
+{
+  const CrashAvoidanceConfig config;
+  const double limit = crashAvoidanceSpeedLimit(
+    Point(0.0, 0.0), Vector2(1, 0), Point(config.distance - 1e-6, 0.0), Vector2::Zero(), 5.0,
+    config);
+  EXPECT_NEAR(limit, 5.0, 1e-4);
+}
+
 }  // namespace crane::visibility_graph

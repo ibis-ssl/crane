@@ -70,6 +70,13 @@ private:
   [[nodiscard]] auto planSingleRobot(const crane_msgs::msg::RobotCommand & command)
     -> crane_msgs::msg::RobotCommand;
 
+  /// 敵への接近速度の制限を、速度上限の 1 つとして指令に登録する
+  /// @param direction 機体に実際に向かわせる向き（現在位置からサブゴールへ）
+  /// @param max_velocity ほかの制限を反映した速度上限
+  auto addCrashAvoidanceFactor(
+    crane_msgs::msg::RobotCommand & command, const Point & current, const Vector2 & direction,
+    double max_velocity) const -> void;
+
   visibility_graph::VisibilityGraph visibility_graph_;
   std::array<RobotPathState, 20> path_states_;
 
@@ -92,6 +99,7 @@ private:
   double field_boundary_offset_ = 0.2;
   double penalty_area_offset_ = 0.1;
   double penalty_area_offset_stop_ = 0.4;
+  visibility_graph::CrashAvoidanceConfig crash_avoidance_;
   double latency_compensation_time_ = 0.0;
   double lateral_acceleration_ = 1.3;
   double corner_tolerance_ = 0.10;
