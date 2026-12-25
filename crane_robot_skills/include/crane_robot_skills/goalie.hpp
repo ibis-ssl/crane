@@ -9,7 +9,7 @@
 
 #include <chrono>
 #include <crane_geometry/vector2d_adapter.hpp>
-#include <crane_robot_skills/kick_old.hpp>
+#include <crane_robot_skills/line_kick.hpp>
 #include <crane_robot_skills/skill_base.hpp>
 #include <memory>
 #include <string>
@@ -35,7 +35,7 @@ public:
 
   std::string phase;
 
-  KickOld kick_skill;
+  LineKick kick_skill;
 
   std::optional<Point> prev_wait_point;
 
