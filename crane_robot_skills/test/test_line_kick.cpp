@@ -94,6 +94,8 @@ TEST_F(LineKickTest, StopsWhenBallIsLost)
   EXPECT_EQ(lost.kick_power, 0.0f);
   EXPECT_EQ(lost.dribble_power, 0.0f);
   EXPECT_FALSE(lost.local_planner_config.disable_collision_avoidance);
+  // 戻すと、最後に見たボールの位置から離れようと動き出す
+  EXPECT_TRUE(lost.local_planner_config.disable_ball_avoidance);
   EXPECT_NEAR(lost.position_target_mode.front().target_x, -0.13, 1e-6);
   EXPECT_EQ(vertexCount(lost), 0u);
 }
