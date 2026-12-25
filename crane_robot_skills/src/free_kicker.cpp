@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <crane_geometry/geometry_operations.hpp>
+#include <crane_msg_wrappers/slack_utils.hpp>
 #include <crane_physics/pass.hpp>
 #include <crane_robot_skills/free_kicker.hpp>
 #include <crane_robot_skills/goal_kick.hpp>
@@ -342,10 +343,9 @@ std::optional<Point> FreeKicker::selectPassTarget()
   const Point ball_pos = wm->ball().pos;
   const auto enemies = wm->theirs().robotsWhere().available().get();
 
-  double best_enemy_slack = -100.0;
-  for (const auto & s : wm->getMsg().game_analysis.their_slack) {
-    best_enemy_slack = std::max(best_enemy_slack, static_cast<double>(s.min.slack_time));
-  }
+  // 敵が誰も間に合わないときは、競合なしを表す十分に小さい値にする
+  const double best_enemy_slack =
+    bestReachableSlack(wm->getMsg().game_analysis.their_slack).value_or(-100.0);
 
   auto teammates = wm->ours().robotsWhere().available().excludeGoalie().get();
 

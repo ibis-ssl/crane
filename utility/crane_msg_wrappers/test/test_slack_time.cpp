@@ -89,11 +89,16 @@ TEST_F(SlackTimeTest, SlackIsBallTimeMinusRobotTimePlusOffset)
     const Point expected_point = ball.getPredictedPosition(ball_time);
     EXPECT_NEAR((slacks[i].intercept_point - expected_point).norm(), 0.0, 1e-9) << "i=" << i;
 
-    const double robot_time = getTravelTimeTrapezoidal(
-      Point(1.5, 1.0), Vector2::Zero(), expected_point, config.robot_max_acceleration,
-      config.robot_max_velocity);
+    // ボールが機体の横を通り過ぎた後の点では、機体は後ろから追う形になる。
+    // そのぶんの回り込みの時間を含めて比べる。
+    const double robot_time = getTravelTimeWithApproachPenalty(
+      Point(1.5, 1.0), Vector2::Zero(), expected_point, ball.getPredictedVelocity(ball_time),
+      config.robot_max_acceleration, config.robot_max_velocity, config.circling_radius);
     EXPECT_NEAR(slacks[i].slack_time, ball_time - robot_time + config.slack_time_offset, 1e-9)
       << "i=" << i;
+    EXPECT_NEAR(slacks[i].ball_time, ball_time, 1e-9) << "i=" << i;
+    EXPECT_NEAR(slacks[i].robot_time, robot_time, 1e-9) << "i=" << i;
+    EXPECT_DOUBLE_EQ(slacks[i].margin, config.slack_time_offset) << "i=" << i;
   }
 }
 
@@ -139,10 +144,9 @@ TEST_F(SlackTimeTest, StoppedBallYieldsSinglePointAtBall)
   EXPECT_NEAR(slacks.front().slack_time, -robot_time + config.slack_time_offset, 1e-9);
 }
 
-// ボールの後方から追う機体には回り込みの時間を足す設計だが、
-// 配列を作る経路がボール速度 0 を渡すので、今は circling_radius が結果に効かない。
-// 回り込みの時間を効かせる変更を入れたら、このテストを直すこと。
-TEST_F(SlackTimeTest, CirclingRadiusHasNoEffectOnArray)
+// ボールの後ろから追う機体には、前へ回り込む時間が足される。
+// 回り込みの半径を大きくすると、そのぶん slack が小さくなる。
+TEST_F(SlackTimeTest, CirclingRadiusReducesSlackWhenChasingFromBehind)
 {
   auto msg = makeWorldModel(2.0);
   msg.robot_info_ours.push_back(makeRobot(0, -1.0, 0.0));
@@ -156,8 +160,34 @@ TEST_F(SlackTimeTest, CirclingRadiusHasNoEffectOnArray)
 
   ASSERT_EQ(narrow_slacks.size(), wide_slacks.size());
   ASSERT_FALSE(narrow_slacks.empty());
+  bool any_reduced = false;
   for (size_t i = 0; i < narrow_slacks.size(); ++i) {
-    EXPECT_DOUBLE_EQ(narrow_slacks[i].slack_time, wide_slacks[i].slack_time) << "i=" << i;
+    EXPECT_LE(wide_slacks[i].slack_time, narrow_slacks[i].slack_time + 1e-9) << "i=" << i;
+    any_reduced = any_reduced || wide_slacks[i].slack_time < narrow_slacks[i].slack_time - 1e-6;
+  }
+  EXPECT_TRUE(any_reduced);
+}
+
+// ボールの前で待つ機体には、回り込みの時間は足されない。
+TEST_F(SlackTimeTest, CirclingRadiusHasNoEffectWhenWaitingAhead)
+{
+  auto msg = makeWorldModel(2.0);
+  msg.robot_info_ours.push_back(makeRobot(0, 4.0, 0.0));
+  update(msg);
+
+  SlackTimeConfig wide = config;
+  wide.circling_radius = 1.0;
+  const auto narrow_slacks =
+    world_model->getSlackInterceptPointAndSlackTimeArray(ourRobots(), config);
+  const auto wide_slacks = world_model->getSlackInterceptPointAndSlackTimeArray(ourRobots(), wide);
+
+  ASSERT_EQ(narrow_slacks.size(), wide_slacks.size());
+  ASSERT_FALSE(narrow_slacks.empty());
+  // ボールが機体を通り過ぎる前の点だけを比べる
+  for (size_t i = 0; i < narrow_slacks.size(); ++i) {
+    if (narrow_slacks[i].intercept_point.x() < 4.0) {
+      EXPECT_DOUBLE_EQ(narrow_slacks[i].slack_time, wide_slacks[i].slack_time) << "i=" << i;
+    }
   }
 }
 

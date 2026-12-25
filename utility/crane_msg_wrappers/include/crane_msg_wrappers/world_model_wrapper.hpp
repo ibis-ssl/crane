@@ -307,6 +307,12 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
     const Point & ball_origin, const Vector2 & ball_velocity, double time, const RobotList & robots,
     const SlackTimeConfig & config) -> std::optional<SlackTimeResult>;
 
+  /// @brief ボールが time 秒後に intercept_point を ball_velocity で通るときの slack を計算する
+  /// @details ball_velocity が 0 でなければ、ボールの後ろから追う機体に回り込みの時間を足す。
+  [[nodiscard]] auto getSlackTimeAt(
+    const Point & intercept_point, const Vector2 & ball_velocity, double time,
+    const RobotList & robots, const SlackTimeConfig & config) -> std::optional<SlackTimeResult>;
+
   /// @brief 事前計算済みのインターセプト地点からスラックタイムを計算するオーバーロード
   /// @details 減速モデルで生成したボールシーケンスと組み合わせて使用する。
   ///          ボール位置の再計算を行わず、robot到達時間のみを計算する。

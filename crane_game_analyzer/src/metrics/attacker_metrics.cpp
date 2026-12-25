@@ -7,6 +7,8 @@
 #include "crane_game_analyzer/metrics/attacker_metrics.hpp"
 
 #include <algorithm>
+#include <crane_msg_wrappers/slack_utils.hpp>
+#include <optional>
 
 namespace crane::metrics
 {
@@ -37,12 +39,7 @@ auto AttackerCandidateMetric::compute(MetricContext & ctx) -> void
 
   // 敵チームの中で最も有利なslack（ループ外で1回だけ計算）
   constexpr double ENEMY_SLACK_SCORE_THRESHOLD = 0.2;  // スコア減算用: 敵がこの秒数以上早いと不利
-  double best_enemy_slack = -100.0;
-  for (const auto & ts : ctx.analysis.their_slack) {
-    if (ts.min.slack_time > best_enemy_slack) {
-      best_enemy_slack = ts.min.slack_time;
-    }
-  }
+  const auto best_enemy_slack = bestReachableSlack(ctx.analysis.their_slack);
 
   std::vector<RobotScore> robot_scores;
 
@@ -51,17 +48,17 @@ auto AttackerCandidateMetric::compute(MetricContext & ctx) -> void
 
     double metric_distance = distance;
     bool has_valid_intercept = false;
-    double my_slack = -100.0;
+    std::optional<double> my_slack;
 
     for (const auto & slack : ctx.analysis.our_slack) {
       if (slack.id == robot->id) {
-        // min.slack_time > 0 なら有効なインターセプト地点が存在する
-        if (slack.min.slack_time > 0.001) {
+        // 先に着ける点があれば、そこまでの距離で評価する
+        if (slack.min.valid) {
           Point intercept_pos(slack.min.x, slack.min.y);
           metric_distance = (robot->pose.pos - intercept_pos).norm();
           has_valid_intercept = true;
         }
-        my_slack = slack.min.slack_time;
+        my_slack = reachableSlack(slack);
         break;
       }
     }
@@ -74,7 +71,7 @@ auto AttackerCandidateMetric::compute(MetricContext & ctx) -> void
     }
 
     // 敵slackとの比較: 敵が先にボールに到達できる場合はスコアを大幅に下げる
-    if (best_enemy_slack > my_slack + ENEMY_SLACK_SCORE_THRESHOLD) {
+    if (isOutpacedBy(my_slack, best_enemy_slack, ENEMY_SLACK_SCORE_THRESHOLD)) {
       score *= 0.2;
     }
 
