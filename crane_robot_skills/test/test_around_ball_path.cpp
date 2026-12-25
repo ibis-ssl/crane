@@ -138,7 +138,8 @@ TEST(KickLineFollower, KeepsFollowingUntilExitLateral)
   const double between = (config.enter_lateral + config.exit_lateral) / 2;
   KickLineFollower follower;
   const auto update = [&](double back, double lateral) {
-    return follower.update({-back, lateral}, {0.0, 0.0}, {0.0, 0.0}, kick, 0.016, config);
+    return follower.update(
+      {-back, lateral}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, kick, 0.016, config);
   };
   EXPECT_FALSE(update(0.2, between));
   EXPECT_TRUE(update(0.2, config.enter_lateral - 0.01));
@@ -154,15 +155,34 @@ TEST(KickLineFollower, WaitsBehindBallUntilAligned)
   const KickLineConfig config;
   KickLineFollower follower;
   const auto wait =
-    follower.update({-0.2, 0.03}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 0.016, config);
+    follower.update({-0.2, 0.03}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 0.016, config);
   ASSERT_TRUE(wait);
   EXPECT_FALSE(wait->pushing);
   EXPECT_LT(wait->target.x(), -TOUCH);
   const auto push =
-    follower.update({-0.12, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 0.016, config);
+    follower.update({-0.12, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 0.016, config);
   ASSERT_TRUE(push);
   EXPECT_TRUE(push->pushing);
   EXPECT_GT(push->target.x(), -TOUCH);
+}
+
+// 線へ近づく途中では補正をためず、横へ動いている間は押し込まない
+TEST(KickLineFollower, DoesNotOvershootLine)
+{
+  KickLineConfig config;
+  config.integral_zone = 0.025;
+  config.push_lateral_speed = 0.12;
+  KickLineFollower follower;
+  std::optional<KickLineFollower::Output> out;
+  for (int i = 0; i < 20; ++i) {
+    out = follower.update({-0.2, 0.04}, {0, 0}, {0, 0}, {0, 0}, {1, 0}, 0.016, config);
+  }
+  ASSERT_TRUE(out);
+  EXPECT_NEAR(out->target.y(), 0.0, 1e-9);
+  out = follower.update({-0.15, 0.0}, {0.1, -0.3}, {0, 0}, {0, 0}, {1, 0}, 0.016, config);
+  EXPECT_FALSE(out->pushing);
+  out = follower.update({-0.15, 0.0}, {0.1, -0.05}, {0, 0}, {0, 0}, {1, 0}, 0.016, config);
+  EXPECT_TRUE(out->pushing);
 }
 
 // 残り続ける横ずれの分だけ目標を反対側へ動かす。量には上限がある
@@ -172,7 +192,8 @@ TEST(KickLineFollower, IntegratesRemainingLateralErrorWithinLimit)
   KickLineFollower follower;
   std::optional<KickLineFollower::Output> out;
   for (int i = 0; i < 1000; ++i) {
-    out = follower.update({-0.2, 0.02}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 0.016, config);
+    out =
+      follower.update({-0.2, 0.02}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 0.016, config);
   }
   ASSERT_TRUE(out);
   EXPECT_NEAR(out->target.y(), -config.integral_limit, 1e-9);

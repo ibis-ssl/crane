@@ -145,6 +145,9 @@ struct KickLineConfig
   double lead = 0.357;           // 動くボールに並走するため、目標を先へ進める時間 [s]
   double integral = 3.47;        // 残った横ずれを打ち消す積分の強さ [1/s]
   double integral_limit = 0.04;  // 積分で動かす目標の上限 [m]
+  // 横ずれがこれより小さい間だけ積分する [m]。線へ近づく途中でもためると、線を通り過ぎる
+  double integral_zone = 1.0;
+  double push_lateral_speed = 10.0;  // ボールに対する横速度がこれより小さければ押し込む [m/s]
 };
 
 // ボールの後方に着いた後、ボールと一緒に動くキック線を追う。
@@ -161,10 +164,12 @@ public:
 
   void reset() { *this = KickLineFollower(); }
 
-  // rel は同じ時刻の、ボールから見た機体の位置。線を追わないときは nullopt を返す
+  // rel と rel_velocity は同じ時刻の、ボールから見た機体の位置と速度。
+  // 線を追わないときは nullopt を返す
   std::optional<Output> update(
-    const Vector2 & rel, const Point & ball, const Vector2 & ball_velocity,
-    const Vector2 & kick_dir, double dt, const KickLineConfig & config)
+    const Vector2 & rel, const Vector2 & rel_velocity, const Point & ball,
+    const Vector2 & ball_velocity, const Vector2 & kick_dir, double dt,
+    const KickLineConfig & config)
   {
     constexpr double TOUCH_DISTANCE = 0.09 + 0.0215;
     constexpr double MIN_BACK = 0.05;
@@ -177,9 +182,13 @@ public:
       return std::nullopt;
     }
     active_ = true;
-    pushing_ = std::abs(lateral) < config.push_lateral * (pushing_ ? 1.6 : 1.0);
-    bias_ = std::clamp(
-      bias_ - lateral * config.integral * dt, -config.integral_limit, config.integral_limit);
+    const double hold = pushing_ ? 1.6 : 1.0;
+    pushing_ = std::abs(lateral) < config.push_lateral * hold &&
+               std::abs(rel_velocity.dot(left)) < config.push_lateral_speed * hold;
+    if (std::abs(lateral) < config.integral_zone) {
+      bias_ = std::clamp(
+        bias_ - lateral * config.integral * dt, -config.integral_limit, config.integral_limit);
+    }
     const double target_back =
       pushing_
         ? std::clamp(back - config.carrot, TOUCH_DISTANCE - config.push_distance, TOUCH_DISTANCE)

@@ -63,6 +63,8 @@ void Kick::initialize()
   setParameter("line_cone", line_config.cone);
   setParameter("line_lead", line_config.lead);
   setParameter("line_integral", line_config.integral);
+  setParameter("line_integral_zone", line_config.integral_zone);
+  setParameter("line_push_lateral_speed", line_config.push_lateral_speed);
   setParameter("line_push_speed", 0.213);  // ボールに対する押し込みの速さ [m/s]
   setParameter("enable_pivot_turn", false);
   setParameter("pivot_dribble_power", 0.6);
@@ -312,11 +314,14 @@ auto Kick::goAroundByPath() -> Status
     line_config.cone = getParameter<double>("line_cone");
     line_config.lead = getParameter<double>("line_lead");
     line_config.integral = getParameter<double>("line_integral");
+    line_config.integral_zone = getParameter<double>("line_integral_zone");
+    line_config.push_lateral_speed = getParameter<double>("line_push_lateral_speed");
     if (resumed) line_follower_.reset();
-    const Vector2 rel = robot()->pose.pos + (robot()->vel.linear - ball_vel) * lead - ball_pos;
+    const Vector2 rel_velocity = robot()->vel.linear - ball_vel;
+    const Vector2 rel = robot()->pose.pos + rel_velocity * lead - ball_pos;
     if (
       const auto line = line_follower_.update(
-        rel, ball_pos, ball_vel, kick_vec, std::min(elapsed, 0.05), line_config)) {
+        rel, rel_velocity, ball_pos, ball_vel, kick_vec, std::min(elapsed, 0.05), line_config)) {
       path.vertices = {line->target};
       path.pushing = line->pushing;
       // 経路の終わりの速さは最後の区間の向きにしか効かないので、キック方向の成分だけを足す
