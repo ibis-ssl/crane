@@ -10,10 +10,10 @@
 
 namespace crane::skills
 {
-constexpr double TOUCH = 0.09 + 0.0215;
+constexpr double TOUCH = KICK_TOUCH_DISTANCE;
 const AroundBallPathConfig CONFIG;
 
-// 静止したボールの周りのどこから始めても、押し込む前の区間はボールに触れない
+// 静止したボールの周りのどこから始めても、ボールに触れずにキック線上の後方へ着く
 TEST(AroundBallPath, KeepsClearOfBallFromEveryDirection)
 {
   const Point ball(0.3, -0.2);
@@ -23,21 +23,42 @@ TEST(AroundBallPath, KeepsClearOfBallFromEveryDirection)
       const Point robot = ball + getNormVec(deg2rad(static_cast<double>(deg))) * 0.5;
       const auto path = planAroundBall(robot, ball, {0.0, 0.0}, kick, 1.0, CONFIG);
       ASSERT_GE(path.vertices.size(), 1u);
-      ASSERT_LE(path.vertices.size(), 3u);  // 機体の位置を足して、経路パケットの上限 4 頂点に収まる
+      ASSERT_LE(path.vertices.size(), 2u);
       Point from = robot;
-      const size_t clear_count = path.vertices.size() - (path.pushing ? 1 : 0);
-      for (size_t i = 0; i < clear_count; ++i) {
-        const Segment segment{from, path.vertices[i]};
-        EXPECT_GT(getClosestPointAndDistance(ball, segment).distance, TOUCH)
-          << "kick=" << kick_deg << " robot=" << deg << " segment=" << i;
-        from = path.vertices[i];
+      for (const auto & vertex : path.vertices) {
+        EXPECT_GT(getClosestPointAndDistance(ball, Segment{from, vertex}).distance, TOUCH)
+          << "kick=" << kick_deg << " robot=" << deg;
+        from = vertex;
       }
-      // 最後はキック方向へ押し込む
-      if (path.pushing) {
-        EXPECT_GT((path.vertices.back() - from).normalized().dot(kick), 0.95);
-      }
+      EXPECT_LT((from - (ball - kick * CONFIG.behind_offset)).norm(), 1e-6);
     }
   }
+}
+
+// 後方の点は、今の位置ではなくそこへ着く時刻のボールに合わせる
+TEST(AroundBallPath, LeadsMovingBall)
+{
+  const Vector2 kick(1.0, 0.0);
+  const auto path = planAroundBall({-0.5, 0.0}, {0.0, 0.0}, {0.3, 0.0}, kick, 1.0, CONFIG);
+  const double lead = path.vertices.back().x() + CONFIG.behind_offset;
+  EXPECT_GT(lead, 0.3 * CONFIG.response_delay);
+  EXPECT_LT(lead, 0.3);
+}
+
+// 逃げるボールの横を回るとき、先へ動いたボールだけでなく、今のボールからも間隔を取る
+TEST(AroundBallPath, KeepsClearOfCurrentBallWhenBallMovesAway)
+{
+  const Vector2 ball_vel(0.18, 0.17);
+  const Vector2 kick(1.0, 0.0);
+  const auto ahead = planAroundBall({0.31, -0.29}, {0.0, 0.0}, ball_vel, kick, -1.0, CONFIG);
+  ASSERT_EQ(ahead.vertices.size(), 2u);
+  EXPECT_LE(ahead.vertices.front().y(), -CONFIG.side_offset + 1e-6);
+
+  // 横を過ぎた後は、前へ戻らずに外へ離れる
+  const auto passed = planAroundBall({-0.05, -0.12}, {0.0, 0.0}, ball_vel, kick, -1.0, CONFIG);
+  ASSERT_EQ(passed.vertices.size(), 2u);
+  EXPECT_LT(passed.vertices.front().y(), -0.12);
+  EXPECT_LE(passed.vertices.front().x(), -0.05 + ball_vel.x() * 0.5);
 }
 
 TEST(AroundBallPath, KeepsSideWhenDirectlyInFront)
@@ -52,17 +73,6 @@ TEST(AroundBallPath, KeepsSideWhenDirectlyInFront)
   }
 }
 
-// 押し込む点は、今の位置ではなく触れる時刻のボールに合わせる
-TEST(AroundBallPath, LeadsMovingBall)
-{
-  const Vector2 kick(1.0, 0.0);
-  const auto still = planAroundBall({-0.5, 0.0}, {0.0, 0.0}, {0.0, 0.0}, kick, 1.0, CONFIG);
-  const auto moving = planAroundBall({-0.5, 0.0}, {0.0, 0.0}, {0.3, 0.0}, kick, 1.0, CONFIG);
-  const double lead = moving.vertices.back().x() - still.vertices.back().x();
-  EXPECT_GT(lead, 0.3 * (CONFIG.response_delay + (0.5 - TOUCH) / CONFIG.average_speed));
-  EXPECT_LT(lead, 0.3);
-}
-
 // 横切るボールの後ろ側を通るとき、まだ手前にいるボールからも間隔を取る
 TEST(AroundBallPath, KeepsSideOffsetFromBallThatHasNotMovedYet)
 {
@@ -75,59 +85,11 @@ TEST(AroundBallPath, KeepsSideOffsetFromBallThatHasNotMovedYet)
   EXPECT_GE(path.vertices.front().x() + 0.3 * pass_time, CONFIG.side_offset - 0.01);
 }
 
-TEST(AroundBallPath, AimsBeyondLineToRemoveLateralError)
-{
-  const auto path = planAroundBall({-0.3, 0.01}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 1.0, CONFIG);
-  ASSERT_EQ(path.vertices.size(), 1u);
-  EXPECT_LT(path.vertices.front().y(), 0.0);
-}
-
-// 斜め前から始めるとき、直進するとボールの脇すれすれを抜けるなら、始めから横の点を通る
-TEST(AroundBallPath, UsesSidePointEarlyWhenAheadOfBall)
-{
-  AroundBallPathConfig config;
-  config.side_offset = 0.234;
-  config.behind_offset = 0.261;
-  config.clearance = 0.127;
-  const Point robot(0.35, -0.35);
-  const auto direct = planAroundBall(robot, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 1.0, config);
-  EXPECT_LT(direct.vertices.front().x(), -0.2);
-  config.ahead_clearance = 0.16;
-  const auto wide = planAroundBall(robot, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 1.0, config);
-  EXPECT_NEAR(wide.vertices.front().x(), 0.0, 1e-6);
-  EXPECT_NEAR(wide.vertices.front().y(), -config.side_offset, 1e-6);
-}
-
-// 逃げるボールの横を回るとき、先へ動いたボールだけでなく、今のボールからも間隔を取る
-TEST(AroundBallPath, KeepsClearOfCurrentBallWhenBallMovesAway)
-{
-  AroundBallPathConfig config;
-  config.side_offset = 0.234;
-  config.behind_offset = 0.261;
-  config.clearance = 0.127;
-  config.ahead_clearance = 0.16;
-  const Point ball(0.0, 0.0);
-  const Vector2 ball_vel(0.18, 0.17);
-  const Vector2 kick(1.0, 0.0);
-  const auto near = planAroundBall({0.31, -0.29}, ball, ball_vel, kick, -1.0, config);
-  EXPECT_GT(near.vertices.front().y(), -config.side_offset + 0.01);
-  config.relative_clearance = true;
-  const auto far = planAroundBall({0.31, -0.29}, ball, ball_vel, kick, -1.0, config);
-  EXPECT_LE(far.vertices.front().y(), -config.side_offset + 1e-6);
-
-  // 横を過ぎた後は、前へ戻らずに外へ離れる
-  const auto passed = planAroundBall({-0.05, -0.12}, ball, ball_vel, kick, -1.0, config);
-  EXPECT_LT(passed.vertices.front().y(), -0.12);
-  EXPECT_LE(passed.vertices.front().x(), -0.05 + 1e-6 + ball_vel.x() * 0.5);
-}
-
 TEST(AroundBallPath, KeepsSideUntilClearlyOnOtherSide)
 {
-  AroundBallPathConfig config;
-  config.side_switch = 0.12;
   const Vector2 kick(1.0, 0.0);
-  EXPECT_EQ(planAroundBall({0.4, -0.10}, {0.0, 0.0}, {0.0, 0.0}, kick, 1.0, config).side, 1.0);
-  EXPECT_EQ(planAroundBall({0.4, -0.14}, {0.0, 0.0}, {0.0, 0.0}, kick, 1.0, config).side, -1.0);
+  EXPECT_EQ(planAroundBall({0.4, -0.10}, {0.0, 0.0}, {0.0, 0.0}, kick, 1.0, CONFIG).side, 1.0);
+  EXPECT_EQ(planAroundBall({0.4, -0.14}, {0.0, 0.0}, {0.0, 0.0}, kick, 1.0, CONFIG).side, -1.0);
 }
 
 // 線に入る幅と出る幅が違うので、境目の横ずれで回り込みと行き来しない
@@ -169,9 +131,7 @@ TEST(KickLineFollower, WaitsBehindBallUntilAligned)
 // 線へ近づく途中では補正をためず、横へ動いている間は押し込まない
 TEST(KickLineFollower, DoesNotOvershootLine)
 {
-  KickLineConfig config;
-  config.integral_zone = 0.025;
-  config.push_lateral_speed = 0.12;
+  const KickLineConfig config;
   KickLineFollower follower;
   std::optional<KickLineFollower::Output> out;
   for (int i = 0; i < 20; ++i) {

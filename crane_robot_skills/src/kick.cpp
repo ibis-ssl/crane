@@ -32,40 +32,9 @@ void Kick::initialize()
   setParameter("around_interval", 0.15f);
   setParameter("go_around_ball", true);
   setParameter("kicked_speed_threshold", 1.5);
-  // 回り込みを、ボールの横と後方を通る経路で行う。false なら 1 点の目標を毎周期置き直す
+  // ボールの横と後方を通る経路で回り込み、キック線を追って押し込む。
+  // false なら 1 点の目標を毎周期置き直す
   setParameter("use_path", false);
-  const AroundBallPathConfig path_config;
-  setParameter("path_side_offset", path_config.side_offset);
-  setParameter("path_ahead_clearance", path_config.ahead_clearance);
-  setParameter("path_side_switch", path_config.side_switch);
-  setParameter("path_relative_clearance", path_config.relative_clearance);
-  setParameter("path_behind_offset", path_config.behind_offset);
-  setParameter("path_clearance", path_config.clearance);
-  setParameter("path_push_distance", path_config.push_distance);
-  setParameter("path_line_width", path_config.line_width);
-  setParameter("path_push_lateral", path_config.push_lateral);
-  setParameter("path_lateral_gain", path_config.lateral_gain);
-  setParameter("path_average_speed", path_config.average_speed);
-  setParameter("path_response_delay", path_config.response_delay);
-  // 観測の遅れぶん古い機体とボールの位置を、経路を作るときだけ、この秒数だけ先へ進める
-  setParameter("path_observation_lead", 0.105);
-  setParameter("path_end_speed", 0.25);        // 押し込む点での速さ [m/s]
-  setParameter("path_behind_speed", 0.02);     // 後方の点で経路が終わるときの速さ [m/s]
-  setParameter("path_behind_tolerance", 0.0);  // 後方の点の許容誤差 [m]。0 ならプランナの既定
-  // use_path のとき、後方に着いたらキック線を追う（調整中。既定は無効）
-  const KickLineConfig line_config;
-  setParameter("use_line", false);
-  setParameter("line_enter", line_config.enter_lateral);
-  setParameter("line_exit", line_config.exit_lateral);
-  setParameter("line_ok", line_config.push_lateral);
-  setParameter("line_carrot", line_config.carrot);
-  setParameter("line_margin", line_config.margin);
-  setParameter("line_cone", line_config.cone);
-  setParameter("line_lead", line_config.lead);
-  setParameter("line_integral", line_config.integral);
-  setParameter("line_integral_zone", line_config.integral_zone);
-  setParameter("line_push_lateral_speed", line_config.push_lateral_speed);
-  setParameter("line_push_speed", 0.213);  // ボールに対する押し込みの速さ [m/s]
   setParameter("enable_pivot_turn", false);
   setParameter("pivot_dribble_power", 0.6);
   setParameter("pivot_omega_limit", 3.0);
@@ -275,90 +244,63 @@ void Kick::initialize()
 
 auto Kick::goAroundByPath() -> Status
 {
-  AroundBallPathConfig config;
-  config.side_offset = getParameter<double>("path_side_offset");
-  config.behind_offset = getParameter<double>("path_behind_offset");
-  config.clearance = getParameter<double>("path_clearance");
-  config.ahead_clearance = getParameter<double>("path_ahead_clearance");
-  config.relative_clearance = getParameter<bool>("path_relative_clearance");
-  config.push_distance = getParameter<double>("path_push_distance");
-  config.line_width = getParameter<double>("path_line_width");
-  config.push_lateral = getParameter<double>("path_push_lateral");
-  config.lateral_gain = getParameter<double>("path_lateral_gain");
-  config.average_speed = getParameter<double>("path_average_speed");
-  config.response_delay = getParameter<double>("path_response_delay");
+  constexpr double OBSERVATION_LEAD = 0.132;  // 観測が古いぶん、機体とボールを先へ進める時間 [s]
+  constexpr double BEHIND_SPEED = 0.138;      // 後方の点に着くときの速さ [m/s]
+  constexpr double PUSH_SPEED = 0.213;        // ボールに対する押し込みの速さ [m/s]
+  constexpr double WAIT_SPEED = 0.02;         // 押し込む前に待つ点での、ボールに対する速さ [m/s]
 
   const auto now = std::chrono::steady_clock::now();
   const double elapsed = std::chrono::duration<double>(now - last_path_update_).count();
   last_path_update_ = now;
-  const bool resumed = elapsed > 0.2;  // 間が空いたら、前の回り込みの続きとみなさない
-  if (!resumed) config.side_switch = getParameter<double>("path_side_switch");
+  AroundBallPathConfig path_config;
+  if (elapsed > 0.2) {  // 間が空いたら、前の回り込みの続きとみなさない
+    line_follower_.reset();
+    path_config.side_switch = 0.03;
+  }
 
   const Point ball_pos = world_model()->ball().pos;
-  const Vector2 kick_vec = computeKickVec();
-  const double lead = getParameter<double>("path_observation_lead");
   const Vector2 ball_vel = world_model()->ball().vel;
-  auto path = planAroundBall(
-    robot()->pose.pos + robot()->vel.linear * lead, ball_pos + ball_vel * lead, ball_vel, kick_vec,
-    around_side_, config);
-  around_side_ = path.side;
-  double end_speed = getParameter<double>(path.pushing ? "path_end_speed" : "path_behind_speed");
-  if (getParameter<bool>("use_line")) {
-    KickLineConfig line_config;
-    line_config.enter_lateral = getParameter<double>("line_enter");
-    line_config.exit_lateral = getParameter<double>("line_exit");
-    line_config.push_lateral = getParameter<double>("line_ok");
-    line_config.carrot = getParameter<double>("line_carrot");
-    line_config.push_distance = config.push_distance;
-    line_config.margin = getParameter<double>("line_margin");
-    line_config.cone = getParameter<double>("line_cone");
-    line_config.lead = getParameter<double>("line_lead");
-    line_config.integral = getParameter<double>("line_integral");
-    line_config.integral_zone = getParameter<double>("line_integral_zone");
-    line_config.push_lateral_speed = getParameter<double>("line_push_lateral_speed");
-    if (resumed) line_follower_.reset();
-    const Vector2 rel_velocity = robot()->vel.linear - ball_vel;
-    const Vector2 rel = robot()->pose.pos + rel_velocity * lead - ball_pos;
-    if (
-      const auto line = line_follower_.update(
-        rel, rel_velocity, ball_pos, ball_vel, kick_vec, std::min(elapsed, 0.05), line_config)) {
-      path.vertices = {line->target};
-      path.pushing = line->pushing;
-      // 経路の終わりの速さは最後の区間の向きにしか効かないので、キック方向の成分だけを足す
-      end_speed = std::max(0.0, ball_vel.dot(kick_vec)) +
-                  (path.pushing ? getParameter<double>("line_push_speed") : 0.02);
-    }
+  const Vector2 kick_vec = computeKickVec();
+  const Point robot_pos = robot()->pose.pos + robot()->vel.linear * OBSERVATION_LEAD;
+  const Vector2 rel = robot_pos - (ball_pos + ball_vel * OBSERVATION_LEAD);
+
+  std::vector<Point> vertices;
+  double end_speed = BEHIND_SPEED;
+  const auto line = line_follower_.update(
+    rel, robot()->vel.linear - ball_vel, ball_pos, ball_vel, kick_vec, std::min(elapsed, 0.05),
+    KickLineConfig());
+  const bool pushing = line && line->pushing;
+  if (line) {
+    vertices = {line->target};
+    // 経路の終わりの速さは最後の区間の向きにしか効かないので、キック方向の成分だけを足す
+    end_speed = std::max(0.0, ball_vel.dot(kick_vec)) + (pushing ? PUSH_SPEED : WAIT_SPEED);
+  } else {
+    const auto path = planAroundBall(
+      robot_pos, ball_pos + ball_vel * OBSERVATION_LEAD, ball_vel, kick_vec, around_side_,
+      path_config);
+    around_side_ = path.side;
+    vertices = path.vertices;
   }
 
   drawKickDirectionVisualization(ball_pos, kick_vec);
   visualizer->drawDebugLabel(robot()->pose.pos, "Kick::AROUND_BALL");
 
   command->disableBallAvoidance();
-  if (path.pushing && path.vertices.size() == 1) command->disableCollisionAvoidance();
+  if (pushing) command->disableCollisionAvoidance();
   command->setTargetTheta(getAngle(kick_vec))
-    .setTargetPosition(path.vertices.front())
+    .setTargetPosition(vertices.front())
     .setTerminalVelocity(end_speed);
-  // 2 点目以降は先読み頂点として渡し、角の速度は CM4 の経路追従に決めさせる
+  // 2 点目は先読み頂点として渡し、角の速度は CM4 の経路追従に決めさせる
   auto & target = command->getEditableMsg().position_target_mode.front();
-  target.path_valid = false;
-  target.path_vertex_x.clear();
-  target.path_vertex_y.clear();
-  target.path_vertex_tolerance.clear();
-  const float behind_tolerance = getParameter<double>("path_behind_tolerance");
-  for (size_t i = 0; i < path.vertices.size(); ++i) {  // 先頭は目標の分
-    const bool is_behind = path.pushing && i + 2 == path.vertices.size();
-    target.path_vertex_tolerance.push_back(is_behind ? behind_tolerance : 0.0f);
-  }
-  for (size_t i = 1; i < path.vertices.size(); ++i) {
-    target.path_vertex_x.push_back(static_cast<float>(path.vertices[i].x()));
-    target.path_vertex_y.push_back(static_cast<float>(path.vertices[i].y()));
+  for (size_t i = 1; i < vertices.size(); ++i) {
+    target.path_vertex_x.push_back(static_cast<float>(vertices[i].x()));
+    target.path_vertex_y.push_back(static_cast<float>(vertices[i].y()));
   }
 
   using boost::math::constants::degree;
   const double threshold = getParameter<double>("angle_threshold_deg") * degree<double>();
-  const bool angle_ok =
-    std::abs(getAngleDiff(getAngle(kick_vec), getAngle(ball_pos - robot()->pose.pos))) < threshold;
-  if (!angle_ok) {
+  const bool aligned = std::abs(getAngleDiff(getAngle(kick_vec), robot()->pose.theta)) < threshold;
+  if (!pushing || !aligned) {
     command->kickStraight(0.0);
   } else if (getParameter<bool>("chip_kick")) {
     kickWithChip();
