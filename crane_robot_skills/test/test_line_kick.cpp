@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <crane_robot_skills/kick_old.hpp>
 #include <crane_robot_skills/line_kick.hpp>
 #include <memory>
 #include <thread>
@@ -103,6 +104,26 @@ TEST_F(LineKickTest, KicksOnlyWhenAlignedAndPushing)
   EXPECT_EQ(runAt(-0.13, 0.04).kick_power, 0.0f);      // 横ずれが残っている
   EXPECT_EQ(runAt(-0.13, 0.0, 1.0).kick_power, 0.0f);  // 向きが合っていない
   EXPECT_GT(runAt(-0.13, 0.0).kick_power, 0.0f);
+}
+
+// KickOld が近距離で切った衝突回避と目標球速は、同じ command を使う次のスキルに残らない
+TEST_F(LineKickTest, KickOldDoesNotLeaveNearBallSettings)
+{
+  skills::KickOld kick_old(0, wm);
+  kick_old.setParameter("target", Point(5.0, 0.0));
+  kick_old.setParameter("use_target_kick_speed", true);
+  const auto run_at = [&](double x) {
+    msg.robot_info_ours.front().pose.x = x;
+    wm->update(msg);
+    kick_old.run();
+    return kick_old.getRobotCommand().local_planner_config;
+  };
+  const auto near = run_at(-0.2);
+  EXPECT_TRUE(near.disable_collision_avoidance);
+  EXPECT_TRUE(near.kick_power_override);
+  const auto far = run_at(-1.0);
+  EXPECT_FALSE(far.disable_collision_avoidance);
+  EXPECT_FALSE(far.kick_power_override);
 }
 }  // namespace crane
 

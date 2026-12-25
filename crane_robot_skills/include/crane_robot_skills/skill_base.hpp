@@ -196,6 +196,10 @@ protected:
     msg.kick_power = 0.0f;
     // 終端速度も同じ。前のスキルの値が残ると、次の動作が目標で止まらない
     msg.local_planner_config.terminal_velocity = 0.0;
+    // 近距離で切った衝突回避が残ると、ボールから離れた後も他の機体を避けない
+    msg.local_planner_config.disable_collision_avoidance = false;
+    // 目標球速の指定が残ると、kick_power を 0 にしてもプランナが計算し直して蹴る
+    msg.local_planner_config.kick_power_override = false;
   }
 
   void finalizeFrame(Status status)
