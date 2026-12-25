@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: [51817371969, 51817375417, 51820209045, 51820212055, 51820395558, 51820398884]
+        run: [51825143193, 51825146667, 51827701396, 51827704869, 51828059573, 51828062402]
     container:
       image: ghcr.io/ibis-ssl/crane:match-8a20878a90608d7a77fbc63a9b64d76adaf2ac61
       credentials:
