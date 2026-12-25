@@ -347,11 +347,12 @@ void Ball::ParabolicPhysics::estimateInitialVelocityFromPointLog()
 Ball::ParabolicPhysics::Point3DStamped Ball::ParabolicPhysics::getGroundPoint()
 {
   const auto [landing_xy, landing_time] = getGroundIntersection();
+  if (landing_time <= 0.0) {
+    // 着地済み（地面の高さにある、または地面より下で下降している）。現在位置をそのまま返す
+    return {initial_position_, 0.0};
+  }
   Point3D position(landing_xy.x(), landing_xy.y(), 0.0);
-  const bool on_ground = std::abs(initial_position_.z()) < 1e-6;
-  if (on_ground) {
-    position.z() = initial_position_.z();
-  } else if (not parabolicLandingTime(initial_position_.z(), initial_velocity_.z(), gravity_)) {
+  if (not parabolicLandingTime(initial_position_.z(), initial_velocity_.z(), gravity_)) {
     // 地面に届かない。最高点の高さをそのまま返す
     position.z() = initial_position_.z() + initial_velocity_.z() * landing_time +
                    0.5 * gravity_ * landing_time * landing_time;
