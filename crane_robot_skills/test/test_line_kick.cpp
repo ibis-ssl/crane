@@ -62,7 +62,7 @@ TEST_F(LineKickTest, DoesNotCarryStateBetweenPhases)
 {
   // 回り込み: 横の点が目標、後方の点が先読み頂点。繰り返しても増えない
   for (int i = 0; i < 3; ++i) {
-    const auto around = runAt(0.4, 0.2);
+    const auto around = runAt(0.6, 0.2);
     EXPECT_EQ(vertexCount(around), 1u);
     EXPECT_FALSE(around.local_planner_config.disable_collision_avoidance);
     EXPECT_EQ(around.kick_power, 0.0f);
@@ -73,7 +73,7 @@ TEST_F(LineKickTest, DoesNotCarryStateBetweenPhases)
   EXPECT_TRUE(push.local_planner_config.disable_collision_avoidance);
   EXPECT_GT(push.kick_power, 0.0f);
   // 回り込みに戻ったら、衝突回避とキックも元に戻る
-  const auto again = runAt(0.4, 0.2);
+  const auto again = runAt(0.6, 0.2);
   EXPECT_EQ(vertexCount(again), 1u);
   EXPECT_FALSE(again.local_planner_config.disable_collision_avoidance);
   EXPECT_EQ(again.kick_power, 0.0f);
@@ -86,6 +86,15 @@ TEST_F(LineKickTest, KeepsCollisionAvoidanceFarFromBall)
   EXPECT_EQ(command.kick_power, 0.0f);
 }
 
+// 相手がボールのそばにいても後方へ入れるように、回り込み中も近距離では衝突回避を切る
+TEST_F(LineKickTest, DisablesCollisionAvoidanceNearBallWhileGoingAround)
+{
+  const auto command = runAt(0.3, 0.2);
+  EXPECT_EQ(vertexCount(command), 1u);
+  EXPECT_TRUE(command.local_planner_config.disable_collision_avoidance);
+  EXPECT_EQ(command.kick_power, 0.0f);
+}
+
 TEST_F(LineKickTest, StopsWhenBallIsLost)
 {
   EXPECT_GT(runAt(-0.13, 0.0).kick_power, 0.0f);
@@ -94,11 +103,13 @@ TEST_F(LineKickTest, StopsWhenBallIsLost)
   EXPECT_EQ(lost.kick_power, 0.0f);
   EXPECT_EQ(lost.dribble_power, 0.0f);
   EXPECT_FALSE(lost.local_planner_config.disable_collision_avoidance);
+  // 戻すと、最後に見たボールの位置から離れようと動き出す
+  EXPECT_TRUE(lost.local_planner_config.disable_ball_avoidance);
   EXPECT_NEAR(lost.position_target_mode.front().target_x, -0.13, 1e-6);
   EXPECT_EQ(vertexCount(lost), 0u);
 }
 
-TEST_F(LineKickTest, KicksOnlyWhenAlignedAndPushing)
+TEST_F(LineKickTest, KicksOnlyWhenAligned)
 {
   EXPECT_EQ(runAt(-0.13, 0.04).kick_power, 0.0f);      // 横ずれが残っている
   EXPECT_EQ(runAt(-0.13, 0.0, 1.0).kick_power, 0.0f);  // 向きが合っていない

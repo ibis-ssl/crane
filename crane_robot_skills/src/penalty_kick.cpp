@@ -71,7 +71,7 @@ void PenaltyKick::initialize()
     [this]() { return world_model()->point_checker.isPenaltyArea(world_model()->ball().pos); });
 
   addStateFunction(static_cast<int>(PenaltyKickState::DONE), [this]() -> Status {
-    command->stopHere();
+    command->stopHere().disableAnyAreaAvoidance();
     return Status::RUNNING;
   });
 }

@@ -163,12 +163,15 @@ Status Receive::update()
     command->lookAtBall().kickStraight(0.);
     // ソフトバンパーと同条件（有効かつボール接近）でドリブラー(既定0.3)を回しトラップ性を高める。
     // software_bumper を切る側（Attacker/ball_placement）は条件不成立で挙動不変。
-    // 発火時のみ withDribble し、共有command の継承 dribble を else 側で上書きしない。
+    // 発火時のみ withDribble し、親がこの周期に設定した dribble を else 側で上書きしない。
+    // 止めたボールは遅いので、触れている間は距離だけで判定して回し続ける。
+    constexpr double TRAPPED_BALL_DISTANCE = 0.15;
     const double ball_speed = world_model()->ball().vel.norm();
     if (
       getParameter<bool>("enable_software_bumper") &&
       robot()->getDistance(world_model()->ball().pos) <
-        ball_speed * getParameter<double>("software_bumper_start_time")) {
+        std::max(
+          ball_speed * getParameter<double>("software_bumper_start_time"), TRAPPED_BALL_DISTANCE)) {
       command->withDribble(getParameter<double>("dribble_power"));
       command->addPlanningFactor("Receive", "dribbler ON (ボール接近・トラップ)");
     }

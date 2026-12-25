@@ -49,6 +49,8 @@ if(BUILD_TESTING)
   ament_auto_add_gtest(test_goal_kick_angle test/test_goal_kick_angle.cpp)
   ament_auto_add_gtest(test_line_kick test/test_line_kick.cpp)
   ament_auto_add_gtest(test_free_kicker test/test_free_kicker.cpp)
+  ament_auto_add_gtest(test_kick_old test/test_kick_old.cpp)
+  ament_auto_add_gtest(test_command_cycle test/test_command_cycle.cpp)
 endif()
 
 ament_export_dependencies(magic_enum)

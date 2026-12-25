@@ -18,10 +18,12 @@ OurDirectFreeKickSession::calculatePositionCommand(
   std::vector<crane_msgs::msg::RobotCommand> robot_commands;
 
   for (auto & command : other_robots) {
+    command->beginCycle();
     command->stopHere();
     robot_commands.push_back(command->getMsg());
   }
   if (kicker) {
+    kicker->beginCycle();
     if (!fake_over) {
       kicker->lookAtBall();
       double x = world_model->ball().pos.x();

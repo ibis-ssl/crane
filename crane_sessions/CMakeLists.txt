@@ -60,6 +60,9 @@ if (BUILD_TESTING)
 
   ament_auto_add_gtest(test_robot_test_session test/test_robot_test_session.cpp)
   target_link_libraries(test_robot_test_session ${PROJECT_NAME})
+
+  ament_auto_add_gtest(test_pass_receiver_session test/test_pass_receiver_session.cpp)
+  target_link_libraries(test_pass_receiver_session ${PROJECT_NAME})
 endif ()
 
 ament_auto_package(INSTALL_TO_SHARE config USE_SCOPED_HEADER_INSTALL_DIR)
