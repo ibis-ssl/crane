@@ -107,8 +107,8 @@ limitations under the License.
   <!-- ============================================================ -->
   <arg name="max_vel" default="6.0" description="ロボットの最大速度 [m/s]"/>
 
-  <!-- Slack時間計算パラメータ -->
-  <arg name="slack.robot_max_acceleration" default="1.0" description="slack時間計算に用いるロボットの最大加速度 [m/s^2]"/>
+  <!-- Slack時間計算パラメータ。world_model_publisher が読み、/world_model で各ノードへ配る -->
+  <arg name="slack.robot_max_acceleration" default="2.5" description="slack時間計算に用いるロボットの最大加速度 [m/s^2]"/>
   <arg name="slack.robot_max_velocity" default="5.0" description="slack時間計算に用いるロボットの最大速度 [m/s]"/>
   <arg name="slack.time_horizon" default="3.0" description="ボール軌道予測時間範囲 [s]"/>
   <arg name="slack.time_step" default="0.1" description="ボール軌道サンプリング時間間隔 [s]"/>
@@ -157,13 +157,6 @@ limitations under the License.
   <node pkg="crane_session_coordinator" exec="crane_session_coordinator_node" output="screen">
     <param name="initial_session" value="$(var initial_session)"/>
     <param name="event_config_file_name" value="normal.yaml"/>
-    <param name="slack.robot_max_acceleration" value="$(var slack.robot_max_acceleration)"/>
-    <param name="slack.robot_max_velocity" value="$(var slack.robot_max_velocity)"/>
-    <param name="slack.time_horizon" value="$(var slack.time_horizon)"/>
-    <param name="slack.time_step" value="$(var slack.time_step)"/>
-    <param name="slack.slack_time_offset" value="$(var slack.slack_time_offset)"/>
-    <param name="slack.distance_horizon" value="$(var slack.distance_horizon)"/>
-    <param name="slack.velocity_epsilon" value="$(var slack.velocity_epsilon)"/>
     <param name="emplace_robot.use_voice_announcement" value="$(var emplace_robot_voice_announcement)"/>
   </node>
 
@@ -258,9 +251,7 @@ limitations under the License.
     <node pkg="crane_robot_receiver" exec="ping_status_node"/>
   </group>
 
-  <node pkg="crane_game_analyzer" exec="crane_game_analyzer_node" output="screen">
-    <param name="ball_physics_config_path" value="$(var ball_physics_config_path)"/>
-  </node>
+  <node pkg="crane_game_analyzer" exec="crane_game_analyzer_node" output="screen"/>
 
   <node pkg="crane_robot_receiver" exec="robot_receiver_node" output="screen" respawn="true">
     <param name="max_robot_id" value="11"/>
@@ -292,6 +283,7 @@ limitations under the License.
     <param name="slack.slack_time_offset" value="$(var slack.slack_time_offset)"/>
     <param name="slack.distance_horizon" value="$(var slack.distance_horizon)"/>
     <param name="slack.velocity_epsilon" value="$(var slack.velocity_epsilon)"/>
+    <param name="ball_physics_config_path" value="$(var ball_physics_config_path)"/>
     <param name="field_geometry_config_path" value="$(var field_geometry_config_path)"/>
     <param name="robot_vision_hold_sec" value="$(var robot_vision_hold_sec)"/>
     <param name="robot_observation_max_age_sec" value="$(var robot_observation_max_age_sec)"/>

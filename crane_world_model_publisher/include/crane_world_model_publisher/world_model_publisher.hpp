@@ -48,7 +48,9 @@ extern "C" {
 
 #include <crane_comm/diagnosed_publisher.hpp>
 #include <crane_comm/diagnostic_helper.hpp>
+#include <crane_msgs/msg/ball_physics_config.hpp>
 #include <crane_msgs/msg/game_analysis.hpp>
+#include <crane_msgs/msg/slack_time_config.hpp>
 #include <crane_msgs/msg/tracker_source_status_array.hpp>
 #include <crane_msgs/msg/world_model.hpp>
 #include <memory>
@@ -96,6 +98,10 @@ private:
   std::unique_ptr<VisualizationManager> visualization_manager_;
 
   WorldModelWrapperPtr wrapper_;
+
+  // 物理設定はこのノードだけがパラメータとファイルから読み、/world_model で配る。
+  crane_msgs::msg::BallPhysicsConfig ball_physics_config_msg_;
+  crane_msgs::msg::SlackTimeConfig slack_config_msg_;
   rclcpp::Subscription<crane_msgs::msg::GameAnalysis>::SharedPtr sub_game_analysis_;
   crane_msgs::msg::GameAnalysis latest_game_analysis_msg_;
   std::mutex latest_game_analysis_msg_mutex_;
