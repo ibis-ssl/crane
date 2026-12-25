@@ -160,6 +160,11 @@ def split_trials(
         # そのときは RUN でなくなったことで終わりとみなす
         if not s["event"] and not rows:
             continue
+        # 次の試行の通知が event より先に届くと、終わったと数えた試行の event が後から来る
+        if not rows and trials:
+            last = trials[-1]
+            if (last.scenario, last.index) == (s["scenario"], s["trial"]):
+                continue
         first = rows[0] if rows else s
         event, run, rows = s["event"] or "DONE", rows, []
         trial = Trial(first["scenario"], first["trial"], first["label"], event)
