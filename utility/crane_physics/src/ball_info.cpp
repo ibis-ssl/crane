@@ -4,6 +4,7 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
+#include <algorithm>
 #include <cmath>
 #include <crane_msgs/msg/ball_info.hpp>
 #include <crane_msgs/msg/ball_physics_config.hpp>
@@ -233,45 +234,25 @@ auto Ball::ParabolicPhysics::getPredictedVelocity2D(double /*time_ahead*/) const
 
 auto Ball::ParabolicPhysics::getGroundIntersection() const -> std::pair<Point, double>
 {
-  double z0 = initial_position_.z();
-  double vz0 = initial_velocity_.z();
+  const auto xy_at = [this](double t) {
+    return Point(
+      initial_position_.x() + initial_velocity_.x() * t,
+      initial_position_.y() + initial_velocity_.y() * t);
+  };
 
-  if (std::abs(z0) < 1e-6) {
-    return {Point(initial_position_.x(), initial_position_.y()), 0.0};
+  // 地面の高さにあるボールは、上向きの速度があっても着地済みとして扱う（従来どおり）
+  if (std::abs(initial_position_.z()) < 1e-6) {
+    return {xy_at(0.0), 0.0};
   }
 
-  double a = 0.5 * gravity_;
-  double b = vz0;
-  double c = z0;
-
-  double discriminant = b * b - 4 * a * c;
-
-  if (discriminant < 0) {
-    double t_peak = -vz0 / gravity_;
-    if (t_peak < 0) t_peak = 0;
-
-    Point peak_xy(
-      initial_position_.x() + initial_velocity_.x() * t_peak,
-      initial_position_.y() + initial_velocity_.y() * t_peak);
-    return {peak_xy, t_peak};
+  const auto landing_time =
+    parabolicLandingTime(initial_position_.z(), initial_velocity_.z(), gravity_);
+  if (not landing_time) {
+    // 地面に届かない。最高点を、近似的な着地点として返す
+    const double t_peak = std::max(0.0, -initial_velocity_.z() / gravity_);
+    return {xy_at(t_peak), t_peak};
   }
-
-  double sqrt_discriminant = std::sqrt(discriminant);
-  double t1 = (-b + sqrt_discriminant) / (2 * a);
-  double t2 = (-b - sqrt_discriminant) / (2 * a);
-
-  // 大きい方の根が下降して地面に達する時刻。小さい方は z0 < 0 から上昇して地面を通過する時刻
-  // （BallPhysicsModel::getFlyingLandingTime と同じ選び方）
-  const double landing_time = std::max(t1, t2);
-  if (landing_time <= 1e-6) {
-    return {Point(initial_position_.x(), initial_position_.y()), 0.0};
-  }
-
-  Point landing_position(
-    initial_position_.x() + initial_velocity_.x() * landing_time,
-    initial_position_.y() + initial_velocity_.y() * landing_time);
-
-  return {landing_position, landing_time};
+  return {xy_at(*landing_time), *landing_time};
 }
 
 void Ball::ParabolicPhysics::estimateInitialVelocityFromPointLog()
@@ -365,59 +346,17 @@ void Ball::ParabolicPhysics::estimateInitialVelocityFromPointLog()
 
 Ball::ParabolicPhysics::Point3DStamped Ball::ParabolicPhysics::getGroundPoint()
 {
-  // 放物運動の方程式: z(t) = z0 + vz0*t + 0.5*g*t^2
-  // 着地条件: z(t) = 0
-  // 0 = z0 + vz0*t - 4.905*t^2 (g = -9.81なので0.5*g = -4.905)
-
-  double z0 = initial_position_.z();
-  double vz0 = initial_velocity_.z();
-
-  // 既に地面にいる場合
-  if (std::abs(z0) < 1e-6) {
-    return {initial_position_, 0.0};
+  const auto [landing_xy, landing_time] = getGroundIntersection();
+  Point3D position(landing_xy.x(), landing_xy.y(), 0.0);
+  const bool on_ground = std::abs(initial_position_.z()) < 1e-6;
+  if (on_ground) {
+    position.z() = initial_position_.z();
+  } else if (not parabolicLandingTime(initial_position_.z(), initial_velocity_.z(), gravity_)) {
+    // 地面に届かない。最高点の高さをそのまま返す
+    position.z() = initial_position_.z() + initial_velocity_.z() * landing_time +
+                   0.5 * gravity_ * landing_time * landing_time;
   }
-
-  // 二次方程式: -4.905*t^2 + vz0*t + z0 = 0
-  // at^2 + bt + c = 0の形に変換
-  double a = 0.5 * gravity_;  // -4.905
-  double b = vz0;
-  double c = z0;
-
-  double discriminant = b * b - 4 * a * c;
-
-  // 解が存在しない場合（地面に到達しない）
-  if (discriminant < 0) {
-    // 最高点での位置を返す（近似的な着地点として）
-    double t_peak = -vz0 / gravity_;
-    if (t_peak < 0) t_peak = 0;  // 負の時間は物理的に意味がない
-
-    Point3D peak_position;
-    peak_position.x() = initial_position_.x() + initial_velocity_.x() * t_peak;
-    peak_position.y() = initial_position_.y() + initial_velocity_.y() * t_peak;
-    peak_position.z() =
-      initial_position_.z() + initial_velocity_.z() * t_peak + 0.5 * gravity_ * t_peak * t_peak;
-
-    return {peak_position, t_peak};
-  }
-
-  double sqrt_discriminant = std::sqrt(discriminant);
-  double t1 = (-b + sqrt_discriminant) / (2 * a);
-  double t2 = (-b - sqrt_discriminant) / (2 * a);
-
-  // 大きい方の根が下降して地面に達する時刻（getGroundIntersection と同じ選び方）
-  const double landing_time = std::max(t1, t2);
-  if (landing_time <= 1e-6) {
-    // 両方とも負または零の場合、既に地面より下にいる
-    return {initial_position_, 0.0};
-  }
-
-  // 着地位置を計算
-  Point3D landing_position;
-  landing_position.x() = initial_position_.x() + initial_velocity_.x() * landing_time;
-  landing_position.y() = initial_position_.y() + initial_velocity_.y() * landing_time;
-  landing_position.z() = 0.0;  // 地面なのでz=0
-
-  return {landing_position, landing_time};
+  return {position, landing_time};
 }
 
 }  // namespace crane

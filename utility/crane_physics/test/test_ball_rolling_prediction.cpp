@@ -134,3 +134,46 @@ TEST(BallRollingPrediction, StoppedStateIgnoresVelocity)
 }
 }  // namespace
 }  // namespace crane
+
+TEST(ParabolicLandingTime, DescendingRootIsLandingTime)
+{
+  // 高さ 1 m から初速 0 で落ちる: t = sqrt(2 / 9.81)
+  const auto fall = crane::parabolicLandingTime(1.0, 0.0, -9.81);
+  ASSERT_TRUE(fall.has_value());
+  EXPECT_NEAR(*fall, std::sqrt(2.0 / 9.81), 1e-9);
+
+  // 地面から上向き 2 m/s: 上がって戻るまで 2 * 2 / 9.81
+  const auto hop = crane::parabolicLandingTime(0.0, 2.0, -9.81);
+  ASSERT_TRUE(hop.has_value());
+  EXPECT_NEAR(*hop, 4.0 / 9.81, 1e-9);
+}
+
+TEST(ParabolicLandingTime, AlreadyLandedIsZeroAndUnreachableIsEmpty)
+{
+  // 地面で下向き: すでに着地している
+  const auto landed = crane::parabolicLandingTime(0.0, -1.0, -9.81);
+  ASSERT_TRUE(landed.has_value());
+  EXPECT_DOUBLE_EQ(*landed, 0.0);
+
+  // 地面より 1 m 下から上向き 2 m/s: 最高点は 0.2 m しか上がらず、地面に届かない
+  EXPECT_FALSE(crane::parabolicLandingTime(-1.0, 2.0, -9.81).has_value());
+}
+
+TEST(BallRollingPrediction, FlyingSequenceKeepsRollingAfterLanding)
+{
+  crane::Ball ball;
+  ball.pos = crane::Point(0.0, 0.0);
+  ball.vel = crane::Point(2.0, 0.0);
+  ball.pos_z = 0.5;
+  ball.vel_z = 0.0;
+  ball.state = crane::Ball::State::FLYING;
+
+  const double landing_time = std::sqrt(2.0 * 0.5 / 9.81);
+  const auto sequence = ball.getBallSequence(2.0, 0.1);
+  ASSERT_FALSE(sequence.empty());
+  for (const auto & [point, time] : sequence) {
+    EXPECT_NEAR((point - ball.getPredictedPosition(time)).norm(), 0.0, 1e-9) << "t=" << time;
+  }
+  // 着地後も着地点に留まらず、転がって先へ進む
+  EXPECT_GT(sequence.back().first.x(), 2.0 * landing_time + 0.5);
+}

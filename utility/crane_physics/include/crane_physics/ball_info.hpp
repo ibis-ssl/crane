@@ -445,38 +445,9 @@ public:
       return sequence;
     }
 
-    auto time_sequence = generateSequence(0.0, t_horizon, t_step);
-
-    switch (state) {
-      case State::STOPPED:
-        for (double t : time_sequence) {
-          sequence.emplace_back(pos, t);
-        }
-        break;
-
-      case State::ROLLING:
-        for (double t : time_sequence) {
-          sequence.emplace_back(getPredictedPosition(t), t);
-        }
-        break;
-
-      case State::FLYING: {
-        // より複雑：飛行 → 着地 → 転がり遷移
-        auto parabolic = ParabolicPhysics{*this};
-        auto [landing_pos, landing_time] = parabolic.getGroundIntersection();
-
-        for (double t : time_sequence) {
-          if (t <= landing_time) {
-            // まだ飛行中 - 3D放物運動を2Dに投影
-            Point3D pos_3d = parabolic.getPredictedPosition3D(t);
-            sequence.emplace_back(Point(pos_3d.x(), pos_3d.y()), t);
-          } else {
-            // 着地して転がり中
-            // 一時的な転がり計算（後で物理モデルメソッドを使用予定）
-            sequence.emplace_back(landing_pos, t);  // 着地位置を使用
-          }
-        }
-      } break;
+    // 状態ごとの違い（静止、転がり、飛行から着地して転がる）は物理モデルの予測が扱う
+    for (double t : generateSequence(0.0, t_horizon, t_step)) {
+      sequence.emplace_back(getPredictedPosition(t), t);
     }
 
     return sequence;
