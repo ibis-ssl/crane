@@ -45,6 +45,13 @@ TEST(AroundBallPath, LeadsMovingBall)
   EXPECT_LT(lead, 0.3);
 }
 
+// 追いつけない速さで逃げるボールでも、狙う位置が際限なく遠くならない
+TEST(AroundBallPath, LimitsPredictionForFastBall)
+{
+  const auto path = planAroundBall({-1.0, 0.5}, {0.0, 0.0}, {4.0, 0.0}, {1.0, 0.0}, 1.0, CONFIG);
+  EXPECT_LE(path.vertices.back().x(), 4.0 * CONFIG.max_prediction);
+}
+
 // 逃げるボールの横を回るとき、先へ動いたボールだけでなく、今のボールからも間隔を取る
 TEST(AroundBallPath, KeepsClearOfCurrentBallWhenBallMovesAway)
 {

@@ -28,7 +28,10 @@ struct AroundBallPathConfig
   // 回り込む側を変えるのに必要な、逆側への横ずれ [m]。
   // 小さいと、横へ動くボールで側が入れ替わり続ける
   double side_switch = 0.12;
-  double average_speed = 1.774;   // ボールの動きを見越すときに仮定する、経路上の平均の速さ [m/s]
+  double average_speed = 1.774;  // ボールの動きを見越すときに仮定する、経路上の平均の速さ [m/s]
+  // ボールの動きを見越す時間の上限 [s]。
+  // average_speed より速く逃げるボールでは、着く時刻が求まらない
+  double max_prediction = 1.0;
   double response_delay = 0.141;  // 指令が動きに表れるまでの遅れ [s]
 };
 
@@ -63,7 +66,7 @@ inline auto planAroundBall(
     const auto go = [&](const Point & next) {
       length += (next - (path.vertices.empty() ? robot : path.vertices.back())).norm();
       path.vertices.push_back(next);
-      return config.response_delay + length / config.average_speed;
+      return std::min(config.response_delay + length / config.average_speed, config.max_prediction);
     };
 
     const double side_lateral = (robot - ball_at_side).dot(left);
