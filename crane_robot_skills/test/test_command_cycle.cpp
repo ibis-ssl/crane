@@ -1,0 +1,130 @@
+// Copyright (c) 2026 ibis-ssl
+//
+// Use of this source code is governed by an MIT-style
+// license that can be found in the LICENSE file or at
+// https://opensource.org/licenses/MIT.
+
+// スキルの指令が、周期をまたいで残らないこと・親子の間では引き継がれることを確かめる。
+
+#include <gtest/gtest.h>
+
+#include <crane_robot_skills/kick_old.hpp>
+#include <crane_robot_skills/skill_base.hpp>
+#include <memory>
+#include <rclcpp/rclcpp.hpp>
+
+namespace crane
+{
+namespace
+{
+// 子: 自分の速度上限だけを足す
+class Child : public skills::SkillBase
+{
+public:
+  explicit Child(std::shared_ptr<PositionCommandWrapper> & command) : SkillBase("child", command) {}
+  skills::Status update() override
+  {
+    command->setMaxVelocity("child", 3.0);
+    return skills::Status::RUNNING;
+  }
+};
+
+// 親: active の周期だけ、上限・回避の無効化・キックを設定してから子を呼ぶ
+class Parent : public skills::SkillBase
+{
+public:
+  Parent(uint8_t id, const WorldModelWrapper::SharedPtr & wm)
+  : SkillBase("parent", id, wm), child(command)
+  {
+  }
+  skills::Status update() override
+  {
+    if (active) {
+      command->setMaxVelocity("parent", 1.5);
+      command->disableCollisionAvoidance().disableBallAvoidance();
+      command->setKickStraightTargetSpeed(6.0);
+    }
+    return child.run();
+  }
+  bool active = true;
+  Child child;
+};
+}  // namespace
+
+class CommandCycleTest : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    node = std::make_shared<rclcpp::Node>("test_command_cycle");
+    wm = std::make_shared<WorldModelWrapper>(*node, false);
+    msg.field_info.x = 12;
+    msg.field_info.y = 9;
+    msg.ball_info.detected = true;
+    crane_msgs::msg::RobotInfo robot;
+    robot.id = 0;
+    robot.available_vision = true;
+    msg.robot_info_ours.push_back(robot);
+    wm->update(msg);
+  }
+
+  rclcpp::Node::SharedPtr node;
+  WorldModelWrapper::SharedPtr wm;
+  crane_msgs::msg::WorldModel msg;
+};
+
+TEST_F(CommandCycleTest, ChildKeepsWhatParentSetInTheSameCycle)
+{
+  Parent parent(0, wm);
+  parent.run();
+  const auto config = parent.getRobotCommand().local_planner_config;
+  ASSERT_EQ(config.max_velocity_factors.size(), 2u);
+  EXPECT_EQ(config.max_velocity_factors[0].name, "parent");
+  EXPECT_EQ(config.max_velocity_factors[1].name, "child");
+  EXPECT_TRUE(config.disable_collision_avoidance);
+  EXPECT_TRUE(config.kick_power_override);
+}
+
+TEST_F(CommandCycleTest, NothingRemainsInTheNextCycle)
+{
+  Parent parent(0, wm);
+  parent.run();
+  parent.active = false;
+  parent.run();
+  const auto config = parent.getRobotCommand().local_planner_config;
+  EXPECT_EQ(config.max_velocity_factors.size(), 1u);
+  EXPECT_FALSE(config.disable_collision_avoidance);
+  EXPECT_FALSE(config.disable_ball_avoidance);
+  // 残ると、local_planner が目標の球速からキック力を計算して蹴ってしまう
+  EXPECT_FALSE(config.kick_power_override);
+}
+
+TEST_F(CommandCycleTest, KickOldRestoresAvoidanceAndKickWhenBallGoesFar)
+{
+  skills::KickOld skill(0, wm);
+  skill.setParameter("target", Point(5.0, 0.0));
+  skill.setParameter("use_target_kick_speed", true);
+  const auto runAt = [&](double x) {
+    msg.robot_info_ours.front().pose.x = x;
+    wm->update(msg);
+    skill.run();
+    return skill.getRobotCommand().local_planner_config;
+  };
+  const auto near = runAt(-0.2);
+  EXPECT_TRUE(near.disable_collision_avoidance);
+  EXPECT_TRUE(near.kick_power_override);
+  const auto far = runAt(-2.0);
+  EXPECT_FALSE(far.disable_collision_avoidance);
+  EXPECT_FALSE(far.disable_ball_avoidance);
+  EXPECT_FALSE(far.kick_power_override);
+}
+}  // namespace crane
+
+auto main(int argc, char ** argv) -> int
+{
+  rclcpp::init(argc, argv);
+  ::testing::InitGoogleTest(&argc, argv);
+  const int result = RUN_ALL_TESTS();
+  rclcpp::shutdown();
+  return result;
+}

@@ -64,17 +64,27 @@ public:
       return {static_cast<SessionBase::Status>(status), {receive_skill->getRobotCommand()}};
     }
 
+    auto & command = receive_skill->commander();
+    command->beginCycle();
+    // トラップした直後や、ボールが遅くなって届く直前もここに来る。
+    // 止めたボールを離さないよう、ボールのそばではドリブラーを回し続ける
+    const auto & ball_pos = world_model->ball().pos;
+    if (command->getRobot()->getDistance(ball_pos) < TRAPPED_BALL_DISTANCE) {
+      command->withDribble(receive_skill->getParameter<double>("dribble_power"));
+    }
+
     const auto & plan = world_model->getMsg().game_analysis.pass_plan;
     if (isUsablePassPlan(plan, *world_model) && plan.receiver_id == robots.front().id) {
-      receive_skill->commander()
-        ->lookAtBall()
-        .setDribblerTargetPosition(Point(plan.receive_point.x, plan.receive_point.y))
-        .kickStraight(0.0);
+      const Point receive_point(plan.receive_point.x, plan.receive_point.y);
+      if ((ball_pos - receive_point).norm() < BALL_ARRIVED_DISTANCE) {
+        command->disableBallAvoidance();
+      }
+      command->lookAtBall().setDribblerTargetPosition(receive_point).kickStraight(0.0);
       return {SessionBase::Status::RUNNING, {receive_skill->getRobotCommand()}};
     }
 
-    // 有効な計画がなければボールを見て待機する。
-    receive_skill->commander()->stopHere().lookAtBall();
+    // 有効な計画がなければボールを見て待機する。来たボールは避けない
+    command->stopHere().lookAtBall().disableBallAvoidance();
     return {SessionBase::Status::RUNNING, {receive_skill->getRobotCommand()}};
   }
 
@@ -99,6 +109,13 @@ public:
 
 protected:
   void onRobotsChanged() override { receive_skill.reset(); }
+
+private:
+  // 機体の中心からこの距離以内にボールがあれば、止めて持っているとみなす [m]
+  static constexpr double TRAPPED_BALL_DISTANCE = 0.15;
+  // ボールが受領点のこの距離以内まで来たら、ボールを避けない [m]。
+  // キッカーの足元にあるうちは、受領点へ向かう途中でボールに触れないよう避ける
+  static constexpr double BALL_ARRIVED_DISTANCE = 0.5;
 };
 
 }  // namespace crane

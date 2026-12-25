@@ -63,6 +63,8 @@ void SingleBallPlacement::initialize()
     }
 
     receive->run();
+    // 配置する側なので、配置領域の中で受ける
+    command->disableAnyAreaAvoidance();
     return Status::RUNNING;
   });
 
@@ -89,7 +91,6 @@ void SingleBallPlacement::initialize()
       if (
         placement_target &&
         bg::distance(world_model()->ball().pos, placement_target.value()) > 0.1) {
-        command->setOmegaLimit(1.0);
         return true;
       } else {
         // 動かす必要がなければそのまま
@@ -297,9 +298,8 @@ void SingleBallPlacement::initialize()
 
     command->setTargetPosition(approach, 0.0);
     command->lookAtFrom(placement_target, ball_pos);
-    command->disablePlacementAvoidance();
-    command->disableGoalAreaAvoidance();
-    command->disableFieldBoundary();
+    // 最後はボールから 0.15 m の点に着くので、ボール回避（0.2 m）も切る
+    command->disableAnyAreaAvoidance();
     command->dribble(0.0);
     command->setOmegaLimit(10.0);
 
@@ -331,9 +331,7 @@ void SingleBallPlacement::initialize()
     });
 
   addStateFunction(static_cast<int>(SingleBallPlacementStates::PASS_TO_TARGET), [this]() {
-    command->disablePlacementAvoidance();
-    command->disableBallAvoidance();
-    command->disableFieldBoundary();
+    command->disableAnyAreaAvoidance();
     command->setMaxVelocity("SingleBallPlacementStates::PASS_TO_TARGET", 0.2);
     command->setMaxAcceleration("SingleBallPlacementStates::PASS_TO_TARGET", 1.0);
     auto placement_target = getPlacementTarget();
@@ -362,9 +360,7 @@ void SingleBallPlacement::initialize()
     [this]() { return checkAndLogTimeout("GO_OVER_BALL"); });
 
   addStateFunction(static_cast<int>(SingleBallPlacementStates::CONTACT_BALL), [this]() {
-    command->disablePlacementAvoidance();
-    command->disableBallAvoidance();
-    command->disableFieldBoundary();
+    command->disableAnyAreaAvoidance();
     command->setMaxVelocity("SingleBallPlacementStates::CONTACT_BALL", 0.2);
     command->setMaxAcceleration("SingleBallPlacementStates::CONTACT_BALL", 1.0);
     auto placement_target = getPlacementTarget();

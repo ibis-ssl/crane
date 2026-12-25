@@ -34,6 +34,8 @@ services:
     stdin_open: true
     restart: "no"
 
+  # シミュレータではカードが出ても機体が減らず、台数超過（TOO_MANY_ROBOTS）で再開の約 2 秒後に毎回止まる。
+  # 試合が進まないので、この反則だけ無視する
   ssl-game-controller:
     image: robocupssl/ssl-game-controller:latest
     container_name: match_gc
@@ -45,7 +47,7 @@ services:
       - |
         mkdir -p config
         sed "s/half-duration: 45s/half-duration: ${HALF_DURATION:-5m0s}/g" /mounted/ssl-game-controller-match.yaml > config/ssl-game-controller.yaml
-        cp /mounted/engine.yaml config/engine.yaml
+        sed '/"TOO_MANY_ROBOTS"/s/BEHAVIOR_ACCEPT/BEHAVIOR_IGNORE/' /mounted/engine.yaml > config/engine.yaml
         cp /mounted/state-store-initial.json.stream state-store.json.stream
         exec /app -address localhost:8082 -verbose
     environment:

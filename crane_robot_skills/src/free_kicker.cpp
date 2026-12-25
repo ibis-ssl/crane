@@ -185,7 +185,8 @@ void FreeKicker::initialize()
     command->setTargetPosition(align_target_locked_)
       .lookAtFrom(kick_target_, world_model()->ball().pos)
       .setMaxVelocity("FreeKicker::ALIGN", getParameter<double>("align_max_velocity"))
-      .disableBallAvoidance();
+      .disableBallAvoidance()
+      .disablePlacementAvoidance();
 
     return Status::RUNNING;
   });
@@ -209,7 +210,8 @@ void FreeKicker::initialize()
         world_model()->ball().pos + kickDirection(world_model()->ball().pos) * 0.1)
       .lookAtFrom(kick_target_, robot()->pose.pos)
       .setMaxVelocity("FreeKicker::KICK", getParameter<double>("kick_max_velocity"))
-      .disableBallAvoidance();
+      .disableBallAvoidance()
+      .disablePlacementAvoidance();
     // 衝突回避は有効のまま（KickOld と異なる、フィールド外押し出し防止の肝）
 
     if (use_chip_) {
@@ -249,7 +251,8 @@ void FreeKicker::initialize()
   });
 
   addStateFunction(s(S::FINISH), [this]() -> Status {
-    command->stopHere();
+    // 蹴り終えた位置で止まる。ボール回避を戻すと、近くに残ったボールから離れようと動き出す
+    command->stopHere().disableBallAvoidance().disablePlacementAvoidance();
     return Status::SUCCESS;
   });
 }
