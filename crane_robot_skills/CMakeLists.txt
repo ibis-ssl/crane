@@ -45,6 +45,8 @@ if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
   ament_auto_add_gtest(test_center_stop_kick test/test_center_stop_kick.cpp)
+  ament_auto_add_gtest(test_line_kick_path test/test_line_kick_path.cpp)
+  ament_auto_add_gtest(test_line_kick test/test_line_kick.cpp)
 endif()
 
 ament_export_dependencies(magic_enum)

@@ -21,6 +21,7 @@
 #include <crane_sessions/forward_session.hpp>
 #include <crane_sessions/free_kicker_skill_session.hpp>
 #include <crane_sessions/goalie_skill_session.hpp>
+#include <crane_sessions/kick_bench_session.hpp>
 #include <crane_sessions/latency_measurement_session.hpp>
 #include <crane_sessions/marker_session.hpp>
 #include <crane_sessions/our_free_kick_session.hpp>
@@ -74,6 +75,7 @@ auto getSessionFactoryMap() -> const std::unordered_map<std::string, SessionFact
     PLANNER_ENTRY("simple_placer", SimplePlacerSession),
     PLANNER_ENTRY("robot_test_session", RobotTestSession),
     PLANNER_ENTRY("test", TestSession),
+    PLANNER_ENTRY("kick_bench", KickBenchSession),
     PLANNER_ENTRY("total_defense", TotalDefenseSession),
     PLANNER_ENTRY("emplace_robot", EmplaceRobotSession),
     PLANNER_ENTRY("forward", ForwardSession),

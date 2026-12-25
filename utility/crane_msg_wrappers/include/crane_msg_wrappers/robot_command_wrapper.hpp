@@ -334,9 +334,16 @@ public:
       usePositionMode();
     }
 
-    latest_msg.position_target_mode.front().target_x = x;
-    latest_msg.position_target_mode.front().target_y = y;
-    latest_msg.position_target_mode.front().position_tolerance = tolerance;
+    auto & target = latest_msg.position_target_mode.front();
+    target.target_x = x;
+    target.target_y = y;
+    target.position_tolerance = tolerance;
+    // 先読み頂点は前の目標の続きなので、目標を置き直したら捨てる。command は周期やスキルをまたいで
+    // 使い回されるため、残すと次の動作が古い頂点へ向かう。使うときはこの関数の後に入れる
+    target.path_valid = false;
+    target.path_vertex_x.clear();
+    target.path_vertex_y.clear();
+    target.path_vertex_tolerance.clear();
 
     return *this;
   }
