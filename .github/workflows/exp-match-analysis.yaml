@@ -1,0 +1,49 @@
+name: 対戦記録の集計（試験用）
+
+# rosbag が大きく手元へ落とせないため、対戦CIの記録を GitHub 側で集計する。マージしない
+on:
+  push:
+    branches: [exp/match-analysis]
+
+permissions:
+  contents: read
+  actions: read
+  packages: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [51759641756, 51759648623, 51759645227, 51759652074, 51758657178]
+    container:
+      image: ghcr.io/ibis-ssl/crane:match-8a20878a90608d7a77fbc63a9b64d76adaf2ac61
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          run-id: ${{ matrix.run }}
+          pattern: match-crane-rosbag-*
+          path: bag
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: 集計
+        shell: bash
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          source /root/ibis_ws/install/setup.bash
+          export PYTHONPATH=$PWD/scenario_test:$PYTHONPATH
+          mkdir idx out
+          ln -s "$(realpath "$(find bag -name '*.mcap' | head -1)")" idx/
+          ros2 bag reindex -s mcap idx
+          sed -i 's/compression_format: ""/compression_format: "zstd"/; s/compression_mode: ""/compression_mode: "MESSAGE"/' idx/metadata.yaml
+          python3 exp_match/kicks.py idx out/k_${{ matrix.run }}.json
+          python3 exp_match/ratio.py idx | tee out/ratio_${{ matrix.run }}.txt
+      - uses: actions/upload-artifact@v5
+        with:
+          name: kicks-${{ matrix.run }}
+          path: out/
