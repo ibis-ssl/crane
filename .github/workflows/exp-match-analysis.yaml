@@ -13,11 +13,11 @@ permissions:
 jobs:
   analyze:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        run: [51776411148, 51776930020]
+        run: [51759641756, 51759648623, 51759645227, 51759652074, 51776411148, 51776930020]
     container:
       image: ghcr.io/ibis-ssl/crane:match-8a20878a90608d7a77fbc63a9b64d76adaf2ac61
       credentials:
@@ -41,12 +41,7 @@ jobs:
           ln -s "$(realpath "$(find bag -name '*.mcap' | head -1)")" idx/
           ros2 bag reindex -s mcap idx
           sed -i 's/compression_format: ""/compression_format: "zstd"/; s/compression_mode: ""/compression_mode: "MESSAGE"/' idx/metadata.yaml
-          python3 exp_match/ratio.py idx > out/ratio_${{ matrix.run }}.txt & P=$!
-          rc=0
-          python3 exp_match/kicks.py idx out/k_${{ matrix.run }}.json || rc=1
-          wait $P || rc=1
-          cat out/ratio_${{ matrix.run }}.txt
-          exit $rc
+          python3 exp_match/dump.py idx out/d_${{ matrix.run }}.json.gz
       - uses: actions/upload-artifact@v5
         if: always()
         with:
