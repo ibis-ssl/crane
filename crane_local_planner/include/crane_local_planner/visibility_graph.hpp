@@ -461,6 +461,45 @@ auto appendLookaheadVertices(
   const Vector2 & other_velocity, double other_radius, double prediction_horizon,
   double safety_margin) -> Obstacle;
 
+/// 敵ロボットへの接近速度の制限（SSL ルールの Crashing 対策）の設定
+struct CrashAvoidanceConfig
+{
+  double speed_limit = 1.5;     ///< 許す相対接近速度 [m/s]
+  double safety_margin = 0.3;   ///< speed_limit から引く余裕 [m/s]
+  double distance = 1.0;        ///< 制限を効かせ始める中心間距離 [m]
+  double decel_distance = 0.5;  ///< 制限が完全に効く中心間距離 [m]
+  /// 経路上の速度をこの値より下げない [m/s]。敵が速く迫ると許す接近速度は 0 になるが、
+  /// 経路上の速度を 0 にすると、横へ抜ける動きまで止まって敵の前に居座ってしまう
+  double min_speed = 0.3;
+};
+
+/**
+ * @brief 敵 1 台に対する接近速度の制限から、経路方向の速度上限を求める
+ *
+ * 経路方向の速度のうち、敵へ向かう成分だけを制限する。敵から離れる向きなら制限しない。
+ *
+ * @param position 自機の位置
+ * @param direction 進む向き（長さは問わない）
+ * @param enemy_position 敵の位置
+ * @param enemy_velocity 敵の速度
+ * @param max_velocity 制限前の速度上限 [m/s]
+ * @param config 設定
+ * @return 経路方向の速度上限 [m/s]。制限がなければ max_velocity
+ */
+[[nodiscard]] auto crashAvoidanceSpeedLimit(
+  const Point & position, const Vector2 & direction, const Point & enemy_position,
+  const Vector2 & enemy_velocity, double max_velocity, const CrashAvoidanceConfig & config)
+  -> double;
+
+/**
+ * @brief 目標をフィールド境界の障害物の内側（走れる側）へ丸める
+ *
+ * 境界の障害物は half_width / half_height から始まり、接触も交差として扱う。
+ * ちょうど境界上に丸めると見通しが必ず通らず、経路が見つからないので、わずかに内側へ置く。
+ */
+[[nodiscard]] auto clampInsideFieldBoundary(
+  const Point & point, double half_width, double half_height) -> Point;
+
 }  // namespace crane::visibility_graph
 
 #endif  // CRANE_LOCAL_PLANNER__VISIBILITY_GRAPH_HPP_

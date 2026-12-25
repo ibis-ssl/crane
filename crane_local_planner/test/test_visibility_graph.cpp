@@ -550,4 +550,70 @@ TEST(VisibilityGraphTest, ProjectionRemovalCanBreakVisibility)
   EXPECT_FALSE(graph.isPathVisible({removed[0], removed[1]}, obstacles));
 }
 
+TEST(FieldBoundaryTest, GoalOutsideFieldStillHasPath)
+{
+  // 境界の障害物は x = 5 から外側。目標は場外の x = 8
+  constexpr double HALF_WIDTH = 5.0;
+  constexpr double HALF_HEIGHT = 4.0;
+  const std::vector<Obstacle> obstacles = {
+    Obstacle::makeBox(Box(Point(HALF_WIDTH, -20.0), Point(20.0, 20.0)))};
+  VisibilityGraph graph;
+
+  // 境界ちょうどに丸めると、接触を交差とみなすので経路が見つからない
+  EXPECT_FALSE(graph.plan(Point(0.0, 0.0), Point(HALF_WIDTH, 0.0), obstacles).has_value());
+
+  const Point goal = clampInsideFieldBoundary(Point(8.0, 0.0), HALF_WIDTH, HALF_HEIGHT);
+  const auto path = graph.plan(Point(0.0, 0.0), goal, obstacles);
+  ASSERT_TRUE(path.has_value());
+  EXPECT_NEAR(path->back().x(), HALF_WIDTH, 0.01);
+}
+
+TEST(CrashAvoidanceTest, NoLimitWhenFarOrMovingAway)
+{
+  const CrashAvoidanceConfig config;
+  const Point origin(0.0, 0.0);
+  const Vector2 still = Vector2::Zero();
+  EXPECT_DOUBLE_EQ(
+    crashAvoidanceSpeedLimit(origin, Vector2(1, 0), Point(1.5, 0.0), still, 5.0, config), 5.0);
+  EXPECT_DOUBLE_EQ(
+    crashAvoidanceSpeedLimit(origin, Vector2(-1, 0), Point(0.4, 0.0), still, 5.0, config), 5.0);
+  EXPECT_DOUBLE_EQ(
+    crashAvoidanceSpeedLimit(origin, Vector2::Zero(), Point(0.4, 0.0), still, 5.0, config), 5.0);
+}
+
+TEST(CrashAvoidanceTest, LimitsApproachComponentNearEnemy)
+{
+  const CrashAvoidanceConfig config;
+  const Point origin(0.0, 0.0);
+  const Point enemy(0.4, 0.0);
+  const Vector2 still = Vector2::Zero();
+  // 正面: 許す接近速度 1.5 - 0.3 = 1.2 m/s がそのまま上限になる
+  EXPECT_NEAR(
+    crashAvoidanceSpeedLimit(origin, Vector2(1, 0), enemy, still, 5.0, config), 1.2, 1e-9);
+  // 斜め 60 度: 敵へ向かう成分は半分なので、上限は 2 倍
+  const Vector2 oblique(std::cos(M_PI / 3), std::sin(M_PI / 3));
+  EXPECT_NEAR(crashAvoidanceSpeedLimit(origin, oblique, enemy, still, 5.0, config), 2.4, 1e-9);
+  // もともと遅ければ制限しない
+  EXPECT_DOUBLE_EQ(crashAvoidanceSpeedLimit(origin, Vector2(1, 0), enemy, still, 1.0, config), 1.0);
+}
+
+TEST(CrashAvoidanceTest, KeepsMinimumSpeedWhenEnemyRushes)
+{
+  const CrashAvoidanceConfig config;
+  // 敵が 3 m/s で迫る: 許す接近速度は 0 になるが、経路上の速度は 0 にしない
+  EXPECT_DOUBLE_EQ(
+    crashAvoidanceSpeedLimit(
+      Point(0.0, 0.0), Vector2(1, 0), Point(0.4, 0.0), Vector2(-3.0, 0.0), 5.0, config),
+    config.min_speed);
+}
+
+TEST(CrashAvoidanceTest, LimitIsContinuousAtOuterDistance)
+{
+  const CrashAvoidanceConfig config;
+  const double limit = crashAvoidanceSpeedLimit(
+    Point(0.0, 0.0), Vector2(1, 0), Point(config.distance - 1e-6, 0.0), Vector2::Zero(), 5.0,
+    config);
+  EXPECT_NEAR(limit, 5.0, 1e-4);
+}
+
 }  // namespace crane::visibility_graph
