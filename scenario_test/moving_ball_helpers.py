@@ -33,6 +33,8 @@ ROLL_CONFIRM_RATIO = 0.5
 ROLL_CONFIRM_WINDOW = 0.4
 # 停止の判定を始めるまでの時間 [s]。速度推定が立ち上がる前に停止と誤判定しないため。
 SETTLE_TIME = 0.3
+# 動き始めたとみなす、開始位置からの距離 [m]。
+MOVE_START_DISTANCE = 0.1
 # 軌跡を残す間隔 [s]。
 TRACE_INTERVAL = 0.25
 
@@ -42,6 +44,7 @@ class RolledBallResult:
     """1 試行の記録。outcome は以下のいずれか:
 
     TOUCHED      yellow がボールに触れた
+    BLUE_TOUCHED blue がボールに触れた（blue は静止している。ボールが当たった場合）
     GOAL         誰も触れず、yellow が守るゴールに入った
     OUT_OF_PLAY  誰も触れず、場外に出た
     STOPPED      誰も触れず、ボールが止まった
@@ -73,6 +76,9 @@ class RolledBallResult:
     robot_end_pos: dict = dataclasses.field(default_factory=dict)
     # 各 yellow がボールに最も近づいたときの距離 [m]
     closest_approach: dict = dataclasses.field(default_factory=dict)
+    # 各 yellow が動き始めた時刻 [s]（開始位置から MOVE_START_DISTANCE 離れた時刻）。
+    # 動かなかった機体は入らない。
+    robot_move_start: dict = dataclasses.field(default_factory=dict)
     # 追跡する機体の軌跡 [(経過時間, x, y), ...]。trace_ids を渡したときだけ残す。
     traces: dict = dataclasses.field(default_factory=dict)
 
@@ -149,6 +155,7 @@ def roll_ball_and_watch(
     ball_estimator = _BallSpeedEstimator()
     robot_estimators: dict = {}
     previous_pos: dict = {}
+    initial_pos: dict = {}
     last_trace_time = -TRACE_INTERVAL
     start_wall = time.time()
 
@@ -179,6 +186,13 @@ def roll_ball_and_watch(
                     robot.id, 0.0
                 ) + math.hypot(robot.x - px, robot.y - py)
             previous_pos[robot.id] = (robot.x, robot.y)
+            origin = initial_pos.setdefault(robot.id, (robot.x, robot.y))
+            if (
+                robot.id not in result.robot_move_start
+                and math.hypot(robot.x - origin[0], robot.y - origin[1])
+                >= MOVE_START_DISTANCE
+            ):
+                result.robot_move_start[robot.id] = round(elapsed, 2)
             result.robot_end_pos[robot.id] = (round(robot.x, 3), round(robot.y, 3))
 
             d = math.hypot(robot.x - ball.x, robot.y - ball.y)
@@ -210,6 +224,20 @@ def roll_ball_and_watch(
             result.relative_speed_at_touch = math.hypot(
                 ball_vx - robot_vx, ball_vy - robot_vy
             )
+            break
+
+        # blue は制御されておらず静止している。ボールが当たったら、そこで試行を終える。
+        blue_hit = next(
+            (
+                robot.id
+                for robot in world.get_blue_robots().values()
+                if math.hypot(robot.x - ball.x, robot.y - ball.y) <= CONTACT_DIST
+            ),
+            None,
+        )
+        if blue_hit is not None:
+            result.outcome = "BLUE_TOUCHED"
+            result.toucher_id = blue_hit
             break
 
         if defended_goal_contains(field, ball.x, ball.y):

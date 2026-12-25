@@ -54,6 +54,7 @@ def _run_trial(
     yellows: dict,
     start: tuple,
     velocity: tuple,
+    blues: dict | None = None,
     **watch_kwargs,
 ) -> RolledBallResult:
     """STOP → 配置 → 反映を確かめ次第 FORCE_START → ボールを転がして追跡する。"""
@@ -63,6 +64,8 @@ def _run_trial(
     facing = math.atan2(0.0, ATTACKING_SIDE)
     for robot_id, (x, y) in yellows.items():
         field.send_yellow_robot(robot_id, x, y, facing)
+    for robot_id, (x, y) in (blues or {}).items():
+        field.send_blue_robot(robot_id, x, y, 0.0)
     # 転がす前のボールを開始点に置いておく。ボールが無い世界で FORCE_START すると、
     # 転がし始めた瞬間にボールが現れることになり、役割の割当がその場で入れ替わる。
     field.send_ball(start[0], start[1])
@@ -123,6 +126,64 @@ def test_receive_rolling_ball(field: Field, pass_plan_log):
         for label, start, velocity in trials
     ]
     print("receive outcomes:", [(r.label, r.outcome) for r in results])
+
+
+def test_receive_contested(field: Field, pass_plan_log):
+    """敵（blue）がボールの近くにいるときの、フィールドプレーヤーの動き。
+
+    blue は制御されておらず、置いた場所に静止している。crane から見ると、
+    ボールの通り道の近くにいる blue は「先にボールへ着ける敵」になる。
+    敵と自分のどちらが先に着けるかの見積もりで、ボールを取りに行くかが変わる。
+
+    記録するもの: 触れた機体、各機体が動き始めた時刻、移動距離、ボールへの最接近距離。
+    """
+    yellows = _field_players(field)
+    head_on_start = (field.x(0.5) * ATTACKING_SIDE, 0.0)
+    head_on_velocity = (2.5 * DEFENDED_SIDE, 0.0)
+    # 味方から遠い相手陣を、タッチラインへ向けて速く横切るボール。
+    # 味方は止まる前に追いつけない。
+    far_cross_start = (field.x(0.6) * ATTACKING_SIDE, field.y(0.7))
+    far_cross_velocity = (0.0, -3.5)
+    trials = [
+        # 敵はボールから遠く、先に着けない。比較の基準。
+        (
+            "enemy_far",
+            head_on_start,
+            head_on_velocity,
+            {0: (field.x(0.8) * ATTACKING_SIDE, field.y(0.8))},
+        ),
+        # 敵がボールの通り道のすぐ脇にいる。味方も敵も先に着ける。
+        (
+            "enemy_beside_path",
+            head_on_start,
+            head_on_velocity,
+            {0: (field.x(0.18) * ATTACKING_SIDE, 0.3)},
+        ),
+        # 敵だけが先に着ける。味方は遠くて追いつけない。
+        (
+            "only_enemy_reaches",
+            far_cross_start,
+            far_cross_velocity,
+            {0: (far_cross_start[0] + 0.5 * ATTACKING_SIDE, 0.0)},
+        ),
+        # 同じボールで敵がいない。味方が追いつけないことだけが効く。
+        ("nobody_reaches", far_cross_start, far_cross_velocity, {}),
+    ]
+    results = [
+        _run_trial(
+            field,
+            pass_plan_log,
+            "contested",
+            label,
+            yellows,
+            start,
+            velocity,
+            blues=blues,
+            trace_ids=(1, 2, 3),
+        )
+        for label, start, velocity, blues in trials
+    ]
+    print("contested outcomes:", [(r.label, r.outcome) for r in results])
 
 
 def _shot_toward_goal(field: Field, speed: float) -> tuple:
