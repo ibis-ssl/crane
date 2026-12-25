@@ -99,6 +99,7 @@ services:
     network_mode: host
     volumes:
       - ./config/simulation_protocol_fixed.xml:/Sumatra/config/moduli/simulation_protocol.xml:ro
+      - ./config/sumatra-user.xml:/Sumatra/config/user.xml:ro
     command:
       - --headless
       - --aiBlue
