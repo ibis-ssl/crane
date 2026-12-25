@@ -28,7 +28,10 @@ struct AroundBallPathConfig
   // 回り込む側を変えるのに必要な、逆側への横ずれ [m]。
   // 小さいと、横へ動くボールで側が入れ替わり続ける
   double side_switch = 0.12;
-  double average_speed = 1.774;   // ボールの動きを見越すときに仮定する、経路上の平均の速さ [m/s]
+  double average_speed = 1.774;  // ボールの動きを見越すときに仮定する、経路上の平均の速さ [m/s]
+  // ボールの動きを見越す時間の上限 [s]。
+  // average_speed より速く逃げるボールでは、着く時刻が求まらない
+  double max_prediction = 1.0;
   double response_delay = 0.141;  // 指令が動きに表れるまでの遅れ [s]
 };
 
@@ -63,7 +66,7 @@ inline auto planAroundBall(
     const auto go = [&](const Point & next) {
       length += (next - (path.vertices.empty() ? robot : path.vertices.back())).norm();
       path.vertices.push_back(next);
-      return config.response_delay + length / config.average_speed;
+      return std::min(config.response_delay + length / config.average_speed, config.max_prediction);
     };
 
     const double side_lateral = (robot - ball_at_side).dot(left);
@@ -99,21 +102,20 @@ struct KickLineConfig
 {
   double enter_lateral = 0.057;  // 横ずれがこれより小さくなったら線を追い始める [m]
   double exit_lateral = 0.104;   // 追い始めた後は、横ずれがこれを超えるまで回り込みに戻さない [m]
-  double push_lateral = 0.010;   // 横ずれがこれより小さければ押し込む [m]
-  double push_lateral_speed = 0.12;  // ボールに対する横速度がこれより小さければ押し込む [m/s]
-  double push_hold = 1.6;            // 押し込み始めた後は、上の 2 つをこの倍まで許す
-  double carrot = 0.162;             // 押し込むとき、機体からこれだけ先の線上の点を目標にする [m]
-  double push_distance = 0.08;       // 目標は、触れる位置からこれより先へは進めない [m]
-  double margin = 0.02;              // 押し込む前に待つ位置の、触れる位置からの余裕 [m]
-  double cone = 0.6;                 // 横ずれのこの倍だけ、待つ位置をさらに後ろへ下げる
-  double lead = 0.357;               // 動くボールに並走するため、目標を先へ進める時間 [s]
-  double integral = 3.47;            // 残った横ずれを打ち消す積分の強さ [1/s]
-  double integral_limit = 0.04;      // 積分で動かす目標の上限 [m]
+  // 目標の奥行き（ボールから後ろへの距離）は、横ずれがなければ触れる位置より push_depth だけ奥。
+  // 横ずれが free_lateral を超えた分の retreat 倍だけ後ろへ下げ、減るにつれて止まらずに押し込む
+  double push_depth = 0.08;     // [m]
+  double free_lateral = 0.010;  // [m]
+  double retreat = 4.0;
+  double max_back = 0.238;       // 下げる上限 [m]。回り込みの終点と同じ
+  double lead = 0.28;            // 動くボールに並走するため、目標を先へ進める時間 [s]
+  double integral = 3.47;        // 残った横ずれを打ち消す積分の強さ [1/s]
+  double integral_limit = 0.04;  // 積分で動かす目標の上限 [m]
   // 横ずれがこれより小さい間だけ積分する [m]。線へ近づく途中でもためると、線を通り過ぎる
   double integral_zone = 0.025;
 };
 
-// ボールの後方に着いた後、ボールと一緒に動くキック線を追い、横ずれと横速度が収まったら押し込む。
+// ボールの後方に着いた後、ボールと一緒に動くキック線を追いながら、横ずれが減るほど奥へ押し込む。
 // 機体が横へ流れる分は積分で打ち消す。回り込みと行き来しないよう、出入りの幅を変える
 class KickLineFollower
 {
@@ -121,17 +123,16 @@ public:
   struct Output
   {
     Point target;
-    bool pushing;
+    bool can_touch;  // 目標が、ボールに触れる位置まで来ている
   };
 
   void reset() { *this = KickLineFollower(); }
 
-  // rel と rel_velocity は同じ時刻の、ボールから見た機体の位置と速度。
+  // rel は、ボールから見た機体の位置。
   // 線を追わないときは nullopt を返す
   std::optional<Output> update(
-    const Vector2 & rel, const Vector2 & rel_velocity, const Point & ball,
-    const Vector2 & ball_velocity, const Vector2 & kick_dir, double dt,
-    const KickLineConfig & config)
+    const Vector2 & rel, const Point & ball, const Vector2 & ball_velocity,
+    const Vector2 & kick_dir, double dt, const KickLineConfig & config)
   {
     constexpr double MIN_BACK = 0.05;  // これより前にいれば、ボールの後方にいるとみなさない [m]
     const Vector2 left(-kick_dir.y(), kick_dir.x());
@@ -144,25 +145,20 @@ public:
       return std::nullopt;
     }
     active_ = true;
-    const double hold = pushing_ ? config.push_hold : 1.0;
-    pushing_ = std::abs(lateral) < config.push_lateral * hold &&
-               std::abs(rel_velocity.dot(left)) < config.push_lateral_speed * hold;
     if (std::abs(lateral) < config.integral_zone) {
       bias_ = std::clamp(
         bias_ - lateral * config.integral * dt, -config.integral_limit, config.integral_limit);
     }
-    const double target_back =
-      pushing_
-        ? std::clamp(
-            back - config.carrot, KICK_TOUCH_DISTANCE - config.push_distance, KICK_TOUCH_DISTANCE)
-        : KICK_TOUCH_DISTANCE + config.margin + config.cone * std::abs(lateral);
+    const double target_back = std::min(
+      config.max_back, KICK_TOUCH_DISTANCE - config.push_depth +
+                         config.retreat * std::max(0.0, std::abs(lateral) - config.free_lateral));
     return Output{
-      ball + ball_velocity * config.lead - kick_dir * target_back + left * bias_, pushing_};
+      ball + ball_velocity * config.lead - kick_dir * target_back + left * bias_,
+      target_back <= KICK_TOUCH_DISTANCE};
   }
 
 private:
   bool active_ = false;
-  bool pushing_ = false;
   double bias_ = 0.0;  // 目標を横へずらす量 [m]
 };
 }  // namespace crane::skills
