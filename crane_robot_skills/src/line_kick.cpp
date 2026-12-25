@@ -33,11 +33,9 @@ auto LineKick::update() -> Status
   // ボールにこれより近ければ、衝突回避を切って押し込み、キックの指令を出す [m]
   constexpr double PUSH_DISTANCE = 0.3;
 
-  auto & planner_config = command->getEditableMsg().local_planner_config;
   if (!world_model()->getMsg().ball_info.detected) {
     // 見失った位置へ押し込まない
     line_follower_.reset();
-    planner_config.disable_collision_avoidance = false;
     command->stopHere().kickStraight(0.0).withDribble(0.0);
     return Status::RUNNING;
   }
@@ -78,8 +76,9 @@ auto LineKick::update() -> Status
   const bool pushing = line && line->pushing && rel.norm() < PUSH_DISTANCE;
 
   command->disableBallAvoidance();
-  // command は使い回されるので、切った衝突回避は明示的に戻す
-  planner_config.disable_collision_avoidance = pushing;
+  if (pushing) {
+    command->disableCollisionAvoidance();
+  }
   command->setTargetTheta(getAngle(kick_dir))
     .setTargetPosition(vertices.front())
     .setTerminalVelocity(end_speed);
