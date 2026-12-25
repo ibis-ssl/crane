@@ -72,6 +72,10 @@ class PassPlanLog:
                 break
         return best
 
+    def between(self, kind: str, start: float, end: float) -> list[dict]:
+        """`start` 以上 `end` 以下に観測された `kind` のレコード。"""
+        return [r for r in self.records(kind) if start <= r["t"] <= end]
+
     def plan_at(self, when: float) -> dict | None:
         return self.latest_before("plan", when)
 

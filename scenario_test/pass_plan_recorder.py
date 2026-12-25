@@ -48,7 +48,13 @@ from rclpy.qos import (
 )
 from robocup_ssl_msgs.msg import TrackedFrame
 
-from crane_msgs.msg import PassPlan, PlaySituation, RobotSelectResults, WorldModel
+from crane_msgs.msg import (
+    PassPlan,
+    PlaySituation,
+    RobotCommands,
+    RobotSelectResults,
+    WorldModel,
+)
 
 STATE_NAMES = {
     PassPlan.STATE_INACTIVE: "INACTIVE",
@@ -63,6 +69,8 @@ STATE_NAMES = {
 WATCHED_SESSIONS = ("attacker_skill", "pass_receive")
 # ボールを記録し始める速度 [m/s]。静止中は書かない（JSONL が膨れる）。
 BALL_LOG_MIN_SPEED = 0.3
+# slack を記録する間隔 [s]。/world_model は高レートなので間引く。
+SLACK_LOG_INTERVAL = 0.1
 
 
 def _finite(*values) -> bool:
@@ -103,6 +111,13 @@ class PassPlanRecorder(Node):
         self.create_subscription(
             TrackedFrame, "/tracked_frame", self._on_tracked_frame, 10
         )
+        # スキルが指令に載せる planning factor（スキル名 → 状態名など）。
+        # ロボットがどの状態で動いていたかを、指令から読み取る。
+        self.create_subscription(
+            RobotCommands, "/control_targets", self._on_control_targets, 10
+        )
+        self._last_factors: dict = {}
+        self._last_slack_time = 0.0
         self._last_kick_stamp = None
         self._emit({"kind": "meta", "event": "recorder_started"})
 
@@ -116,6 +131,7 @@ class PassPlanRecorder(Node):
 
     def _on_world_model(self, msg: WorldModel) -> None:
         self._record_ball(msg)
+        self._record_slack(msg)
         plan = msg.game_analysis.pass_plan
         point = plan.receive_point
 
@@ -253,6 +269,58 @@ class PassPlanRecorder(Node):
                 "command": int(msg.play_situation.command.value),
             }
         )
+
+    def _record_slack(self, msg: WorldModel) -> None:
+        """動いているボールに対する、味方と敵の slack（先着の余裕）を記録する。
+
+        min は「先に着ける最初の点」、max は「余裕が最大の点」。
+        valid は項目のあるビルドでだけ記録する。無いビルドでは None にする。
+        その場合、先に着ける点がないロボットは slack 0 として配信されている。
+        """
+        ball = msg.ball_info
+        if (
+            math.hypot(float(ball.velocity.x), float(ball.velocity.y))
+            < BALL_LOG_MIN_SPEED
+        ):
+            return
+        now = time.time()
+        if now - self._last_slack_time < SLACK_LOG_INTERVAL:
+            return
+        self._last_slack_time = now
+
+        def point(p) -> dict:
+            valid = getattr(p, "valid", None)
+            return {
+                "valid": None if valid is None else bool(valid),
+                "slack": round(float(p.slack_time), 3),
+                "x": round(float(p.x), 3),
+                "y": round(float(p.y), 3),
+            }
+
+        def team(slacks) -> dict:
+            return {
+                int(s.id): {"min": point(s.min), "max": point(s.max)} for s in slacks
+            }
+
+        self._emit(
+            {
+                "kind": "slack",
+                "ours": team(msg.game_analysis.our_slack),
+                "theirs": team(msg.game_analysis.their_slack),
+            }
+        )
+
+    # ─── /control_targets ────────────────────────────────────────────────────
+
+    def _on_control_targets(self, msg: RobotCommands) -> None:
+        """各ロボットの planning factor を、変化したときだけ記録する。"""
+        for command in msg.robot_commands:
+            factors = {f.name: f.value for f in command.planning_factors}
+            robot_id = int(command.robot_id)
+            if self._last_factors.get(robot_id) == factors:
+                continue
+            self._last_factors[robot_id] = factors
+            self._emit({"kind": "factors", "robot": robot_id, "factors": factors})
 
     # ─── /tracked_frame ──────────────────────────────────────────────────────
 

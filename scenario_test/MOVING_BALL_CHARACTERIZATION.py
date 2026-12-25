@@ -34,10 +34,70 @@ GOALKEEPER_ID = 0
 SIM_BALL_DECELERATION = 0.36
 
 
-def _report(test: str, result: RolledBallResult, sessions: dict | None) -> None:
+# アタッカーのスキルが指令に載せる planning factor の名前。値は状態名（RECEIVE など）。
+ATTACKER_FACTOR = "attacker"
+
+
+def _decision_log(pass_plan_log, start: float, end: float) -> dict:
+    """試行中の「ボールを取りに行くか」の判断材料を、記録からまとめる。
+
+    attacker_states: アタッカーの状態の移り変わり [(経過時間, 機体, 状態), ...]
+    slack: 味方と敵の slack の時系列
+        [(経過時間, アタッカーの機体, アタッカーの slack, 敵の最良の slack), ...]
+        slack は「先に着ける最初の点」での値。先に着ける点がなければ None。
+        valid の項目が無いビルドでは区別できないので、配信された値をそのまま入れる
+        （先に着ける点がないロボットは 0.0 になる）。
+    """
+    states = []
+    attacker_at = []  # (時刻, 機体)
+    for record in pass_plan_log.between("factors", start, end):
+        state = record["factors"].get(ATTACKER_FACTOR)
+        if state is None:
+            continue
+        attacker_at.append((record["t"], record["robot"]))
+        if not states or states[-1][1:] != (record["robot"], state):
+            states.append((round(record["t"] - start, 2), record["robot"], state))
+
+    def attacker_id(when: float):
+        current = None
+        for t, robot in attacker_at:
+            if t > when:
+                break
+            current = robot
+        return current
+
+    def value(point: dict):
+        if point["valid"] is False:
+            return None
+        return point["slack"]
+
+    slack = []
+    for record in pass_plan_log.between("slack", start, end):
+        robot = attacker_id(record["t"])
+        mine = record["ours"].get(str(robot)) if robot is not None else None
+        enemy = [
+            v
+            for v in (value(s["min"]) for s in record["theirs"].values())
+            if v is not None
+        ]
+        slack.append(
+            (
+                round(record["t"] - start, 2),
+                robot,
+                value(mine["min"]) if mine else None,
+                max(enemy) if enemy else None,
+            )
+        )
+    return {"attacker_states": states, "slack": slack}
+
+
+def _report(
+    test: str, result: RolledBallResult, sessions: dict | None, decision: dict
+) -> None:
     record = result.to_dict()
     record["test"] = test
     record["sessions"] = sessions
+    record.update(decision)
     print("MOVING_BALL_RESULT " + json.dumps(record, ensure_ascii=False))
 
 
@@ -72,6 +132,7 @@ def _run_trial(
     wait_for_robots(field, yellows)
     comm.change_referee_command("FORCE_START", KICKOFF_DELAY)
 
+    started = time.time()
     result = roll_ball_and_watch(
         field,
         start,
@@ -81,7 +142,15 @@ def _run_trial(
         stop_ends_trial=False,
         **watch_kwargs,
     )
-    _report(test, result, _sessions_at(pass_plan_log, time.time()))
+    ended = time.time()
+    # recorder が書き終えるのを少し待ってから読む
+    time.sleep(0.2)
+    _report(
+        test,
+        result,
+        _sessions_at(pass_plan_log, ended),
+        _decision_log(pass_plan_log, started, ended),
+    )
     return result
 
 
