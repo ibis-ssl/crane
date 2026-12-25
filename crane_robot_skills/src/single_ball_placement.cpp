@@ -162,8 +162,8 @@ void SingleBallPlacement::initialize()
     static_cast<int>(SingleBallPlacementStates::PULL_BACK_FROM_EDGE_TOUCH),
     static_cast<int>(SingleBallPlacementStates::ENTRY_POINT), [this]() {
       using boost::math::constants::degree;
-      return getAngleDiff(
-               robot()->pose.theta, getAngle(world_model()->ball().pos - robot()->pose.pos)) >
+      return std::abs(getAngleDiff(
+               robot()->pose.theta, getAngle(world_model()->ball().pos - robot()->pose.pos))) >
              20. * degree<double>();
     });
 
