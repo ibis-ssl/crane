@@ -327,7 +327,7 @@ bool FreeKicker::tryShoot(Point & out_target)
   if (goal_angle_width > threshold) {
     last_chose_shoot_ = true;
     double shoot_angle =
-      GoalKick::getBestAngleToShootFromPoint(3.0, ball_pos, world_model(), visualizer);
+      GoalKick::getBestAngleToShootFromPoint(deg2rad(3.0), ball_pos, world_model(), visualizer);
     out_target = ball_pos + getNormVec(shoot_angle) * 10.0;
     return true;
   }

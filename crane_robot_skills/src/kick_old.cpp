@@ -103,7 +103,8 @@ void KickOld::initialize()
       Vector2 move_vec = getNormVec(move_direction);
       double move_vec_gain = [&]() {
         if (
-          getAngleDiff(getAngle(target - ball_pos), robot()->pose.theta) < 2.5 * degree<double>()) {
+          std::abs(getAngleDiff(getAngle(target - ball_pos), robot()->pose.theta)) <
+          2.5 * degree<double>()) {
           return 0.4;
         } else {
           return 0.2;

@@ -45,6 +45,13 @@ TEST(AroundBallPath, LeadsMovingBall)
   EXPECT_LT(lead, 0.3);
 }
 
+// 追いつけない速さで逃げるボールでも、狙う位置が際限なく遠くならない
+TEST(AroundBallPath, LimitsPredictionForFastBall)
+{
+  const auto path = planAroundBall({-1.0, 0.5}, {0.0, 0.0}, {4.0, 0.0}, {1.0, 0.0}, 1.0, CONFIG);
+  EXPECT_LE(path.vertices.back().x(), 4.0 * CONFIG.max_prediction);
+}
+
 // 逃げるボールの横を回るとき、先へ動いたボールだけでなく、今のボールからも間隔を取る
 TEST(AroundBallPath, KeepsClearOfCurrentBallWhenBallMovesAway)
 {
@@ -100,8 +107,7 @@ TEST(KickLineFollower, KeepsFollowingUntilExitLateral)
   const double between = (config.enter_lateral + config.exit_lateral) / 2;
   KickLineFollower follower;
   const auto update = [&](double back, double lateral) {
-    return follower.update(
-      {-back, lateral}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, kick, 0.016, config);
+    return follower.update({-back, lateral}, {0.0, 0.0}, {0.0, 0.0}, kick, 0.016, config);
   };
   EXPECT_FALSE(update(0.2, between));
   EXPECT_TRUE(update(0.2, config.enter_lateral - 0.01));
@@ -111,38 +117,38 @@ TEST(KickLineFollower, KeepsFollowingUntilExitLateral)
   EXPECT_FALSE(update(-0.2, 0.0));  // ボールの前にいるときは追わない
 }
 
-// 横ずれが残っている間は、ボールに触れない位置で待つ
-TEST(KickLineFollower, WaitsBehindBallUntilAligned)
+// 横ずれが大きい間は触れない位置に下がり、減るにつれて連続して奥へ進む
+TEST(KickLineFollower, MovesTargetForwardContinuouslyAsLateralErrorShrinks)
 {
   const KickLineConfig config;
-  KickLineFollower follower;
-  const auto wait =
-    follower.update({-0.2, 0.03}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 0.016, config);
-  ASSERT_TRUE(wait);
-  EXPECT_FALSE(wait->pushing);
-  EXPECT_LT(wait->target.x(), -TOUCH);
-  const auto push =
-    follower.update({-0.12, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 0.016, config);
-  ASSERT_TRUE(push);
-  EXPECT_TRUE(push->pushing);
-  EXPECT_GT(push->target.x(), -TOUCH);
+  const auto depth = [&](double lateral) {
+    KickLineFollower follower;
+    const auto out =
+      follower.update({-0.2, lateral}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 0.016, config);
+    EXPECT_TRUE(out);
+    EXPECT_EQ(out->can_touch, out->target.x() >= -TOUCH);
+    return out->target.x();
+  };
+  EXPECT_LT(depth(0.05), -TOUCH);
+  EXPECT_NEAR(depth(0.0), config.push_depth - TOUCH, 1e-9);
+  for (double lateral = 0.0; lateral < 0.055; lateral += 0.001) {
+    const double step = depth(lateral) - depth(lateral + 0.001);
+    EXPECT_GE(step, 0.0);
+    EXPECT_LE(step, 0.001 * config.retreat + 1e-9);
+  }
 }
 
-// 線へ近づく途中では補正をためず、横へ動いている間は押し込まない
-TEST(KickLineFollower, DoesNotOvershootLine)
+// 線へ近づく途中では補正をためない
+TEST(KickLineFollower, DoesNotAccumulateWhileApproachingLine)
 {
   const KickLineConfig config;
   KickLineFollower follower;
   std::optional<KickLineFollower::Output> out;
   for (int i = 0; i < 20; ++i) {
-    out = follower.update({-0.2, 0.04}, {0, 0}, {0, 0}, {0, 0}, {1, 0}, 0.016, config);
+    out = follower.update({-0.2, 0.04}, {0, 0}, {0, 0}, {1, 0}, 0.016, config);
   }
   ASSERT_TRUE(out);
   EXPECT_NEAR(out->target.y(), 0.0, 1e-9);
-  out = follower.update({-0.15, 0.0}, {0.1, -0.3}, {0, 0}, {0, 0}, {1, 0}, 0.016, config);
-  EXPECT_FALSE(out->pushing);
-  out = follower.update({-0.15, 0.0}, {0.1, -0.05}, {0, 0}, {0, 0}, {1, 0}, 0.016, config);
-  EXPECT_TRUE(out->pushing);
 }
 
 // 残り続ける横ずれの分だけ目標を反対側へ動かす。量には上限がある
@@ -152,8 +158,7 @@ TEST(KickLineFollower, IntegratesRemainingLateralErrorWithinLimit)
   KickLineFollower follower;
   std::optional<KickLineFollower::Output> out;
   for (int i = 0; i < 1000; ++i) {
-    out =
-      follower.update({-0.2, 0.02}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 0.016, config);
+    out = follower.update({-0.2, 0.02}, {0.0, 0.0}, {0.0, 0.0}, {1.0, 0.0}, 0.016, config);
   }
   ASSERT_TRUE(out);
   EXPECT_NEAR(out->target.y(), -config.integral_limit, 1e-9);
