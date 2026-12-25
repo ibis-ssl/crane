@@ -32,7 +32,7 @@ inline double estimatePenaltyAwareDistance(
   const Point & start, const Point & target, const Box & our_pa, const Point & our_goal,
   const Box & their_pa, const Point & their_goal, const Point & pa_size)
 {
-  // rvo2_planner と同じオフセット値
+  // 局所経路計画の回避余白（penalty_area_offset の既定）と、角を回るときの余裕
   constexpr double PENALTY_AREA_OFFSET = 0.1;
   constexpr double SURROUNDING_OFFSET = 0.2;
 
@@ -52,7 +52,6 @@ inline double estimatePenaltyAwareDistance(
       return;  // 経路がペナルティエリアを通らない → 変更不要
     }
 
-    // rvo2_planner の adjustForPenaltyAreaAvoidance と同じ角計算
     // goal_pos からペナルティエリアの前端（フィールド中央側）の角2点を算出し
     // SURROUNDING_OFFSET 分外側に出た点を迂回ポイントとする
     const double x_offset = std::copysign(pa_size.x() + SURROUNDING_OFFSET, -goal_pos.x());

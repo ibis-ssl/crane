@@ -42,7 +42,7 @@ BAGS_BEFORE="$(find "$LOG_ROOT" -mindepth 3 -maxdepth 3 -type d -name 'rosbag2_*
 
 setsid ros2 launch crane_bringup crane.launch.xml \
     initial_session:=ROBOT_TEST virtual_ball:=true speak:=false \
-    sim:=false planner:=visibility_graph \
+    sim:=false \
     tracker_port:=11010 referee_port_override:=11003 \
     "$@" >"$LAUNCH_LOG" 2>&1 &
 LPID=$!

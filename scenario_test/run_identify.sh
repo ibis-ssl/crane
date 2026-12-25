@@ -25,7 +25,7 @@ BAGS_BEFORE="$(find "$LOG_ROOT" -mindepth 3 -maxdepth 3 -type d -name 'rosbag2_*
 # 起動直後から ROBOT_TEST にして、referee の状態で対象機が動き出さないようにする
 setsid ros2 launch crane_bringup crane.launch.xml \
     initial_session:="${INJECT_SESSION:-ROBOT_TEST}" \
-    sim:=false record:=true planner:=visibility_graph \
+    sim:=false record:=true \
     tracker_port:="${TRACKER_PORT:-11010}" referee_port_override:="${REFEREE_PORT:-11003}" \
     robot_acceleration.acceleration:="${ACCEL_LIMIT:-8.0}" \
     robot_acceleration.deceleration_high:="${ACCEL_LIMIT:-8.0}" \

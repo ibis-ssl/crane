@@ -44,7 +44,7 @@ public:
   /**
    * @brief 速度修正を記録
    * @param trace トレースデータ
-   * @param source 修正元 ("rvo2", "sender_accel_limit", "feedback_control")
+   * @param source 修正元 ("sender_accel_limit", "feedback_control")
    * @param before_vel 修正前の希望速度（m/s）
    * @param after_vel 修正後の実際の速度（m/s）
    */

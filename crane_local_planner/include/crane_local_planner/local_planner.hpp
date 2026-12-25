@@ -20,7 +20,6 @@
 #include <std_msgs/msg/float32.hpp>
 #include <string>
 
-#include "rvo2_planner.hpp"
 #include "visibility_control.h"
 #include "visibility_graph_planner.hpp"
 
@@ -38,8 +37,6 @@ public:
       this, "local_planner", "local_planner/path_planning", this,
       &LocalPlannerComponent::updateDiagnostics)
   {
-    auto planner_str = crane::get_or_declare_parameter(this, "planner", "visibility_graph");
-
     // KickerModel初期化（YAML設定ファイルから読み込み）
     std::string kicker_config_path =
       crane::get_or_declare_parameter(this, "kicker_physics_config", "");
@@ -60,14 +57,7 @@ public:
     crane::CraneVisualizerBuffer::activate(*this);
 
     process_time_pub = create_publisher<std_msgs::msg::Float32>("process_time", 10);
-    if (planner_str == "rvo2") {
-      planner = std::make_shared<RVO2Planner>(*this);
-    } else if (planner_str == "visibility_graph") {
-      planner = std::make_shared<VisibilityGraphPlanner>(*this);
-    } else {
-      RCLCPP_ERROR(get_logger(), "Unknown planner: %s", planner_str.c_str());
-      throw std::runtime_error("Unknown planner: " + planner_str);
-    }
+    planner = std::make_shared<VisibilityGraphPlanner>(*this);
 
     bool half_court_practice_mode =
       crane::get_or_declare_parameter(this, "half_court_practice_mode", false);
