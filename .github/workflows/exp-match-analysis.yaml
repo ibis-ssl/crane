@@ -42,9 +42,10 @@ jobs:
           ros2 bag reindex -s mcap idx
           sed -i 's/compression_format: ""/compression_format: "zstd"/; s/compression_mode: ""/compression_mode: "MESSAGE"/' idx/metadata.yaml
           python3 exp_match/dump.py idx out/d_${{ matrix.run }}.json.gz & P=$!
+          (python3 exp_match/path.py idx | tee out/path_${{ matrix.run }}.txt) &
           rc=0
           python3 exp_match/kicks.py idx out/k_${{ matrix.run }}.json || rc=1
-          wait $P || rc=1
+          wait $P || rc=1; wait
           exit $rc
       - uses: actions/upload-artifact@v5
         if: always()
