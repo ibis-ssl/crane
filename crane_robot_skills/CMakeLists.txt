@@ -47,6 +47,7 @@ if(BUILD_TESTING)
   ament_auto_add_gtest(test_center_stop_kick test/test_center_stop_kick.cpp)
   ament_auto_add_gtest(test_line_kick_path test/test_line_kick_path.cpp)
   ament_auto_add_gtest(test_line_kick test/test_line_kick.cpp)
+  ament_auto_add_gtest(test_kick_old test/test_kick_old.cpp)
   ament_auto_add_gtest(test_command_cycle test/test_command_cycle.cpp)
 endif()
 
