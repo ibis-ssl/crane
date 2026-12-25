@@ -56,7 +56,7 @@ for r in msg.robot_info_ours:
 
 # ===== RobotCommand（control_targets / robot_commands の要素）=====
 rc.robot_id, rc.stop_flag
-rc.control_mode   # 1=SIMPLE_VELOCITY, 2=POSITION_TARGET, 3=POLAR_VELOCITY
+rc.control_mode   # 1=POSITION_TARGET, 2=SIMPLE_VELOCITY（未使用）, 3=POLAR_VELOCITY
 rc.kick_power, rc.dribble_power, rc.chip_enable
 rc.target_theta
 rc.planner_name

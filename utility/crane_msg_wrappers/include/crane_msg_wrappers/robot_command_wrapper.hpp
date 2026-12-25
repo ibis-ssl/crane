@@ -14,16 +14,13 @@
 
 #include "command_wrapper_base.hpp"
 #include "delay_monitor_wrapper.hpp"
-#include "velocity_plan_tracker.hpp"
 #include "world_model_wrapper.hpp"
 
 namespace crane
 {
-class RobotCommandWrapper : public DelayMonitorMixin<RobotCommandWrapper>,
-                            public VelocityPlanTraceMixin<RobotCommandWrapper>
+class RobotCommandWrapper : public DelayMonitorMixin<RobotCommandWrapper>
 {
   friend class DelayMonitorMixin<RobotCommandWrapper>;
-  friend class VelocityPlanTraceMixin<RobotCommandWrapper>;
 
 public:
   using SharedPtr = std::shared_ptr<RobotCommandWrapper>;
@@ -39,16 +36,15 @@ private:
   {
     return latest_msg.delay_checkpoints;
   }
-  auto getVelocityPlanTrace() -> decltype(latest_msg.velocity_plan_trace) &
-  {
-    return latest_msg.velocity_plan_trace;
-  }
-  auto getVelocityPlanTrace() const -> const decltype(latest_msg.velocity_plan_trace) &
-  {
-    return latest_msg.velocity_plan_trace;
-  }
 
-  uint8_t current_mode;
+  /// スキルとセッションの指令は、すべて位置目標で出す
+  auto initializePositionTarget() -> void
+  {
+    latest_msg.control_mode = crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE;
+    if (latest_msg.position_target_mode.empty()) {
+      latest_msg.position_target_mode.emplace_back();
+    }
+  }
 
   auto getID() const -> uint8_t { return latest_msg.robot_id; }
 
@@ -57,13 +53,10 @@ public:
 
   RobotCommandWrapper(
     std::string skill_name, uint8_t id, WorldModelWrapper::SharedPtr world_model_wrapper)
-  : robot(world_model_wrapper->getOurRobot(id)),
-    world_model(world_model_wrapper),
-    current_mode(crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE),
-    name(skill_name)
+  : robot(world_model_wrapper->getOurRobot(id)), world_model(world_model_wrapper), name(skill_name)
   {
     changeID(id);
-    usePositionMode();
+    initializePositionTarget();
   }
 
   auto getMsg() const -> const crane_msgs::msg::RobotCommand & { return latest_msg; }
@@ -96,30 +89,6 @@ public:
 
   auto clearPlanningFactors() -> void { latest_msg.planning_factors.clear(); }
 
-  auto usePositionMode() -> RobotCommandWrapper &
-  {
-    latest_msg.control_mode = crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE;
-    if (latest_msg.position_target_mode.empty()) {
-      latest_msg.position_target_mode.emplace_back();
-    }
-    latest_msg.local_planner_config.max_velocity_factors.clear();
-    latest_msg.local_planner_config.max_acceleration_factors.clear();
-    current_mode = crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE;
-    return *this;
-  }
-
-  auto usePolarVelocityMode() -> RobotCommandWrapper &
-  {
-    latest_msg.control_mode = crane_msgs::msg::RobotCommand::POLAR_VELOCITY_TARGET_MODE;
-    if (latest_msg.polar_velocity_target_mode.empty()) {
-      latest_msg.polar_velocity_target_mode.emplace_back();
-    }
-    latest_msg.local_planner_config.max_velocity_factors.clear();
-    latest_msg.local_planner_config.max_acceleration_factors.clear();
-    current_mode = crane_msgs::msg::RobotCommand::POLAR_VELOCITY_TARGET_MODE;
-    return *this;
-  }
-
   auto getRobot() const -> std::shared_ptr<RobotInfo> { return robot; }
 
   auto getWorldModel() const -> WorldModelWrapper::SharedPtr { return world_model; }
@@ -145,7 +114,7 @@ public:
     }
     const uint8_t id = latest_msg.robot_id;
     latest_msg = fresh;
-    usePositionMode();
+    initializePositionTarget();
     return changeID(id);
   }
 
@@ -215,20 +184,12 @@ public:
     return *this;
   }
 
-  // 停止関数（現在のモードに応じた適切な停止を実行）
+  // 現在位置を目標にして、回転も止める
   auto stopHere() -> RobotCommandWrapper &
   {
     addPlanningFactor("CommandAction", "STOP_HERE");
     addPlanningFactor("CommandSource", name);
-    switch (current_mode) {
-      case crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE:
-        return setTargetPosition(robot->pose.pos, 0.001).setOmegaLimit(0.);
-      case crane_msgs::msg::RobotCommand::POLAR_VELOCITY_TARGET_MODE:
-        return setVelocityNorm(0.);
-      default:
-        usePositionMode();
-        return setTargetPosition(robot->pose.pos, 0.001).setOmegaLimit(0.);
-    }
+    return setTargetPosition(robot->pose.pos, 0.001).setOmegaLimit(0.);
   }
 
   auto disablePlacementAvoidance() -> RobotCommandWrapper &
@@ -351,14 +312,10 @@ public:
     return setTargetTheta(getAngle(at - from), tolerance);
   }
 
-  // ===== PositionTargetMode固有の関数 =====
+  // ===== 位置目標 =====
 
   auto setTargetPosition(double x, double y, double tolerance = 0.01) -> RobotCommandWrapper &
   {
-    if (current_mode != crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE) {
-      usePositionMode();
-    }
-
     auto & target = latest_msg.position_target_mode.front();
     target.target_x = x;
     target.target_y = y;
@@ -395,42 +352,8 @@ public:
 
   auto getTargetDistance() -> double
   {
-    if (current_mode == crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE) {
-      return std::hypot(
-        latest_msg.position_target_mode.front().target_x - robot->pose.pos.x(),
-        latest_msg.position_target_mode.front().target_y - robot->pose.pos.y());
-    } else {
-      return 0.;
-    }
-  }
-
-  // ===== PolarVelocityTargetMode固有の関数 =====
-
-  auto setVelocity(Velocity velocity) -> RobotCommandWrapper &
-  {
-    return setVelocityNorm(velocity.norm()).setVelocityAngle(getAngle(velocity));
-  }
-
-  auto setVelocity(double x, double y) -> RobotCommandWrapper & { return setVelocity({x, y}); }
-
-  auto setVelocityNorm(double r) -> RobotCommandWrapper &
-  {
-    if (current_mode != crane_msgs::msg::RobotCommand::POLAR_VELOCITY_TARGET_MODE) {
-      usePolarVelocityMode();
-    }
-
-    latest_msg.polar_velocity_target_mode.front().target_velocity_r = r;
-    return *this;
-  }
-
-  auto setVelocityAngle(double theta) -> RobotCommandWrapper &
-  {
-    if (current_mode != crane_msgs::msg::RobotCommand::POLAR_VELOCITY_TARGET_MODE) {
-      usePolarVelocityMode();
-    }
-
-    latest_msg.polar_velocity_target_mode.front().target_velocity_theta = theta;
-    return *this;
+    const auto & target = latest_msg.position_target_mode.front();
+    return std::hypot(target.target_x - robot->pose.pos.x(), target.target_y - robot->pose.pos.y());
   }
 };
 }  // namespace crane
