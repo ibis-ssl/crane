@@ -36,7 +36,7 @@ auto LineKick::update() -> Status
   if (!world_model()->getMsg().ball_info.detected) {
     // 見失った位置へ押し込まない
     line_follower_.reset();
-    command->stopHere().kickStraight(0.0).withDribble(0.0);
+    command->stopHere().kickStraight(0.0).withDribble(0.0).disableBallAvoidance();
     return Status::RUNNING;
   }
 
