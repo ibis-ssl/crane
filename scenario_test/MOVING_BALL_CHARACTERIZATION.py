@@ -233,7 +233,12 @@ def test_receive_contested(field: Field, pass_plan_log):
             "only_enemy_reaches",
             far_cross_start,
             far_cross_velocity,
-            {0: (far_cross_start[0] + 0.5 * ATTACKING_SIDE, 0.0)},
+            # 通り道の先のほう、0.3 m 脇に置く。静止した敵は「止まった状態から
+            # 加速する」と見積もられるので、ボールがすぐ届く位置に置くと間に合わない
+            # 判定になる（実測: 開始点から 2.1 m 先の 0.5 m 脇では、最初の 0.3 秒しか
+            # 間に合う判定にならなかった）。ボールが遅れて届く位置なら判定が続く。
+            # 0.2 m 以内に置くと、そこから先の軌道が評価されなくなる。
+            {0: (far_cross_start[0] + 0.3 * ATTACKING_SIDE, field.y(-0.6))},
         ),
         # 同じボールで敵がいない。味方が追いつけないことだけが効く。
         ("nobody_reaches", far_cross_start, far_cross_velocity, {}),
