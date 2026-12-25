@@ -30,8 +30,11 @@ auto LineKick::update() -> Status
   constexpr double BEHIND_SPEED = 0.138;      // 後方の点に着くときの速さ [m/s]
   constexpr double PUSH_SPEED = 0.213;        // ボールに対する押し込みの速さ [m/s]
   constexpr double WAIT_SPEED = 0.02;         // 押し込む前に待つ点での、ボールに対する速さ [m/s]
-  // ボールにこれより近ければ、衝突回避を切って押し込み、キックの指令を出す [m]
+  // ボールにこれより近ければ、押し込むときにキックの指令を出す [m]
   constexpr double PUSH_DISTANCE = 0.3;
+  // ボールにこれより近ければ、衝突回避を切る。
+  // 相手がボールのそばにいると、回避が働いて後方の点に入れない [m]
+  constexpr double NO_AVOIDANCE_DISTANCE = 0.5;
 
   if (!world_model()->getMsg().ball_info.detected) {
     // 見失った位置へ押し込まない
@@ -76,7 +79,7 @@ auto LineKick::update() -> Status
   const bool pushing = line && line->pushing && rel.norm() < PUSH_DISTANCE;
 
   command->disableBallAvoidance();
-  if (pushing) {
+  if (rel.norm() < NO_AVOIDANCE_DISTANCE) {
     command->disableCollisionAvoidance();
   }
   command->setTargetTheta(getAngle(kick_dir))
