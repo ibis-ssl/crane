@@ -117,6 +117,13 @@ situations:
         max_robots: 1
       - name: waiter
         max_robots: 20
+  KICK_BENCH:
+    description: Ball go-around benchmark with virtual ball
+    sessions:
+      - name: kick_bench
+        max_robots: 1
+      - name: waiter
+        max_robots: 20
   ROBOT_TEST:
     description: Interactive robot test from web UI
     sessions:

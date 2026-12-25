@@ -100,6 +100,15 @@ WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
       .resume_gap_sec = tracker_resume_gap_sec,
       .resume_hold_frames = tracker_resume_hold_frames});
 
+  if (crane::get_or_declare_parameter(node, "virtual_ball_enabled", false)) {
+    RCLCPP_WARN(
+      node.get_logger(), "仮想ボールが有効です。実ボールは使わず /virtual_ball/state を配ります");
+    sub_virtual_ball_ = node.create_subscription<crane_msgs::msg::BallInfo>(
+      "/virtual_ball/state", 1, [this](const crane_msgs::msg::BallInfo & msg) {
+        virtual_ball_.update(msg, this->node.get_clock()->now().seconds());
+      });
+  }
+
   // Initialize UDP receivers
 
   // AsyncUdpReceiver初期化（Vision UDP）
@@ -530,6 +539,9 @@ crane_msgs::msg::WorldModel WorldModelDataProvider::getMsg()
   }
 
   auto current_time = node.get_clock()->now();
+  if (sub_virtual_ball_) {
+    msg.ball_info = virtual_ball_.at(current_time.seconds());
+  }
 
   // robot_feedback を ID → ポインタのマップに変換して O(N×M) → O(N) に削減
   std::unordered_map<uint8_t, const crane_msgs::msg::RobotFeedback *> feedback_map;
