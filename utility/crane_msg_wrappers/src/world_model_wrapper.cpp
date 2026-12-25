@@ -331,13 +331,6 @@ auto WorldModelWrapper::getSlackTimeAt(
 }
 
 auto WorldModelWrapper::getBallSlackTime(
-  double time, const RobotList & robots, const SlackTimeConfig & config)
-  -> std::optional<SlackTimeResult>
-{
-  return getBallSlackTime(ball_.pos, ball_.vel, time, robots, config);
-}
-
-auto WorldModelWrapper::getBallSlackTime(
   const Point & intercept_point, double time, const RobotList & robots,
   const SlackTimeConfig & config) -> std::optional<SlackTimeResult>
 {

@@ -33,10 +33,9 @@ Status SubAttacker::update()
   if (
     ball_vel > getParameter<double>("ball_vel_threshold") &&
     ball_vel / world_model()->ball().vel.norm() > 0.7) {
-    Segment ball_line(
-      world_model()->ball().pos,
-      (world_model()->ball().pos + world_model()->ball().vel.normalized() *
-                                     (world_model()->ball().pos - robot()->pose.pos).norm()));
+    // ロボットまでの距離ぶんの軌道。ボールがそこまで届かなければ、止まる位置で切る。
+    Segment ball_line = world_model()->ball().getTrajectorySegmentByDistance(
+      (world_model()->ball().pos - robot()->pose.pos).norm());
 
     // 後ろからきたボールは一旦避ける
     Segment short_ball_line = world_model()->ball().getTrajectorySegmentByTime(3.0);

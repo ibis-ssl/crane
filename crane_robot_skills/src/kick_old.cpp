@@ -116,7 +116,8 @@ void KickOld::initialize()
 
       command->lookAtFrom(target, ball_pos)
         .setDribblerTargetPosition(
-          robot()->pose.pos + move_vec * move_vec_gain + world_model()->ball().vel * 0.5 +
+          robot()->pose.pos + move_vec * move_vec_gain +
+          (world_model()->ball().getPredictedPosition(0.5) - world_model()->ball().pos) +
           ball_away_vec * ball_away_gain)
         .disableCollisionAvoidance()
         .disableBallAvoidance();

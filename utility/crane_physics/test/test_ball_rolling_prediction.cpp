@@ -96,6 +96,19 @@ TEST(BallRollingPrediction, StopPointIsReachedAtStopTime)
   EXPECT_NEAR(*time, ball.getStopTime(), 1e-6);
 }
 
+// 軌道の線分は、ボールが止まる位置で切れる。守備のシュート判定がこれを使う。
+TEST(BallRollingPrediction, TrajectorySegmentEndsAtStopPoint)
+{
+  const Ball ball = makeRollingBall();
+
+  const Segment far = ball.getTrajectorySegmentByDistance(20.0);
+  EXPECT_NEAR((far.second - far.first).norm(), ball.getMaxDistance(), 1e-6);
+
+  const double near_distance = 0.5 * ball.getMaxDistance();
+  const Segment near = ball.getTrajectorySegmentByDistance(near_distance);
+  EXPECT_NEAR((near.second - near.first).norm(), near_distance, 1e-6);
+}
+
 // 届かない距離の表し方は実装ごとに違う。Ball は空、pass_kick は無限大を返す。
 TEST(BallRollingPrediction, UnreachableDistanceIsReportedDifferently)
 {

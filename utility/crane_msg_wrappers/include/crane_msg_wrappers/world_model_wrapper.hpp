@@ -320,22 +320,12 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
     const Point & intercept_point, double time, const RobotList & robots,
     const SlackTimeConfig & config) -> std::optional<SlackTimeResult>;
 
-  [[nodiscard]] auto getBallSlackTime(
-    double time, const RobotList & robots, const SlackTimeConfig & config)
-    -> std::optional<SlackTimeResult>;
-
   [[nodiscard]] auto getSlackInterceptPointAndSlackTimeArray(
     const RobotList & robots, const SlackTimeConfig & config) -> std::vector<SlackTimeResult>;
 
   [[nodiscard]] auto getMinMaxSlackInterceptPointAndSlackTime(
     const RobotList & robots, const SlackTimeConfig & config)
     -> std::pair<std::optional<SlackTimeResult>, std::optional<SlackTimeResult>>;
-
-  [[nodiscard]] auto getBallSlackTime(double time, const RobotList & robots)
-    -> std::optional<SlackTimeResult>
-  {
-    return getBallSlackTime(time, robots, slack_config_);
-  }
 
   [[nodiscard]] auto getSlackInterceptPointAndSlackTimeArray(const RobotList & robots)
     -> std::vector<SlackTimeResult>
