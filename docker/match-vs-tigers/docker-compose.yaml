@@ -30,6 +30,7 @@ services:
       --out-port 12346
       --feedback-port-base 50100
       --multicast-if 127.0.0.1
+      --path-follow
     tty: true
     stdin_open: true
     restart: "no"
