@@ -1,13 +1,20 @@
-# ratio.py <bag>: 味方機の「指令の速さ」と「実際の速さ」を 60 秒ごとに比べる。相手の速さと位置の更新も出す
+# ratio.py <bag>: 指令の出し方の内訳と、味方機の実際の速さを調べる
+# 速度指令(mode 3)は指令 0.5 m/s 超のとき、位置指令(mode 4)は目標まで 0.5 m 超のときを対象にする
 import sys,math,collections,numpy as np; from pathlib import Path; from bag_loader import iter_messages,stamp_s
-base=None;w=None;R=collections.defaultdict(list);O=collections.defaultdict(list);N=collections.Counter();k=0
+w=None;V=[];P=[];M=collections.Counter();k=0
 for t,m in iter_messages(Path(sys.argv[1]),('/world_model','/sent_robot_commands')):
-    ts=stamp_s(m.header.stamp)
     if t=='/world_model':
-        base=base or ts; w={r.id:math.hypot(r.velocity.x,r.velocity.y) for r in m.robot_info_ours if r.available_vision}; b=int((ts-base)//60); N[b]+=1; O[b].append(max((math.hypot(r.velocity.x,r.velocity.y) for r in m.robot_info_theirs if r.available_vision),default=0))
+        w={r.id:(r.pose.x,r.pose.y,math.hypot(r.velocity.x,r.velocity.y)) for r in m.robot_info_ours if r.available_vision}
     elif w:
         k+=1
         if k%3: continue
         for c in m.robot_commands:
-            if c.polar_velocity_target_mode and c.robot_id in w and c.polar_velocity_target_mode[0].target_velocity_r>.5: R[int((ts-base)//60)].append((min(c.polar_velocity_target_mode[0].target_velocity_r,3),w[c.robot_id]))
-a=[x for v in R.values() for x in v]; print(sys.argv[1][-11:],'全体 指令%.2f 実際%.2f 比%.2f |'%(*np.mean(a,0),np.mean(a,0)[1]/np.mean(a,0)[0]),'1分ごとの比',' '.join('%.2f'%(np.mean(R[b],0)[1]/np.mean(R[b],0)[0]) if len(R[b])>20 else '--' for b in sorted(N)),'| 相手の最高速',' '.join('%.1f'%np.percentile(O[b],99) for b in sorted(N)))
+            if c.robot_id not in w: continue
+            x,y,v=w[c.robot_id]; M[c.control_mode]+=1
+            if c.polar_velocity_target_mode and c.polar_velocity_target_mode[0].target_velocity_r>.5: V.append((min(c.polar_velocity_target_mode[0].target_velocity_r,3),v))
+            elif c.position_target_mode and not c.polar_velocity_target_mode:
+                q=c.position_target_mode[0]
+                if math.hypot(q.target_x-x,q.target_y-y)>.5 and not c.stop_flag: P.append(v)
+print('指令モードの内訳',dict(M))
+if V: a=np.mean(V,0); print('速度指令 %d件 指令%.2f 実際%.2f 比%.2f'%(len(V),*a,a[1]/a[0]))
+if P: print('位置指令(目標まで0.5m超) %d件 実際の速さ 平均%.2f 中央%.2f 90%%%.2f'%(len(P),np.mean(P),*np.percentile(P,(50,90))))
