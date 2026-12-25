@@ -38,7 +38,7 @@ public:
       this, "local_planner", "local_planner/path_planning", this,
       &LocalPlannerComponent::updateDiagnostics)
   {
-    auto planner_str = crane::get_or_declare_parameter(this, "planner", "rvo2");
+    auto planner_str = crane::get_or_declare_parameter(this, "planner", "visibility_graph");
 
     // KickerModel初期化（YAML設定ファイルから読み込み）
     std::string kicker_config_path =

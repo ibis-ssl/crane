@@ -55,7 +55,7 @@ limitations under the License.
   <arg name="lateral_acceleration" default="1.3" description="角の通過速度を決める横加速度 [m/s^2]（planner と version 3 の設定パケット）"/>
   <arg name="corner_tolerance" default="0.10" description="途中頂点で角を内側に切ってよい距離 [m]"/>
   <arg name="path_lookahead_distance" default="0.30" description="CM4 が経路上で先読みする距離 [m]（version 3 の設定パケット）"/>
-  <arg name="planner" default="rvo2" description="局所経路計画アルゴリズム (rvo2 または visibility_graph)"/>
+  <arg name="planner" default="visibility_graph" description="局所経路計画アルゴリズム (visibility_graph または rvo2)。rvo2 は廃止予定"/>
   <arg name="team_color" default="YELLOW" description="Referee受信前の初期チーム色 (YELLOW または BLUE)"/>
 
   <!-- ============================================================ -->
