@@ -7,20 +7,20 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
-#include <crane_robot_skills/kick.hpp>
+#include <crane_robot_skills/line_kick.hpp>
 #include <memory>
 #include <thread>
 
 namespace crane
 {
-// use_path の Kick が実際に出す指令を、同じ command を使い回しながら周期をまたいで確かめる。
+// LineKick が実際に出す指令を、同じ command を使い回しながら周期をまたいで確かめる。
 // ボールは原点、キック方向は +x
-class KickPathTest : public ::testing::Test
+class LineKickTest : public ::testing::Test
 {
 protected:
   void SetUp() override
   {
-    node = std::make_shared<rclcpp::Node>("test_kick_path");
+    node = std::make_shared<rclcpp::Node>("test_line_kick");
     wm = std::make_shared<WorldModelWrapper>(*node, false);
     msg.field_info.x = 12;
     msg.field_info.y = 9;
@@ -31,11 +31,9 @@ protected:
     robot.available_feedback = true;
     msg.robot_info_ours.push_back(robot);
     wm->update(msg);
-    skill = std::make_shared<skills::Kick>(0, wm);
-    skill->setParameter("use_path", true);
+    skill = std::make_shared<skills::LineKick>(0, wm);
     skill->setParameter("target", Point(5.0, 0.0));
     skill->setParameter("kick_power", 0.5);
-    runAt(-1.0, 0.0);  // ENTRY_POINT を抜ける
   }
 
   crane_msgs::msg::RobotCommand runAt(double x, double y, double theta = 0.0)
@@ -57,10 +55,10 @@ protected:
   rclcpp::Node::SharedPtr node;
   WorldModelWrapper::SharedPtr wm;
   crane_msgs::msg::WorldModel msg;
-  std::shared_ptr<skills::Kick> skill;
+  std::shared_ptr<skills::LineKick> skill;
 };
 
-TEST_F(KickPathTest, DoesNotCarryStateBetweenPhases)
+TEST_F(LineKickTest, DoesNotCarryStateBetweenPhases)
 {
   // 回り込み: 横の点が目標、後方の点が先読み頂点。繰り返しても増えない
   for (int i = 0; i < 3; ++i) {
@@ -81,12 +79,26 @@ TEST_F(KickPathTest, DoesNotCarryStateBetweenPhases)
   EXPECT_EQ(again.kick_power, 0.0f);
 }
 
-TEST_F(KickPathTest, KeepsCollisionAvoidanceFarFromBall)
+TEST_F(LineKickTest, KeepsCollisionAvoidanceFarFromBall)
 {
-  EXPECT_FALSE(runAt(-1.0, 0.0).local_planner_config.disable_collision_avoidance);
+  const auto command = runAt(-1.0, 0.0);
+  EXPECT_FALSE(command.local_planner_config.disable_collision_avoidance);
+  EXPECT_EQ(command.kick_power, 0.0f);
 }
 
-TEST_F(KickPathTest, KicksOnlyWhenAlignedAndPushing)
+TEST_F(LineKickTest, StopsWhenBallIsLost)
+{
+  EXPECT_GT(runAt(-0.13, 0.0).kick_power, 0.0f);
+  msg.ball_info.detected = false;
+  const auto lost = runAt(-0.13, 0.0);
+  EXPECT_EQ(lost.kick_power, 0.0f);
+  EXPECT_EQ(lost.dribble_power, 0.0f);
+  EXPECT_FALSE(lost.local_planner_config.disable_collision_avoidance);
+  EXPECT_NEAR(lost.position_target_mode.front().target_x, -0.13, 1e-6);
+  EXPECT_EQ(vertexCount(lost), 0u);
+}
+
+TEST_F(LineKickTest, KicksOnlyWhenAlignedAndPushing)
 {
   EXPECT_EQ(runAt(-0.13, 0.04).kick_power, 0.0f);      // 横ずれが残っている
   EXPECT_EQ(runAt(-0.13, 0.0, 1.0).kick_power, 0.0f);  // 向きが合っていない

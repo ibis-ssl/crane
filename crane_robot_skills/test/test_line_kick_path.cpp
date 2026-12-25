@@ -6,7 +6,7 @@
 
 #include <gtest/gtest.h>
 
-#include <crane_robot_skills/around_ball_path.hpp>
+#include <crane_robot_skills/line_kick_path.hpp>
 
 namespace crane::skills
 {

@@ -9,7 +9,6 @@
 
 #include <chrono>
 #include <crane_geometry/vector2d_adapter.hpp>
-#include <crane_robot_skills/around_ball_path.hpp>
 #include <crane_robot_skills/skill_base.hpp>
 #include <memory>
 #include <optional>
@@ -46,9 +45,6 @@ public:
 private:
   void initialize();
 
-  /// @brief ボールの横と後方を通る経路で回り込む（use_path = true のとき）
-  Status goAroundByPath();
-
   void kickWithChip();
 
   void kickStraight();
@@ -58,11 +54,6 @@ private:
 
   /// @brief キック方向の矢印と角度しきい値の扇を描画
   void drawKickDirectionVisualization(const Point & ball_pos, const Vector2 & kick_vec);
-
-  /// @brief 回り込む側（キック方向に対して左が +1）。真正面にいるときに左右が入れ替わるのを防ぐ
-  double around_side_ = 1.0;
-  KickLineFollower line_follower_;
-  std::chrono::steady_clock::time_point last_path_update_{};
 
   /// @brief PIVOT_TURN に入った時刻（タイムアウト検出用）
   std::optional<std::chrono::steady_clock::time_point> pivot_turn_entry_time_;

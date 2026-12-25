@@ -11,6 +11,7 @@
 #include <crane_geometry/geometry_operations.hpp>
 #include <crane_robot_skills/kick.hpp>
 #include <crane_robot_skills/kick_old.hpp>
+#include <crane_robot_skills/line_kick.hpp>
 #include <crane_sessions/kick_bench_session.hpp>
 #include <crane_utils/package.hpp>
 #include <cstdlib>
@@ -103,7 +104,7 @@ auto loadKickBenchConfig(const std::string & path) -> KickBenchConfig
     const auto & node = entry.second;
     KickBenchScenario scenario;
     scenario.skill = node["skill"].as<std::string>();
-    if (scenario.skill != "kick" && scenario.skill != "kick_old") {
+    if (scenario.skill != "kick" && scenario.skill != "kick_old" && scenario.skill != "line_kick") {
       throw std::runtime_error("シナリオ " + name + " の skill が不明です: " + scenario.skill);
     }
     for (const auto & param : node["params"]) {
@@ -184,6 +185,8 @@ auto KickBenchSession::startSkill() -> bool
   const auto id = command_->getMsg().robot_id;
   if (scenario_->skill == "kick") {
     skill_ = std::make_shared<skills::Kick>(id, world_model);
+  } else if (scenario_->skill == "line_kick") {
+    skill_ = std::make_shared<skills::LineKick>(id, world_model);
   } else {
     skill_ = std::make_shared<skills::KickOld>(id, world_model);
   }

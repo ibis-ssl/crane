@@ -92,7 +92,7 @@ protected:
 
 TEST_F(KickBenchSessionTest, NeverKicksEvenWhenSkillWantsTo)
 {
-  for (const std::string skill : {"kick", "kick_old"}) {
+  for (const std::string skill : {"kick", "kick_old", "line_kick"}) {
     for (const std::string params :
          {"{with_dribble: true}", "{use_target_kick_speed: true}",
           "{chip_kick: true, use_target_chip_distance: true}"}) {

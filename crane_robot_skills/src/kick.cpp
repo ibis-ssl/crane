@@ -32,9 +32,6 @@ void Kick::initialize()
   setParameter("around_interval", 0.15f);
   setParameter("go_around_ball", true);
   setParameter("kicked_speed_threshold", 1.5);
-  // ボールの横と後方を通る経路で回り込み、キック線を追って押し込む。
-  // false なら 1 点の目標を毎周期置き直す
-  setParameter("use_path", false);
   setParameter("enable_pivot_turn", false);
   setParameter("pivot_dribble_power", 0.6);
   setParameter("pivot_omega_limit", 3.0);
@@ -61,9 +58,6 @@ void Kick::initialize()
 
   addStateFunction(static_cast<int>(KickState::AROUND_BALL_AND_KICK), [this]() {
     pivot_turn_entry_time_.reset();
-    if (getParameter<bool>("use_path")) {
-      return goAroundByPath();
-    }
 
     Point ball_vel;
     ball_vel << 0, 0;
@@ -240,82 +234,6 @@ void Kick::initialize()
       return std::chrono::duration<double>(elapsed).count() >
              getParameter<double>("pivot_turn_timeout");
     });
-}
-
-auto Kick::goAroundByPath() -> Status
-{
-  constexpr double OBSERVATION_LEAD = 0.132;  // 観測が古いぶん、機体とボールを先へ進める時間 [s]
-  constexpr double BEHIND_SPEED = 0.138;      // 後方の点に着くときの速さ [m/s]
-  constexpr double PUSH_SPEED = 0.213;        // ボールに対する押し込みの速さ [m/s]
-  constexpr double PUSH_DISTANCE = 0.3;  // ボールにこれより近ければ、衝突回避を切って押し込む [m]
-  constexpr double WAIT_SPEED = 0.02;    // 押し込む前に待つ点での、ボールに対する速さ [m/s]
-
-  const auto now = std::chrono::steady_clock::now();
-  const double elapsed = std::chrono::duration<double>(now - last_path_update_).count();
-  last_path_update_ = now;
-  AroundBallPathConfig path_config;
-  if (elapsed > 0.2) {  // 間が空いたら、前の回り込みの続きとみなさない
-    line_follower_.reset();
-    path_config.side_switch = 0.03;
-  }
-
-  const Point ball_pos = world_model()->ball().pos;
-  const Vector2 ball_vel = world_model()->ball().vel;
-  const Vector2 kick_vec = computeKickVec();
-  const Point robot_pos = robot()->pose.pos + robot()->vel.linear * OBSERVATION_LEAD;
-  const Vector2 rel = robot_pos - (ball_pos + ball_vel * OBSERVATION_LEAD);
-
-  std::vector<Point> vertices;
-  double end_speed = BEHIND_SPEED;
-  const auto line = line_follower_.update(
-    rel, robot()->vel.linear - ball_vel, ball_pos, ball_vel, kick_vec, std::min(elapsed, 0.05),
-    KickLineConfig());
-  const bool pushing = line && line->pushing;
-  if (line) {
-    vertices = {line->target};
-    // 経路の終わりの速さは最後の区間の向きにしか効かないので、キック方向の成分だけを足す
-    end_speed = std::max(0.0, ball_vel.dot(kick_vec)) + (pushing ? PUSH_SPEED : WAIT_SPEED);
-  } else {
-    const auto path = planAroundBall(
-      robot_pos, ball_pos + ball_vel * OBSERVATION_LEAD, ball_vel, kick_vec, around_side_,
-      path_config);
-    around_side_ = path.side;
-    vertices = path.vertices;
-  }
-
-  drawKickDirectionVisualization(ball_pos, kick_vec);
-  visualizer->drawDebugLabel(robot()->pose.pos, "Kick::AROUND_BALL");
-
-  command->disableBallAvoidance();
-  // command は使い回されるので、切った衝突回避は明示的に戻す。遠くから線に乗ったときは切らない
-  command->getEditableMsg().local_planner_config.disable_collision_avoidance =
-    pushing && rel.norm() < PUSH_DISTANCE;
-  command->setTargetTheta(getAngle(kick_vec))
-    .setTargetPosition(vertices.front())
-    .setTerminalVelocity(end_speed);
-  // 2 点目は先読み頂点として渡し、角の速度は CM4 の経路追従に決めさせる
-  auto & target = command->getEditableMsg().position_target_mode.front();
-  for (size_t i = 1; i < vertices.size(); ++i) {
-    target.path_vertex_x.push_back(static_cast<float>(vertices[i].x()));
-    target.path_vertex_y.push_back(static_cast<float>(vertices[i].y()));
-  }
-
-  using boost::math::constants::degree;
-  const double threshold = getParameter<double>("angle_threshold_deg") * degree<double>();
-  const bool aligned = std::abs(getAngleDiff(getAngle(kick_vec), robot()->pose.theta)) < threshold;
-  if (!pushing || !aligned) {
-    command->kickStraight(0.0);
-  } else if (getParameter<bool>("chip_kick")) {
-    kickWithChip();
-  } else {
-    kickStraight();
-  }
-  if (getParameter<bool>("with_dribble")) {
-    command->withDribble(getParameter<double>("dribble_power"));
-  } else {
-    command->withDribble((ball_pos - robot()->pose.pos).norm() < 0.3 ? 0.3 : 0.0);
-  }
-  return Status::RUNNING;
 }
 
 auto Kick::kickWithChip() -> void

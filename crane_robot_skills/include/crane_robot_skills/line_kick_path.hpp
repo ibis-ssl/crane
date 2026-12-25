@@ -4,8 +4,8 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
-#ifndef CRANE_ROBOT_SKILLS__AROUND_BALL_PATH_HPP_
-#define CRANE_ROBOT_SKILLS__AROUND_BALL_PATH_HPP_
+#ifndef CRANE_ROBOT_SKILLS__LINE_KICK_PATH_HPP_
+#define CRANE_ROBOT_SKILLS__LINE_KICK_PATH_HPP_
 
 #include <algorithm>
 #include <cmath>
@@ -167,4 +167,4 @@ private:
 };
 }  // namespace crane::skills
 
-#endif  // CRANE_ROBOT_SKILLS__AROUND_BALL_PATH_HPP_
+#endif  // CRANE_ROBOT_SKILLS__LINE_KICK_PATH_HPP_

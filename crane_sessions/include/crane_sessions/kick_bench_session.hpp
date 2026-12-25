@@ -43,7 +43,7 @@ struct KickBenchTrial
 
 struct KickBenchScenario
 {
-  std::string skill;  // "kick" または "kick_old"
+  std::string skill;  // "kick"、"kick_old"、"line_kick" のいずれか
   std::map<std::string, std::variant<double, bool>> params;
   double max_velocity = 0.5;
   double max_acceleration = 3.0;
