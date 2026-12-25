@@ -20,7 +20,8 @@ constexpr double KICK_TOUCH_DISTANCE = 0.09 + 0.0215;  // 触れるときの機�
 
 struct AroundBallPathConfig
 {
-  double side_offset = 0.208;     // ボールの横を通る点の、ボールからの距離 [m]
+  // ボールの横を通る点の、ボールからの距離 [m]。CM4 は角の 0.1 m ほど内側を通るので、その分も空ける
+  double side_offset = 0.25;
   double behind_offset = 0.238;   // キック線に乗る点の、ボールからの距離 [m]
   double clearance = 0.146;       // 直進してよいとみなす、経路とボール中心の最短距離 [m]
   double ahead_clearance = 0.16;  // ボールより前（キック方向側）にいる間の clearance [m]
@@ -103,8 +104,8 @@ struct KickLineConfig
   double push_hold = 1.6;            // 押し込み始めた後は、上の 2 つをこの倍まで許す
   double carrot = 0.162;             // 押し込むとき、機体からこれだけ先の線上の点を目標にする [m]
   double push_distance = 0.08;       // 目標は、触れる位置からこれより先へは進めない [m]
-  double margin = 0.005;             // 押し込む前に待つ位置の、触れる位置からの余裕 [m]
-  double cone = 0.169;               // 横ずれのこの倍だけ、待つ位置をさらに後ろへ下げる
+  double margin = 0.02;              // 押し込む前に待つ位置の、触れる位置からの余裕 [m]
+  double cone = 0.6;                 // 横ずれのこの倍だけ、待つ位置をさらに後ろへ下げる
   double lead = 0.357;               // 動くボールに並走するため、目標を先へ進める時間 [s]
   double integral = 3.47;            // 残った横ずれを打ち消す積分の強さ [1/s]
   double integral_limit = 0.04;      // 積分で動かす目標の上限 [m]
