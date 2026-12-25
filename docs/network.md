@@ -102,7 +102,7 @@ Duck の追跡結果は、`source_name=duck-crane` として公式ログ `.log.g
 どの構成でも、Crane の起動時に `record:=true`（既定）または `record:=false` で切り替えます。
 
 ```bash
-ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph record:=false
+ros2 launch crane_bringup crane.launch.xml sim:=true record:=false
 ```
 
 録画すると、起動したディレクトリの `rosbag2_…/` に `/world_model` などを含む `*.mcap.zstd` ができます。
@@ -129,11 +129,11 @@ Vision は 10006、Crane の受信先はシミュレーションと同じ `224.5
 ```bash
 # シミュレーション（sim-erforce プロファイルで erforce-sim と cm4-sim が起動する）
 ./scripts/docker-dev.sh
-ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph
+ros2 launch crane_bringup crane.launch.xml sim:=true
 
 # 実機
 ./scripts/docker-dev.sh real
-ros2 launch crane_bringup crane.launch.xml sim:=false planner:=visibility_graph
+ros2 launch crane_bringup crane.launch.xml sim:=false
 ```
 
 `cm4-sim` が使う unicast のフィードバックポートは、観測のためでも別プロセスで bind しないでください。配送が片方に偏り、位置制御が効かなくなります。観測は再配信先の multicast で行います（理由は [シミュレーションの注意点](https://github.com/ibis-ssl/specs/blob/main/pc/simulation.md#ポート)）。
@@ -241,7 +241,7 @@ Main は、有効な指令の更新が 100 ms 途絶えると停止を要求し�
 位置制御が効かないときは次も確認します。
 
 1. シミュレーションでは `docker ps` で `cm4-sim` が `Up` か。
-2. `planner:=visibility_graph` を指定しているか（`rvo2` は mode 3 を出す）。
+2. `planner:=rvo2` を指定していないか（`rvo2` は mode 3 を出す）。
 3. `docker compose -f docker/dev/docker-compose.yaml logs cm4-sim` にパケット破棄や設定の拒否（`位置制御の設定パケットを拒否しました: WrongSize` など）が出ていないか。
 
 ## 通信仕様を変更するとき

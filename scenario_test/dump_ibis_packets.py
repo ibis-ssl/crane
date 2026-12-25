@@ -11,7 +11,7 @@
     ros2 launch crane_bringup crane.launch.xml \
         sim:=true packet_type:=ibis planner:=visibility_graph
 
-mode 4 は planner:=visibility_graph のときだけ出る。既定の rvo2 では mode 3 になる。
+mode 4 は planner:=visibility_graph（既定）のときだけ出る。rvo2 では mode 3 になる。
 
 注意: このスクリプトは 12345 を占有する。simulator-cli や cm4_sim が同じポートを
 listen していると取り合いになるので、ダンプ中はそれらを起動しないか、

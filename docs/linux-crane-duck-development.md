@@ -68,7 +68,7 @@ dotnet run --project Tracker/Tracker.RuntimeHost -c Release --no-launch-profile 
 cd ~/ibis_ws
 source /opt/ros/jazzy/setup.bash
 source install/local_setup.bash
-ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph record:=false tracker_source:=port
+ros2 launch crane_bringup crane.launch.xml sim:=true record:=false tracker_source:=port
 ```
 
 別のターミナルで同じ ROS 環境を読み込み、`ros2 topic echo /world_model` を実行します。`delay_checkpoints` の `tracker_udp_received` と `tracker_parsed` が更新されれば、Crane が Duck の追跡結果を受け取っています。フィールドに座標が出るだけでは Vision の代替表示と区別できません。更新されない場合は、Duck の起動ログと `sim` プロファイル、`sim ps` で表示される周辺サービスを先に確認します。
@@ -110,7 +110,7 @@ Tracker__Profiles__default__Publish__Port=11010 \
 cd ~/ibis_ws
 source /opt/ros/jazzy/setup.bash
 source install/local_setup.bash
-ros2 launch crane_bringup crane.launch.xml sim:=false planner:=visibility_graph record:=false tracker_source:=port
+ros2 launch crane_bringup crane.launch.xml sim:=false record:=false tracker_source:=port
 ```
 
 `/world_model` と `/diagnostics_agg` で Vision・Referee・Tracker の受信、機体フィードバックを確認します。受信が揃うまでは走行を始めません。シミュレーションに戻るときは `HALT` で Crane とローカルの Duck を止め、実機 LAN から切り離して手順3を実行します。
