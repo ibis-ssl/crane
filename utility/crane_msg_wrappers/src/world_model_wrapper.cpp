@@ -281,9 +281,15 @@ auto WorldModelWrapper::getLargestGoalAngleRangeFromPoint(
   }
 
   for (auto & obstacle : obstacle_robots) {
-    Point predicted_pos = obstacle->predictFuturePosition(from);
-    double distance = (predicted_pos - from).norm();
     constexpr double MACHINE_RADIUS = 0.1;
+    // 予測は from へまっすぐ寄せる前提なので、着くほど近いロボットでは from に重なり、
+    // 全方向を塞ぐことになってしまう。from の近くまで来るロボットは今の位置で遮りを見る。
+    constexpr double NEAR_DISTANCE = 1.0;
+    Point predicted_pos = obstacle->predictFuturePosition(from);
+    if ((predicted_pos - from).norm() < NEAR_DISTANCE) {
+      predicted_pos = obstacle->pose.pos;
+    }
+    const double distance = (predicted_pos - from).norm();
 
     double center_angle = [&]() {
       if (goal_posts.first.x() < 0.) {
@@ -292,8 +298,8 @@ auto WorldModelWrapper::getLargestGoalAngleRangeFromPoint(
         return getAngle(predicted_pos - from);
       }
     }();
-    double diff_angle =
-      atan(MACHINE_RADIUS / std::sqrt(distance * distance - MACHINE_RADIUS * MACHINE_RADIUS));
+    // from がロボットに重なっているときは、ロボットのいる側の半分を塞ぐ
+    const double diff_angle = std::asin(std::min(1.0, MACHINE_RADIUS / distance));
 
     goal_range.erase(center_angle - diff_angle, center_angle + diff_angle);
   }
