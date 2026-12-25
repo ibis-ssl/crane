@@ -7,7 +7,6 @@
 #include <crane_geometry/ddps.hpp>
 #include <crane_geometry/geometry_operations.hpp>
 #include <crane_msg_wrappers/pass_plan.hpp>
-#include <crane_msg_wrappers/slack_utils.hpp>
 #include <crane_robot_skills/attacker.hpp>
 #include <magic_enum/magic_enum.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -75,10 +74,25 @@ void Attacker::initialize()
         !world_model()->point_checker.isFriendPenaltyArea(world_model()->ball().pos, 0.15)) {
         // GameAnalysisの既存slackデータで敵との競合チェック（追加計算コストなし）
         const auto & ga = world_model()->getMsg().game_analysis;
-        // 敵が誰も間に合わなければ競合しない。敵が間に合い、自分が間に合わなければ諦める。
-        return not isOutpacedBy(
-          reachableSlackOf(ga.our_slack, robot()->id), bestReachableSlack(ga.their_slack),
-          ENEMY_SLACK_RECEIVE_THRESHOLD);
+        // 先に着ける点がないロボットの値は 0 のまま比べる（valid を見ない）。
+        // valid で区別すると RECEIVE と KICK の行き来が増え、ボールへ向かう動きは
+        // 変わらなかった（KICK もボールを追うため）。比べている値は「先に着ける最初の点」
+        // での slack で、ほぼ常に 0 に近い。条件は、比べる値を決め直すときに一緒に直す。
+        double my_min_slack = -100.0;
+        for (const auto & s : ga.our_slack) {
+          if (s.id == robot()->id) {
+            my_min_slack = s.min.slack_time;
+            break;
+          }
+        }
+        double best_enemy_slack = -100.0;
+        for (const auto & s : ga.their_slack) {
+          best_enemy_slack = std::max(best_enemy_slack, static_cast<double>(s.min.slack_time));
+        }
+        if (best_enemy_slack > my_min_slack + ENEMY_SLACK_RECEIVE_THRESHOLD) {
+          return false;
+        }
+        return true;
       } else {
         return false;
       }
