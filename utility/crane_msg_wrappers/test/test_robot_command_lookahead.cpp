@@ -59,6 +59,32 @@ TEST_F(RobotCommandLookaheadTest, StopHereDiscardsOldLookahead)
   command->stopHere();
   expectNoLookahead();
 }
+
+TEST_F(RobotCommandLookaheadTest, BeginCycleKeepsOnlyTargetPose)
+{
+  command->setTargetPosition(Point(1.0, 2.0), 0.05).setTargetTheta(0.5);
+  command->disableAnyAreaAvoidance().disableCollisionAvoidance();
+  command->setMaxVelocity("test", 1.0).setMaxAcceleration("test", 1.0);
+  command->setTerminalVelocity(1.0).setSpeedLimitAtTarget(1.0).setOmegaLimit(0.0);
+  command->setKickStraightTargetSpeed(6.0).withDribble(0.5).stopEmergency();
+  command->addPlanningFactor("test", "1");
+
+  command->beginCycle();
+
+  const auto & msg = command->getMsg();
+  const auto & target = msg.position_target_mode.front();
+  EXPECT_FLOAT_EQ(target.target_x, 1.0f);
+  EXPECT_FLOAT_EQ(target.target_y, 2.0f);
+  EXPECT_FLOAT_EQ(target.position_tolerance, 0.05f);
+  EXPECT_FLOAT_EQ(msg.target_theta, 0.5f);
+  EXPECT_EQ(msg.robot_id, 0);
+  EXPECT_EQ(msg.control_mode, crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE);
+
+  // 残りは新しい指令と同じになる
+  RobotCommandWrapper fresh("test", 0, wm);
+  fresh.setTargetPosition(Point(1.0, 2.0), 0.05).setTargetTheta(0.5);
+  EXPECT_EQ(msg, fresh.getMsg());
+}
 }  // namespace crane
 
 int main(int argc, char ** argv)

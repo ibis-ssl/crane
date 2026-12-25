@@ -38,7 +38,7 @@ Status Goalie::update()
   switch (situation) {
     case crane_msgs::msg::PlaySituation::HALT:
       phase = "HALT, stop here";
-      command->stopHere();
+      command->stopHere().disableGoalAreaAvoidance().disableBallAvoidance();
       break;
     case crane_msgs::msg::PlaySituation::THEIR_PENALTY_PREPARATION:
       [[fallthrough]];

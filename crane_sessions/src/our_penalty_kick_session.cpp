@@ -18,9 +18,9 @@ OurPenaltyKickSession::calculatePositionCommand(const std::vector<RobotIdentifie
     Point target{};
     target << (world_model->getOurGoalCenter().x() + world_model->ball().pos.x()) / 2,
       command->getRobot()->pose.pos.y();
+    command->beginCycle();
     command->setTargetPosition(target);
     command->setMaxVelocity("OurPenaltyKickSession", 0.5);
-    command->enableBallAvoidance();
     robot_commands.push_back(command->getMsg());
   }
   if (kicker) {
