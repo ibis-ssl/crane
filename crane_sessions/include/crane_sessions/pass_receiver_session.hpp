@@ -67,14 +67,15 @@ public:
     const auto & plan = world_model->getMsg().game_analysis.pass_plan;
     if (isUsablePassPlan(plan, *world_model) && plan.receiver_id == robots.front().id) {
       receive_skill->commander()
-        ->lookAtBall()
+        ->beginCycle()
+        .lookAtBall()
         .setDribblerTargetPosition(Point(plan.receive_point.x, plan.receive_point.y))
         .kickStraight(0.0);
       return {SessionBase::Status::RUNNING, {receive_skill->getRobotCommand()}};
     }
 
     // 有効な計画がなければボールを見て待機する。
-    receive_skill->commander()->stopHere().lookAtBall();
+    receive_skill->commander()->beginCycle().stopHere().lookAtBall();
     return {SessionBase::Status::RUNNING, {receive_skill->getRobotCommand()}};
   }
 
