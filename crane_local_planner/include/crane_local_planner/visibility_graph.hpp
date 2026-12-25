@@ -468,9 +468,9 @@ struct CrashAvoidanceConfig
   double safety_margin = 0.3;   ///< speed_limit から引く余裕 [m/s]
   double distance = 1.0;        ///< 制限を効かせ始める中心間距離 [m]
   double decel_distance = 0.5;  ///< 制限が完全に効く中心間距離 [m]
-  /// 経路上の速度をこの値より下げない [m/s]。敵が速く迫ると許す接近速度は 0 になるが、
-  /// 経路上の速度を 0 にすると、横へ抜ける動きまで止まって敵の前に居座ってしまう
-  double min_speed = 0.3;
+  /// 敵へ向かう成分は、敵がどれだけ速く迫っていてもこの値までは許す [m/s]。
+  /// 0 にすると、敵へわずかでも向かう経路の上限がすべて 0 になり、横へ抜ける動きも止まる
+  double min_approach_speed = 0.3;
 };
 
 /**
@@ -490,6 +490,15 @@ struct CrashAvoidanceConfig
   const Point & position, const Vector2 & direction, const Point & enemy_position,
   const Vector2 & enemy_velocity, double max_velocity, const CrashAvoidanceConfig & config)
   -> double;
+
+/**
+ * @brief 点が、動かない障害物（ペナルティエリア・ボール・配置領域・場外）の内側にあるか
+ *
+ * 長さ 0 の経路は見通しの判定では常に通る。目標が現在位置と同じ機体を、
+ * 禁止域の中に留めないために使う。
+ */
+[[nodiscard]] auto isInsideStaticObstacle(
+  const Point & point, const std::vector<Obstacle> & obstacles) -> bool;
 
 /**
  * @brief 目標をフィールド境界の障害物の内側（走れる側）へ丸める
