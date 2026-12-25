@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <crane_physics/intercept.hpp>
 #include <crane_physics/pass_kick.hpp>
 #include <crane_physics/travel_time.hpp>
 #include <limits>
@@ -54,10 +55,12 @@ inline auto straightPassInterceptionSlack(
   const Vector2 direction = (target - origin) / distance;
   const auto slack_at = [&](double along) {
     const Point point = origin + along * direction;
-    const double robot_time =
-      getTravelTimeTrapezoidal(enemy_pos, enemy_vel, point, max_acceleration, max_velocity);
     const double ball_time = rollingTravelTime(along, flight.initial_speed, flight.deceleration);
-    return robot_time - ball_time;
+    // この関数は「敵の到達時間 − ボール到達時間」を返すので、共通の slack の符号を反転する。
+    return -evaluateIntercept(
+              point, ball_time, enemy_pos, enemy_vel,
+              RobotMotionProfile{max_acceleration, max_velocity})
+              .slack();
   };
   const double along_min = std::clamp(range.along_min, 0.0, distance);
   const double along_max =

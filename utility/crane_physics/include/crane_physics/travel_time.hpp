@@ -119,17 +119,18 @@ inline auto getPredictedPosition(
  * @param max_acceleration 最大加速度 [m/s^2]
  * @param max_velocity 最大速度 [m/s]
  * @param circling_radius 迂回オフセットの基準半径 [m]
+ * @param max_deceleration 最大減速度 [m/s^2]（0 以下のときは最大加速度と同じ値を使う）
  * @return 移動時間 [s]
  */
 inline auto getTravelTimeWithApproachPenalty(
   const Point & current_pos, const Vector2 & current_vel, const Point & intercept_point,
   const Vector2 & ball_velocity, const double max_acceleration, const double max_velocity,
-  const double circling_radius = 0.15) -> double
+  const double circling_radius = 0.15, const double max_deceleration = 0.0) -> double
 {
   double ball_speed = ball_velocity.norm();
   if (ball_speed < 1e-3) {
     return getTravelTimeTrapezoidal(
-      current_pos, current_vel, intercept_point, max_acceleration, max_velocity);
+      current_pos, current_vel, intercept_point, max_acceleration, max_velocity, max_deceleration);
   }
 
   Vector2 robot_to_intercept = intercept_point - current_pos;
@@ -143,7 +144,7 @@ inline auto getTravelTimeWithApproachPenalty(
 
   if (alignment <= 0.0) {
     return getTravelTimeTrapezoidal(
-      current_pos, current_vel, intercept_point, max_acceleration, max_velocity);
+      current_pos, current_vel, intercept_point, max_acceleration, max_velocity, max_deceleration);
   }
 
   // ウェイポイント: インターセプト地点から垂直方向 + ボール後方側にオフセット
@@ -159,10 +160,10 @@ inline auto getTravelTimeWithApproachPenalty(
   double v0 = current_vel.dot((waypoint - current_pos).normalized());
 
   BangBangTrajectory1D traj;
-  traj.generate(0.0, total_dist, v0, max_velocity, max_acceleration);
+  traj.generate(0.0, total_dist, v0, max_velocity, max_acceleration, max_deceleration);
 
   double straight_time = getTravelTimeTrapezoidal(
-    current_pos, current_vel, intercept_point, max_acceleration, max_velocity);
+    current_pos, current_vel, intercept_point, max_acceleration, max_velocity, max_deceleration);
   return std::max(traj.getTotalTime(), straight_time);
 }
 

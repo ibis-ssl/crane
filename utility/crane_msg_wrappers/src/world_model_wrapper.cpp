@@ -297,18 +297,19 @@ auto WorldModelWrapper::getBallSlackTime(
     return std::nullopt;
   }
 
-  // 各ロボットの移動時間を計算し、その中で最小のものを選ぶ
-  // 敵の速度ベクトルも考慮して精度向上
+  // 各ロボットの到達時間を見積もり、最も早く着くロボットを選ぶ
+  const RobotMotionProfile profile{config.robot_max_acceleration, config.robot_max_velocity};
+  const InterceptApproach approach{
+    .ball_velocity = ball_velocity, .circling_radius = config.circling_radius};
   auto best_robot = ranges::min(
     robots | ranges::views::transform([&](const auto & robot) {
       return std::make_pair(
-        robot, getTravelTimeWithApproachPenalty(
-                 robot->pose.pos, robot->vel.linear, intercept_point, ball_velocity,
-                 config.robot_max_acceleration, config.robot_max_velocity, config.circling_radius));
+        robot, evaluateIntercept(
+                 intercept_point, time, robot->pose.pos, robot->vel.linear, profile, approach));
     }),
-    ranges::less{}, [](const auto & pair) { return pair.second; });
+    ranges::less{}, [](const auto & pair) { return pair.second.robot_time; });
 
-  double slack_time = time - best_robot.second;
+  double slack_time = best_robot.second.slack();
   if (!std::isfinite(slack_time)) {
     RCLCPP_WARN(
       rclcpp::get_logger("WorldModelWrapper"),
@@ -317,7 +318,11 @@ auto WorldModelWrapper::getBallSlackTime(
   }
 
   return std::make_optional<SlackTimeResult>(
-    {.slack_time = slack_time, .intercept_point = intercept_point, .robot = best_robot.first});
+    {.slack_time = slack_time,
+     .intercept_point = intercept_point,
+     .robot = best_robot.first,
+     .ball_time = best_robot.second.ball_time,
+     .robot_time = best_robot.second.robot_time});
 }
 
 auto WorldModelWrapper::getBallSlackTime(
@@ -376,7 +381,9 @@ auto WorldModelWrapper::getSlackInterceptPointAndSlackTimeArray(
            auto [p_ball, t_ball] = ball_state;
            auto slack = getBallSlackTime(p_ball, t_ball, robots, config);
            if (slack) {
-             slack->slack_time += config.slack_time_offset;
+             // 余裕を足した値を slack_time に入れる。足したぶんは margin に残す。
+             slack->margin = config.slack_time_offset;
+             slack->slack_time += slack->margin;
            }
            return slack;
          }) |
