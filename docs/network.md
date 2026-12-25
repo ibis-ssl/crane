@@ -18,7 +18,7 @@ sudo ./scripts/setup-multicast.sh
 
 [setup-multicast.sh](https://github.com/ibis-ssl/crane/blob/develop/scripts/setup-multicast.sh) は、ループバックのマルチキャスト有効化・経路設定と、物理インターフェースへのSSLマルチキャスト送出の遮断を行います。送信元をインターフェースに束縛するツールがあるため、経路設定だけでは不十分です。
 
-Docker開発・シナリオ・対戦テストの起動スクリプトは隔離を適用し、失敗時は起動を中断します。Composeを直接起動するときも、この前提を満たしてください。
+Docker開発・シナリオ・対戦テストの起動スクリプトは、隔離が設定済みかを root 権限なしで確かめ（`./scripts/setup-multicast.sh --check`）、未設定のときだけ `sudo` で適用します。適用に失敗したら起動を中断します。Composeを直接起動するときも、この前提を満たしてください。
 
 再起動やファイアウォール設定変更後は再確認します。Game Controllerの起動直後だけの `operation not permitted` は遮断による場合がありますが、`Sending UDP datagram failed` や `messageGen unresponsive` が連続する場合は経路・隔離状態を確認して再適用します。シミュレーション中に遮断ルールだけを外さないでください。
 

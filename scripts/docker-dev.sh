@@ -161,7 +161,7 @@ if [[ $COMPOSE_COMMAND == "up" ]] && [[ $MODE == "sim" ]]; then
     echo "     iptablesによる遮断も併用して確実に漏洩を防ぎます)" >&2
     echo "    未設定の項目があれば sudo パスワードの入力が必要です..." >&2
     echo "======================================================================" >&2
-    if sudo "$REPO_ROOT/scripts/setup-multicast.sh"; then
+    if "$REPO_ROOT/scripts/setup-multicast.sh" --check >&2 || sudo "$REPO_ROOT/scripts/setup-multicast.sh"; then
         echo "" >&2
     else
         echo "❌ マルチキャスト隔離設定に失敗したため、ネットワーク保護のため起動を中断します。" >&2
