@@ -811,7 +811,7 @@ auto crashAvoidanceSpeedLimit(
 
   const double enemy_approach = std::max(0.0, -enemy_velocity.dot(enemy_direction));
   const double safe_approach =
-    std::max(0.0, config.speed_limit - enemy_approach - config.safety_margin);
+    std::max(config.min_approach_speed, config.speed_limit - enemy_approach - config.safety_margin);
   const double factor =
     1.0 -
     std::clamp(
@@ -821,7 +821,14 @@ auto crashAvoidanceSpeedLimit(
   if (approach <= max_approach) {
     return max_velocity;
   }
-  return std::min(max_velocity, std::max(config.min_speed, max_approach / approach_ratio));
+  return std::min(max_velocity, max_approach / approach_ratio);
+}
+
+auto isInsideStaticObstacle(const Point & point, const std::vector<Obstacle> & obstacles) -> bool
+{
+  return std::any_of(obstacles.begin(), obstacles.end(), [&point](const Obstacle & obstacle) {
+    return !obstacle.is_dynamic_robot && obstacle.signedDistance(point) < -EDGE_CLEARANCE_EPSILON;
+  });
 }
 
 auto clampInsideFieldBoundary(const Point & point, double half_width, double half_height) -> Point
