@@ -194,6 +194,8 @@ protected:
     // 各スキルが明示的にkick系メソッドを呼ばない限りキックしない不変条件を保証する
     msg.chip_enable = false;
     msg.kick_power = 0.0f;
+    // 終端速度も同じ。前のスキルの値が残ると、次の動作が目標で止まらない
+    msg.local_planner_config.terminal_velocity = 0.0;
   }
 
   void finalizeFrame(Status status)
