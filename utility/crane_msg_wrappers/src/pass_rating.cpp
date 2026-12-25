@@ -5,10 +5,13 @@
 // https://opensource.org/licenses/MIT.
 
 #include <algorithm>
+#include <cmath>
 #include <crane_geometry/geometry_operations.hpp>
 #include <crane_msg_wrappers/pass_rating.hpp>
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
+#include <crane_physics/ball_physics_model.hpp>
 #include <crane_physics/pass_evaluation.hpp>
+#include <crane_physics/pass_kick.hpp>
 #include <range/v3/algorithm/min.hpp>
 #include <range/v3/range/primitives.hpp>
 #include <range/v3/view/filter.hpp>
@@ -32,19 +35,26 @@ auto ratePassCandidate(
     ((target - wm->getTheirGoalCenter()).norm() - (wm->fieldSize().x() * 0.5)) /
     (wm->fieldSize().x() * 0.5);
 
-  // 敵インターセプト評価（キック速度・ball_velocity は PassTargetMetric と同式）
+  // 敵インターセプト評価。初速は距離から決め、転がる間の減速はボールの物理モデルに合わせる
   const double kick_speed = std::clamp(pass_distance, 2.0, 4.0);
+  const double deceleration = wm->ball().getPhysicsModel()->getDeceleration();
   const Segment pass_line{pass_origin, target};
   const Vector2 pass_dir = target - pass_origin;
-  const Vector2 ball_velocity =
-    (pass_distance > 1e-6) ? Vector2(pass_dir / pass_distance * kick_speed) : Vector2::Zero();
+  const Vector2 pass_unit =
+    (pass_distance > 1e-6) ? Vector2(pass_dir / pass_distance) : Vector2::Zero();
 
   auto calc_slack_time = [&](const auto & enemy) -> double {
     const auto closest = getClosestPointAndDistance(enemy->pose.pos, pass_line);
-    const double ball_time = (closest.closest_point - pass_origin).norm() / kick_speed;
+    const double distance = (closest.closest_point - pass_origin).norm();
+    double ball_time = rollingTravelTime(distance, kick_speed, deceleration);
+    if (not std::isfinite(ball_time)) {
+      // ボールがその点より手前で止まる。止まるまでの時間を、敵に与える時間とする
+      ball_time = kick_speed / deceleration;
+    }
+    const Vector2 ball_velocity = pass_unit * arrivalSpeed(distance, kick_speed, deceleration);
 
-    auto slack_result =
-      wm->getBallSlackTime(pass_origin, ball_velocity, ball_time, {enemy}, config.enemy_slack);
+    auto slack_result = wm->getSlackTimeAt(
+      closest.closest_point, ball_velocity, ball_time, {enemy}, config.enemy_slack);
 
     // getBallSlackTime の slack_time = ball_time - robot_time（正なら渡したロボットが
     // ボールに先着＝インターセプト可能）。ここでは敵を渡すため符号を反転し、
