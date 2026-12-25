@@ -48,6 +48,7 @@ limitations under the License.
   <arg name="tracker_max_frame_age_sec" default="0.0" description="トラッカーのフレーム時刻（unix 秒）に対して受信が この秒数 より遅れたフレームを、フレーム全体で棄却する（ER-Force の停止後に届く古い位置の対策）。目安 0.3〜0.5。0.0 で無効。別マシンのトラッカーで時計がずれていると誤棄却するため、同一ホストまたは時刻同期した環境で使う"/>
   <arg name="tracker_resume_gap_sec" default="0.0" description="トラッカーのパケットが直前からこの秒数以上途絶えたら再開とみなし、最初の tracker_resume_hold_frames 個の新規フレームを棄却する。目安 0.5。0.0 で無効"/>
   <arg name="tracker_resume_hold_frames" default="0" description="トラッカーの再開直後に棄却する新規フレーム数（再開の最初のフレームを含む）。目安 3〜5。0 で無効（tracker_resume_gap_sec と両方が有効なときだけ働く）"/>
+  <arg name="virtual_ball" default="false" description="実機試験用。実ボールを使わず、/virtual_ball/state のボールを world model に載せる(kick_bench セッションが送る)。試合では有効にしないこと"/>
   <arg name="tracker_stale_min_speed" default="0.3" description="トラッカー外挿の検知を適用する最小速度 [m/s]。これ以下（停止中）では速度が同一でも外挿とみなさない"/>
   <!-- 経路追従の角の扱い。lateral_acceleration は planner の角の速度制限と、version 3 の設定パケット
        （CM4 の横加速度）の両方へ同じ値を渡す。lookahead_distance は version 3 で CM4 へ送る先読み距離。
@@ -296,6 +297,7 @@ limitations under the License.
     <param name="robot_observation_max_age_sec" value="$(var robot_observation_max_age_sec)"/>
     <param name="robot_odom_fallback_sec" value="$(var robot_odom_fallback_sec)"/>
     <param name="robot_odom_fallback_max_jump_m" value="$(var robot_odom_fallback_max_jump_m)"/>
+    <param name="virtual_ball_enabled" value="$(var virtual_ball)"/>
     <param name="tracker_stale_frames" value="$(var tracker_stale_frames)"/>
     <param name="tracker_stale_gap_sec" value="$(var tracker_stale_gap_sec)"/>
     <param name="tracker_stale_min_speed" value="$(var tracker_stale_min_speed)"/>
@@ -346,7 +348,7 @@ limitations under the License.
   <!-- 圧縮はメッセージ単位（異常終了しても bag を読めるようにするため。終了時にまとめて圧縮する file 方式は途中で落ちると読めない） -->
   <group if="$(var record)">
     <executable
-      cmd="ros2 bag record -s mcap --compression-mode message --compression-format zstd --log-level fatal -o $(var log_dir)/$(eval &quot;__import__('datetime').datetime.now(__import__('zoneinfo').ZoneInfo('Asia/Tokyo')).strftime('%Y-%m-%d/rosbag/rosbag2_%Y_%m_%d-%H_%M_%S')&quot;) --topics /parameter_events /human_annotations /latency_estimation /practice_mode /world_model /control_targets /robot_commands /game_analysis /robot_feedback /referee /play_situation /robot_select_results /game_event /kick_prediction_traces /rosout /aggregated_svgs /diagnostics_agg /ping /visualizer_svgs /position_control_config /sent_robot_commands /cm4_diagnostics /robot_status /tracker_sources"
+      cmd="ros2 bag record -s mcap --compression-mode message --compression-format zstd --log-level fatal -o $(var log_dir)/$(eval &quot;__import__('datetime').datetime.now(__import__('zoneinfo').ZoneInfo('Asia/Tokyo')).strftime('%Y-%m-%d/rosbag/rosbag2_%Y_%m_%d-%H_%M_%S')&quot;) --topics /parameter_events /human_annotations /latency_estimation /practice_mode /world_model /control_targets /robot_commands /game_analysis /robot_feedback /referee /play_situation /robot_select_results /game_event /kick_prediction_traces /rosout /aggregated_svgs /diagnostics_agg /ping /visualizer_svgs /position_control_config /sent_robot_commands /cm4_diagnostics /robot_status /tracker_sources /virtual_ball/state /kick_bench/status"
     />
   </group>
 

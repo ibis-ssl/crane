@@ -41,6 +41,9 @@ if(BUILD_TESTING)
   ament_auto_add_gtest(test_ball_side_hysteresis
     test/test_ball_side_hysteresis.cpp
   )
+  ament_auto_add_gtest(test_robot_command_lookahead
+    test/test_robot_command_lookahead.cpp
+  )
 endif()
 
 ament_auto_package(USE_SCOPED_HEADER_INSTALL_DIR)
