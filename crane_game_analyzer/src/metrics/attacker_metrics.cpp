@@ -7,6 +7,7 @@
 #include "crane_game_analyzer/metrics/attacker_metrics.hpp"
 
 #include <algorithm>
+#include <limits>
 
 namespace crane::metrics
 {
@@ -115,7 +116,31 @@ auto AttackerCandidateMetric::compute(MetricContext & ctx) -> void
   const auto prev_id = attacker_hysteresis_.currentId();
   const double current_score = find_current_score(prev_id.value_or(-1));
   const double time_before_switch = attacker_hysteresis_.timeSinceSwitch();
-  const bool switched = attacker_hysteresis_.shouldSwitch(best_id, best_score, current_score);
+
+  // ボールのそばに着いた攻撃役は、蹴り終えるまで交代させない
+  double current_distance = std::numeric_limits<double>::infinity();
+  double nearest_other = std::numeric_limits<double>::infinity();
+  for (const auto & robot : available_robots) {
+    double & d =
+      static_cast<int>(robot->id) == prev_id.value_or(-1) ? current_distance : nearest_other;
+    d = std::min(d, (robot->pose.pos - ball_pos).norm());
+  }
+  const auto now = ctx.clock->now();
+  if (!canKeepAttackerNearBall(
+        current_distance, nearest_other, ctx.world_model->ball().vel.norm())) {
+    near_ball_since_.reset();
+  } else if (!near_ball_since_) {
+    near_ball_since_ = now;
+  }
+  // 長く蹴れないときは交代を許す
+  constexpr double MAX_KEEP_DURATION = 3.0;  // [s]
+  const bool keep = near_ball_since_ && (now - *near_ball_since_).seconds() < MAX_KEEP_DURATION;
+
+  const bool switched =
+    !keep && attacker_hysteresis_.shouldSwitch(best_id, best_score, current_score);
+  if (switched) {
+    near_ball_since_.reset();
+  }
 
   if (switched) {
     if (prev_id.has_value()) {

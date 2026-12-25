@@ -7,11 +7,30 @@
 #ifndef CRANE_GAME_ANALYZER__METRICS__ATTACKER_METRICS_HPP_
 #define CRANE_GAME_ANALYZER__METRICS__ATTACKER_METRICS_HPP_
 
+#include <optional>
+#include <rclcpp/rclcpp.hpp>
+
 #include "crane_game_analyzer/selection_hysteresis.hpp"
 #include "metric_base.hpp"
 
 namespace crane::metrics
 {
+
+/// @brief 攻撃役がゆっくりしたボールのそばにいて、交代させずに蹴らせるべきか
+///
+/// スコアは二値条件の乗算で跳ねるので、蹴る直前でも交代が起きる。距離だけで判断する
+/// @param distance 攻撃役からボールまで [m]
+/// @param nearest_other ほかの味方のうち最も近い機体からボールまで [m]
+/// @param ball_speed [m/s]
+inline auto canKeepAttackerNearBall(double distance, double nearest_other, double ball_speed)
+  -> bool
+{
+  constexpr double NEAR_DISTANCE = 0.5;   // [m]
+  constexpr double CLOSER_MARGIN = 0.15;  // 味方がこれより近ければ交代を許す [m]
+  constexpr double SLOW_BALL = 1.0;       // [m/s]
+  return distance < NEAR_DISTANCE && distance < nearest_other + CLOSER_MARGIN &&
+         ball_speed < SLOW_BALL;
+}
 
 /**
  * @brief 推奨アタッカーメトリクス
@@ -32,6 +51,9 @@ public:
   auto compute(MetricContext & ctx) -> void override;
 
 private:
+  // 今の攻撃役を交代させずにいる期間の始まり
+  std::optional<rclcpp::Time> near_ball_since_;
+
   // ヒステリシス管理
   SelectionHysteresis<int> attacker_hysteresis_{SelectionHysteresis<int>::Config{
     // 200ms → 500ms → 1.0s。即切替の近道を外した後も、保持時間が切れた直後に

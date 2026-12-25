@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <crane_game_analyzer/metrics/attacker_metrics.hpp>
 #include <crane_game_analyzer/selection_hysteresis.hpp>
 #include <memory>
 
@@ -98,5 +99,15 @@ TEST(SelectionHysteresisTest, SameIdNeverSwitches)
   ASSERT_TRUE(hysteresis.shouldSwitch(1, 1.50, 0.0));
   EXPECT_FALSE(hysteresis.shouldSwitch(1, 99.0, 1.50));
   EXPECT_EQ(hysteresis.currentId(), 1);
+}
+// ボールのそばの攻撃役は、味方が明らかに近いか、ボールが速いときだけ交代を許す
+TEST(KeepAttackerNearBallTest, KeepsUntilClearReasonToSwitch)
+{
+  using metrics::canKeepAttackerNearBall;
+  EXPECT_TRUE(canKeepAttackerNearBall(0.2, 0.3, 0.1));
+  EXPECT_TRUE(canKeepAttackerNearBall(0.3, 0.2, 0.1));
+  EXPECT_FALSE(canKeepAttackerNearBall(0.4, 0.2, 0.1));
+  EXPECT_FALSE(canKeepAttackerNearBall(0.8, 2.0, 0.1));
+  EXPECT_FALSE(canKeepAttackerNearBall(0.2, 0.3, 2.0));
 }
 }  // namespace crane
