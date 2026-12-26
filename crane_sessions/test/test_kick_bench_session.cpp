@@ -6,7 +6,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <crane_sessions/kick_bench_session.hpp>
 #include <crane_utils/package.hpp>
 #include <cstdlib>
@@ -124,6 +126,109 @@ TEST_F(KickBenchSessionTest, ResumesAfterSessionIsRecreated)
   EXPECT_TRUE(runUntil(KickBenchSession::Phase::FINISHED));
   session = std::make_shared<KickBenchSession>(wm, *node);
   EXPECT_EQ(session->phase(), KickBenchSession::Phase::IDLE);
+}
+
+// 実ボールでは、向きの延長が決めた線分を通るときだけ、上限以下の速さで蹴る
+class KickBenchRealBallTest : public KickBenchSessionTest
+{
+protected:
+  void startReal(double kick_deg)
+  {
+    const auto path = std::filesystem::temp_directory_path() / "test_kick_bench_real.yaml";
+    std::ofstream(path)
+      << "robot_id: 8\n"
+         "bounds: {min: [-0.22, -0.72], max: [1.02, 0.72]}\n"
+         "placement_bounds: {min: [-0.3, -0.95], max: [1.34, 0.95]}\n"
+         "kick_exit: {x: 1.145, half_y: 0.6}\n"
+         "trial_sets:\n"
+         "  a:\n"
+         "    - {label: t, ball: [0.3, 0.2], kick_deg: "
+      << kick_deg << ", robot: [" << 0.3 - 0.25 * std::cos(kick_deg * M_PI / 180.0) << ", "
+      << 0.2 - 0.25 * std::sin(kick_deg * M_PI / 180.0)
+      << "], duration_sec: 0.5}\n"
+         "scenarios:\n"
+         "  s: {skill: kick_old, params: {use_target_kick_speed: true, target_kick_speed: 6.0}, "
+         "trials: a, repeat: 1, max_velocity: 1.0, max_acceleration: 3.0, real_ball: true, "
+         "max_kick_speed: 2.0}\n";
+    setenv("CRANE_KICK_BENCH_CONFIG", path.c_str(), 1);
+    node = std::make_shared<rclcpp::Node>("test_kick_bench_real");
+    wm = std::make_shared<WorldModelWrapper>(*node, false);
+    session = std::make_shared<KickBenchSession>(wm, *node);
+    const double theta = kick_deg * M_PI / 180.0;
+    place(0.3 - 0.25 * std::cos(theta), 0.2 - 0.25 * std::sin(theta), theta);
+    select();
+  }
+
+  void select()
+  {
+    auto pub = node->create_publisher<std_msgs::msg::String>("/kick_bench/scenario", 1);
+    for (int i = 0; i < 100 && session->phase() == KickBenchSession::Phase::IDLE; ++i) {
+      pub->publish(std_msgs::msg::String().set__data("s"));
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      rclcpp::spin_some(node);
+    }
+  }
+
+  // FINISHED まで進め、出たキックの速さの最大値を返す
+  auto maxKickSpeed() -> float
+  {
+    float speed = 0.0f;
+    for (int i = 0; i < 400 && session->phase() != KickBenchSession::Phase::FINISHED; ++i) {
+      last = session->calculatePositionCommand({{true, 8}}).second.at(0);
+      EXPECT_EQ(last.kick_power, 0.0f);
+      EXPECT_FALSE(last.chip_enable);
+      if (last.local_planner_config.kick_power_override) {
+        EXPECT_EQ(session->phase(), KickBenchSession::Phase::RUN);
+        speed = std::max(speed, last.local_planner_config.target_kick_ball_speed);
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_EQ(session->phase(), KickBenchSession::Phase::FINISHED);
+    return speed;
+  }
+};
+
+TEST_F(KickBenchRealBallTest, KicksOnlyTowardExitAndBelowLimit)
+{
+  startReal(0.0);
+  EXPECT_FLOAT_EQ(maxKickSpeed(), 2.0f);
+  startReal(180.0);
+  EXPECT_FLOAT_EQ(maxKickSpeed(), 0.0f);
+  startReal(60.0);
+  EXPECT_FLOAT_EQ(maxKickSpeed(), 0.0f);
+}
+
+// 球を見失って止まったら、人が球を置き直しても、launch をやり直すまで動かない。
+// 止まった状態はプロセスに残るので、このテストは実ボールのテストの最後に置く
+TEST_F(KickBenchRealBallTest, StaysStoppedAfterBallIsLost)
+{
+  startReal(0.0);
+  ASSERT_EQ(session->phase(), KickBenchSession::Phase::PLACE);
+  auto msg = wm->getMsg();
+  msg.ball_info.position.x = 2.0;  // 範囲の外
+  wm->update(msg);
+  // 跳ね返って戻るかもしれないので、しばらくはその場で待つ
+  const auto waiting = session->calculatePositionCommand({{true, 8}}).second.at(0);
+  EXPECT_EQ(session->phase(), KickBenchSession::Phase::PLACE);
+  EXPECT_FLOAT_EQ(waiting.position_target_mode.at(0).target_x, 0.05f);
+  EXPECT_EQ(waiting.dribble_power, 0.0f);
+  for (int i = 0; i < 800 && session->phase() == KickBenchSession::Phase::PLACE; ++i) {
+    session->calculatePositionCommand({{true, 8}});
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(session->phase(), KickBenchSession::Phase::FINISHED);
+  startReal(0.0);
+  EXPECT_EQ(session->phase(), KickBenchSession::Phase::FINISHED);
+  EXPECT_FLOAT_EQ(maxKickSpeed(), 0.0f);
+
+  // 止めている間に、planner の回避で動かないこと
+  const auto stopped = session->calculatePositionCommand({{true, 8}}).second.at(0);
+  const auto & config = stopped.local_planner_config;
+  EXPECT_TRUE(config.disable_ball_avoidance);
+  EXPECT_TRUE(config.disable_goal_area_avoidance);
+  EXPECT_TRUE(config.disable_placement_avoidance);
+  EXPECT_TRUE(config.disable_collision_avoidance);
+  EXPECT_TRUE(config.disable_field_boundary);
 }
 
 TEST_F(KickBenchSessionTest, UnknownParameterStopsBeforeRunning)
