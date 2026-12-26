@@ -71,6 +71,7 @@ services:
       - CRANE_RX_POLICY
       - CRANE_RX_ONLY
       - CRANE_RX_REDIRECT
+      - CRANE_RD_VARIANT
     volumes:
       - /tmp:/tmp
       - ../../scenario_test:/scenario_test:ro

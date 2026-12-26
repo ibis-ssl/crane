@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <string>
 #include <crane_geometry/boost_geometry.hpp>
 #include <crane_geometry/geometry_operations.hpp>
 #include <crane_physics/intercept.hpp>
@@ -122,15 +124,28 @@ inline auto planBallTrap(const BallApproachInput & in, const BallApproachConfig 
     // 機体の正面。転がるボールには正対し、止まったボールには今いる側から向き合う
     Vector2 front = resting ? Vector2(plan.contact - in.robot_position) : Vector2(-velocity);
     front = front.norm() > 1e-6 ? Vector2(front.normalized()) : Vector2(1.0, 0.0);
+    Vector2 tmp_shift = Vector2::Zero();
     if (in.redirect_target) {
       const Vector2 out = *in.redirect_target - plan.contact;
       if (out.norm() > 1e-6) {
         front = getNormVec(getRedirectAngle(
           resting ? Vector2(Vector2::Zero()) : velocity, getAngle(out), in.redirect_speed));
+        // TMP比較用: old = 修正前の中間の向き、数値 = 横へずらす量 [m]
+        if (const char * v = std::getenv("CRANE_RD_VARIANT")) {
+          if (std::string(v) == "old") {
+            front = Vector2(Vector2(-velocity).normalized() + out.normalized()).normalized();
+          } else {
+            const Vector2 left(-front.y(), front.x());
+            const double side = Vector2(-velocity).dot(left);
+            // ボールは来た側から反対側へ流れるので、機体を反対側へずらし、口の来た側へ入れる
+            tmp_shift = -left * (side > 0.0 ? 1.0 : -1.0) * std::stod(v) *
+                        std::min(1.0, std::abs(side) / 0.5);
+          }
+        }
       }
     }
     plan.target_theta = getAngle(front);
-    plan.target = plan.contact - front * config.contact_distance;
+    plan.target = plan.contact - front * config.contact_distance + tmp_shift;
     plan.terminal_speed = 0.0;
     const double distance = (plan.target - in.robot_position).norm();
     const bool arrived =
