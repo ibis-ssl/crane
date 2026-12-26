@@ -26,7 +26,7 @@ public:
     // min_slack, max_slack, closest, approach
     // approach は ball_approach.hpp で触れる点・向き・終端速度をまとめて決める。
     // enable_software_bumper と enable_active_receive は使わない
-    setParameter("policy", std::string("closest"));
+    setParameter("policy", std::string("approach"));
     setParameter("enable_active_receive", true);
     setParameter("enable_redirect", false);
     setParameter("redirect_target", Point(0, 0));
