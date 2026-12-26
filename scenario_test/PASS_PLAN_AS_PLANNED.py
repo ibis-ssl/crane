@@ -139,6 +139,7 @@ def test_pass_plan_as_planned(field: Field, pass_plan_log):
         verdicts.append(verdict)
 
         print(f"試行{i}: {verdict}")
+        print(f"  時刻: 自前検出={trial.kick_wall_time} 基準={kick_time}")
         print(
             f"  観測: outcome={trial.outcome} kicker={trial.kicker_id} "
             f"receiver={trial.receiver_id} 接触点=({trial.end_pos[0]:.2f},{trial.end_pos[1]:.2f}) "

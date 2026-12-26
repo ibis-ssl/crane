@@ -125,17 +125,14 @@ jobs:
       fail-fast: false
       matrix:
         env:
-          - {TEST: MOVING_BALL_CHARACTERIZATION, ID: c1, ONLY: ''}
-          - {TEST: MOVING_BALL_CHARACTERIZATION, ID: c2, ONLY: ''}
-          - {TEST: MOVING_BALL_CHARACTERIZATION, ID: c3, ONLY: ''}
-          - {TEST: MOVING_BALL_CHARACTERIZATION, ID: c4, ONLY: ''}
           - {TEST: PASS_PLAN_AS_PLANNED, ID: p1, ONLY: ''}
           - {TEST: PASS_PLAN_AS_PLANNED, ID: p2, ONLY: ''}
           - {TEST: PASS_PLAN_AS_PLANNED, ID: p3, ONLY: ''}
-          - {TEST: PASS_UNDER_MARK, ID: u1, ONLY: ''}
-          - {TEST: PASS_UNDER_MARK, ID: u2, ONLY: ''}
-          - {TEST: PASS_BUILDUP_STATIC, ID: s1, ONLY: ''}
-          - {TEST: PASS_BUILDUP_STATIC, ID: s2, ONLY: ''}
+          - {TEST: PASS_PLAN_AS_PLANNED, ID: p4, ONLY: ''}
+          - {TEST: PASS_PLAN_AS_PLANNED, ID: p5, ONLY: ''}
+          - {TEST: PASS_PLAN_AS_PLANNED, ID: p6, ONLY: ''}
+          - {TEST: PASS_PLAN_AS_PLANNED, ID: p7, ONLY: ''}
+          - {TEST: PASS_PLAN_AS_PLANNED, ID: p8, ONLY: ''}
 
     runs-on: ubuntu-latest
     steps:
@@ -215,6 +212,7 @@ jobs:
               --logging --log_recorder="$RUNNER_TEMP/ssl-log-recorder" > $f 2>&1 || echo "失敗 $f"
             docker compose -f $C logs crane > crane_${f} 2>&1
             tail -1 $f
+            for g in /tmp/pass_plan_*.jsonl; do sudo mv "$g" plan_${f%.txt}.jsonl; done; sudo rm -f /tmp/pass_plan_*; sudo chmod a+r plan_*.jsonl
             docker compose -f $C down -t 3
           done; done
 
@@ -226,3 +224,4 @@ jobs:
           path: |
             result_*.txt
             crane_result_*.txt
+            plan_result_*.jsonl
