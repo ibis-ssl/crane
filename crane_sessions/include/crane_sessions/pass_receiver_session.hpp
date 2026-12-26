@@ -46,7 +46,6 @@ public:
     }
     if (!receive_skill) {
       receive_skill = std::make_shared<skills::Receive>("receiver", robots.front().id, world_model);
-      receive_skill->setParameter("policy", std::string("closest"));
       visualizer->layer = "skill/" + receive_skill->name;
     }
 
@@ -56,7 +55,6 @@ public:
     }();
 
     if (world_model->ball().isMoving(1.0) || our_kick_ongoing) {
-      receive_skill->setParameter("policy", std::string("closest"));
       auto pos = receive_skill->commander()->getRobot()->pose.pos;
       visualizer->drawCircle(pos, 0.25, "cyan", 18);
       visualizer->drawCenteredLabel(pos + Vector2(0.0, 0.32), "RECEIVER RESERVED", "cyan", 90);

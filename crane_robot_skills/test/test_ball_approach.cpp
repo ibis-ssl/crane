@@ -150,15 +150,39 @@ TEST(BallApproachTest, NanBallGivesNoPlan)
   EXPECT_FALSE(planBallTrap(in, {}));
 }
 
-// 蹴り返すときは、来た向きと蹴る向きの中間を向く
-TEST(BallApproachTest, RedirectFacesBetweenBallAndTarget)
+// 蹴り返しでは、横方向に残るボールの速度を足すと、ちょうど狙う向きになる角度を向く
+TEST(BallApproachTest, RedirectSendsBallToTarget)
+{
+  for (const double from_deg : {-60.0, -30.0, 0.0, 30.0, 43.0, 120.0}) {
+    for (const double speed : {0.5, 1.6, 4.0, 6.0}) {
+      constexpr double KICK_SPEED = 3.9;
+      constexpr double OUT_ANGLE = 2.9;  // ±180 度をまたぐ
+      const Vector2 velocity = -getNormVec(OUT_ANGLE + deg2rad(from_deg)) * speed;
+      const double theta = getRedirectAngle(velocity, OUT_ANGLE, KICK_SPEED);
+      const Vector2 front = getNormVec(theta);
+      const Vector2 lateral = velocity - front * velocity.dot(front);
+      EXPECT_NEAR(getAngleDiff(getAngle(front * KICK_SPEED + lateral), OUT_ANGLE), 0.0, 1e-3)
+        << from_deg << " deg, " << speed << " m/s";
+    }
+  }
+}
+
+// 横から来るボールでは、狙う先とボールの来る側の間を向く。止まったボールでは、狙う先を向く
+TEST(BallApproachTest, RedirectFacesBetweenTargetAndBall)
 {
   auto in = makeInput({Point(0.0, 0.0), Vector2(2.0, 0.0)}, Point(2.0, 0.0));
   auto plan = planBallTrap(in, {});
   in.redirect_target = Point(plan->contact.x(), 100.0);
   plan = planBallTrap(in, {});
   ASSERT_TRUE(plan);
-  EXPECT_NEAR(plan->target_theta, deg2rad(135.0), 0.02);
+  EXPECT_GT(plan->target_theta, deg2rad(95.0));
+  EXPECT_LT(plan->target_theta, deg2rad(135.0));
+
+  in = makeInput({Point(0.0, 0.0), Vector2::Zero()}, Point(-1.0, 0.5));
+  in.redirect_target = Point(3.0, 0.0);
+  plan = planBallTrap(in, {});
+  ASSERT_TRUE(plan);
+  EXPECT_NEAR(plan->target_theta, 0.0, 1e-9);
 }
 
 // 仮定した運動の上限どおりに動く機体で毎周期計画し直すと、触れる点が動き回らず、

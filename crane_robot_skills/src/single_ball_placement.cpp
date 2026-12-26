@@ -58,6 +58,7 @@ void SingleBallPlacement::initialize()
     if (not receive) {
       receive = std::make_shared<skills::Receive>(command);
       receive->setParameter("enable_software_bumper", false);
+      // approach はフィールドの外とペナルティエリアで受けない。配置ではそこでも受けるので使わない
       receive->setParameter("policy", std::string("closest"));
       receive->setParameter("enable_active_receive", true);
     }

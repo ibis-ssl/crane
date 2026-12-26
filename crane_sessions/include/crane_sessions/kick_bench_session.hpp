@@ -48,6 +48,10 @@ struct KickBenchScenario
   double max_velocity = 0.5;
   double max_acceleration = 3.0;
   int repeat = 1;
+  // 実ボールを使う。試行の前に、機体が自分で球を ball の位置へ戻す（ドリブラーを使う）
+  bool real_ball = false;
+  // 実ボールのときに指令する、キックの目標の速さの上限 [m/s]。0 なら蹴らない
+  double max_target_kick_speed = 0.0;
   std::vector<KickBenchTrial> trials;
 };
 
@@ -56,19 +60,25 @@ struct KickBenchConfig
   uint8_t robot_id = 0;
   // 機体の中心がこの範囲を出たら試行を中止する。目標もこの内側に制限する
   Box bounds{Point(-1.02, -0.72), Point(1.02, 0.72)};
+  // 実ボールを取りに行ってよい範囲。球か機体がこの外に出たら止まり、launch をやり直すまで動かない
+  Box placement_bounds{Point(-1.02, -0.72), Point(1.02, 0.72)};
+  // 実ボールは、機体の向きの延長がこの線分（x、|y| の上限）を通るときだけ蹴る
+  double kick_exit_x = 0.0;
+  double kick_exit_half_y = 0.0;
   std::map<std::string, KickBenchScenario> scenarios;
 };
 
 // YAML を読む。書式は config/kick_bench.yaml を参照。誤りがあれば例外を投げる
 COMPOSITION_PUBLIC auto loadKickBenchConfig(const std::string & path) -> KickBenchConfig;
 
-// 仮想ボールに対する回り込みを、条件を変えて繰り返す実機試験。
-// ボールは /virtual_ball/state へ送り、world model（launch の virtual_ball:=true）から受け取る。
+// 仮想ボールか実ボールに対する回り込みを、条件を変えて繰り返す実機試験。
+// 仮想ボールは /virtual_ball/state へ送り、
+// world model（launch の virtual_ball:=true）から受け取る。
 // 試行の区切りは /kick_bench/status に JSON で出し、scenario_test/measure_kick_bench.py が読む。
 class KickBenchSession : public SessionBase
 {
 public:
-  enum class Phase { IDLE, MOVE, RUN, REST, FINISHED };
+  enum class Phase { IDLE, PLACE, MOVE, RUN, REST, FINISHED };
 
   COMPOSITION_PUBLIC explicit KickBenchSession(
     WorldModelWrapper::SharedPtr & world_model, rclcpp::Node & node);
@@ -93,6 +103,11 @@ private:
   auto startSkill() -> bool;
   auto runSkill(double now) -> crane_msgs::msg::RobotCommand;
   auto moveToStart() -> crane_msgs::msg::RobotCommand;
+  // 実ボールを試行の位置へ戻す。戻し終えたら MOVE へ進む
+  auto placeBall(double now) -> crane_msgs::msg::RobotCommand;
+  // 実ボールを見失うか、球か機体が範囲の外に出たら理由を返す
+  auto realBallProblem(double now) -> std::string;
+  auto isKickDirectionSafe() const -> bool;
   auto stop() -> crane_msgs::msg::RobotCommand;
   auto finishTrial(const std::string & result, double now) -> void;
   auto publishBall(double now) -> void;
@@ -114,7 +129,10 @@ private:
   Phase phase_ = Phase::IDLE;
   double phase_started_at_ = 0.0;
   std::optional<double> settled_since_;
-  std::optional<double> touched_at_;  // 機体が仮想ボールに最初に触れた時刻
+  std::optional<double> touched_at_;  // 機体がボールに最初に触れた時刻
+  std::optional<double> ball_seen_at_;
+  std::optional<double> ball_gone_at_;  // 球を見失うか、球が範囲の外に出た時刻
+  Point start_position_{0.0, 0.0};      // 今の試行の開始位置
   int consecutive_failures_ = 0;
   int clamped_targets_ = 0;
   double best_heading_error_ = 0.0;
@@ -122,6 +140,8 @@ private:
 
   std::shared_ptr<PositionCommandWrapper> command_;
   std::shared_ptr<skills::SkillInterface> skill_;
+  std::shared_ptr<skills::SkillInterface> placement_;
+  double placement_edge_margin_ = 0.0;
 };
 }  // namespace crane
 #endif  // CRANE_SESSIONS__KICK_BENCH_SESSION_HPP_
