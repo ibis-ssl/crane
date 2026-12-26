@@ -19,7 +19,6 @@ void KickOld::initialize()
   using S = KickOldState;
   auto s = [](S state) { return static_cast<int>(state); };
 
-  command->usePositionMode();
   setParameter("target", Point(0, 0));
   setParameter("kick_power", 0.7f);
   setParameter("use_target_kick_speed", false);
