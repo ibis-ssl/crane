@@ -86,16 +86,8 @@ void KickOld::initialize()
         .build();
 
       // 近距離フェーズ: ロボット相対の move_direction ベクトルで回り込む
-      auto calculateRatio =
-        [](const double distance, const double min_distance, const double max_distance) {
-          return (distance - min_distance) / (max_distance - min_distance);
-        };
-
       using boost::math::constants::degree;
-      double ratio =
-        1.5 +
-        std::clamp(
-          -calculateRatio(robot()->getDistance(world_model()->ball().pos), 0.2, 1.5), -0.5, 0.);
+      constexpr double ratio = 1.7;
 
       double move_direction = getAngle(target - robot()->pose.pos) +
                               (getAngleDiff(
@@ -103,30 +95,29 @@ void KickOld::initialize()
                                 getAngle(target - robot()->pose.pos))) *
                                 ratio;
       Vector2 move_vec = getNormVec(move_direction);
-      double move_vec_gain = [&]() {
-        if (
-          std::abs(getAngleDiff(getAngle(target - ball_pos), robot()->pose.theta)) <
-          2.5 * degree<double>()) {
-          return 0.4;
-        } else {
-          return 0.2;
-        }
-      }();
+      const double position_angle_error =
+        std::abs(getAngleDiff(getAngle(target - ball_pos), getAngle(ball_pos - robot()->pose.pos)));
+      // 回り込みの途中で遠くを狙うと、横へ動いたまま球に着く。向きと位置の両方がそろってから押し込む
+      const double move_vec_gain =
+        std::abs(getAngleDiff(getAngle(target - ball_pos), robot()->pose.theta)) <
+              2.5 * degree<double>() &&
+            position_angle_error < 20. * degree<double>()
+          ? 0.4
+          : 0.25;
 
-      Vector2 ball_away_vec = (robot()->pose.pos - world_model()->ball().pos).normalized();
-      double ball_away_gain = 0.0;
+      // キック方向に対して横の、球との相対速度を打ち消す
+      const Vector2 kick_dir = (target - ball_pos).normalized();
+      const Vector2 relative_vel = robot()->vel.linear - world_model()->ball().vel;
+      const Vector2 lateral_vel = relative_vel - kick_dir * relative_vel.dot(kick_dir);
 
       command->lookAtFrom(target, ball_pos)
         .setDribblerTargetPosition(
-          robot()->pose.pos + move_vec * move_vec_gain + world_model()->ball().vel * 0.5 +
-          ball_away_vec * ball_away_gain)
+          robot()->pose.pos + move_vec * move_vec_gain + world_model()->ball().vel * 0.35 -
+          lateral_vel * 0.05)
         .disableCollisionAvoidance()
         .disableBallAvoidance();
 
-      if (
-        std::abs(
-          getAngleDiff(getAngle(target - ball_pos), getAngle(ball_pos - robot()->pose.pos))) <
-        20. * degree<double>()) {
+      if (position_angle_error < 20. * degree<double>()) {
         if (getParameter<bool>("chip_kick")) {
           kickWithChip();
         } else {
