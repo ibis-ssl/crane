@@ -118,6 +118,17 @@ TEST(BallApproachTest, StoppedBallIsApproachedFromTheRobotSide)
   EXPECT_NEAR(plan->target_theta, M_PI_2, 1e-9);
 }
 
+// ボールが予測からずれて止まっても、古い予測の点に留まらず、今のボールへ寄る
+TEST(BallApproachTest, StaleContactIsNotKeptWhenBallStopsElsewhere)
+{
+  auto in = makeInput({Point(0.56, 0.0), Vector2::Zero()}, Point(0.40, 0.0));
+  in.previous_contact = Point(0.512, 0.0);
+  const auto plan = planBallTrap(in, {});
+  ASSERT_TRUE(plan);
+  EXPECT_NEAR((plan->contact - Point(0.56, 0.0)).norm(), 0.0, 1e-9);
+  EXPECT_NEAR(plan->target.x(), 0.56 - 0.1115, 1e-9);
+}
+
 // 敵に遮られる先と、触れてはいけない場所は選ばない
 TEST(BallApproachTest, BlockedAndForbiddenPointsAreNotChosen)
 {
