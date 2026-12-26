@@ -94,8 +94,8 @@ Status Receive::update()
         ball_speed * getParameter<double>("software_bumper_start_time")) {
         command->setMaxVelocity(
           "ボールから逃げ切らないようにするため、速度の0.5倍に制限", ball_speed * 0.5);
-        // ボール速度方向に速度の0.5倍だけオフセット（1m/sで近づいていたら0.5m）
-        offset += world_model()->ball().vel.normalized() * (world_model()->ball().vel.norm() * 0.5);
+        // ボールが 0.5 秒で進むぶんだけ、進行方向へオフセットする
+        offset += world_model()->ball().getPredictedPosition(0.5) - world_model()->ball().pos;
       }
     }
     if (getParameter<bool>("enable_active_receive")) {

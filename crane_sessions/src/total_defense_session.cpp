@@ -37,7 +37,9 @@ TotalDefenseSession::calculatePositionCommand(const std::vector<RobotIdentifier>
   //
   // calc ball line
   //
-  Segment ball_line(ball.pos, ball.pos + ball.vel.normalized() * 20.f);
+  // 減速して止まる位置までを軌道とする。等速で遠くまで伸ばすと、
+  // ゴールに届かない弱いボールまでシュートとして扱ってしまう。
+  Segment ball_line = ball.getTrajectorySegmentByDistance(20.0);
   {
     // シュート判定
     auto goal_posts = world_model->getOurGoalPosts();

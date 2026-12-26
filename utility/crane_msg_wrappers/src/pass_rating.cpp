@@ -56,7 +56,7 @@ auto ratePassCandidate(
     auto slack_result = wm->getSlackTimeAt(
       closest.closest_point, ball_velocity, ball_time, {enemy}, config.enemy_slack);
 
-    // getBallSlackTime の slack_time = ball_time - robot_time（正なら渡したロボットが
+    // getSlackTimeAt の slack_time = ball_time - robot_time（正なら渡したロボットが
     // ボールに先着＝インターセプト可能）。ここでは敵を渡すため符号を反転し、
     // 「敵がボールに間に合わない安全余裕（robot_time - ball_time）」として扱う。
     return slack_result.has_value() ? -slack_result->slack_time : 1.0;

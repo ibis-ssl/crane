@@ -278,13 +278,6 @@ auto WorldModelWrapper::getLargestGoalAngleRangeFromPoint(
   return {target_angle, getAngleDiff(largest_interval.second, largest_interval.first)};
 }
 
-auto WorldModelWrapper::getBallSlackTime(
-  const Point & ball_origin, const Vector2 & ball_velocity, double time, const RobotList & robots,
-  const SlackTimeConfig & config) -> std::optional<SlackTimeResult>
-{
-  return getSlackTimeAt(ball_origin + ball_velocity * time, ball_velocity, time, robots, config);
-}
-
 auto WorldModelWrapper::getSlackTimeAt(
   const Point & intercept_point, const Vector2 & ball_velocity, double time,
   const RobotList & robots, const SlackTimeConfig & config) -> std::optional<SlackTimeResult>
@@ -298,7 +291,7 @@ auto WorldModelWrapper::getSlackTimeAt(
   if (!std::isfinite(intercept_point.x()) || !std::isfinite(intercept_point.y())) {
     RCLCPP_WARN(
       rclcpp::get_logger("WorldModelWrapper"),
-      "getBallSlackTime: intercept_point is NaN, skipping processing");
+      "getSlackTimeAt: intercept_point is NaN, skipping processing");
     return std::nullopt;
   }
 
@@ -318,7 +311,7 @@ auto WorldModelWrapper::getSlackTimeAt(
   if (!std::isfinite(slack_time)) {
     RCLCPP_WARN(
       rclcpp::get_logger("WorldModelWrapper"),
-      "getBallSlackTime: slack_time is NaN, skipping processing");
+      "getSlackTimeAt: slack_time is NaN, skipping processing");
     return std::nullopt;
   }
 
@@ -328,21 +321,6 @@ auto WorldModelWrapper::getSlackTimeAt(
      .robot = best_robot.first,
      .ball_time = best_robot.second.ball_time,
      .robot_time = best_robot.second.robot_time});
-}
-
-auto WorldModelWrapper::getBallSlackTime(
-  double time, const RobotList & robots, const SlackTimeConfig & config)
-  -> std::optional<SlackTimeResult>
-{
-  return getBallSlackTime(ball_.pos, ball_.vel, time, robots, config);
-}
-
-auto WorldModelWrapper::getBallSlackTime(
-  const Point & intercept_point, double time, const RobotList & robots,
-  const SlackTimeConfig & config) -> std::optional<SlackTimeResult>
-{
-  // ボールの向きを与えないので、回り込みの時間は足さない。
-  return getSlackTimeAt(intercept_point, Vector2::Zero(), time, robots, config);
 }
 
 auto WorldModelWrapper::getBallSequence(double t_horizon, double t_step)
