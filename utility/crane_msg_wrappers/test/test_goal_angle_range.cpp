@@ -65,14 +65,16 @@ TEST_F(GoalAngleRangeTest, EnemyBehindBallDoesNotBlock)
   }
 }
 
-// 正面の近い敵は、今の位置で見える幅だけを塞ぐ
-TEST_F(GoalAngleRangeTest, NearEnemyBlocksItsOwnWidth)
+// 正面の敵は、距離によらず、今の位置で見える幅だけを塞ぐ。
+// 途中で計算の仕方が切り替わると、開口に段差ができる
+TEST_F(GoalAngleRangeTest, EnemyInFrontBlocksItsOwnWidth)
 {
-  for (const double distance : {1.0, 2.0, 2.5, 3.0, 3.5}) {
+  ball = Point(wm->getAttackGoalCenter().x() - 6.0 * side, 0.0);
+  for (const double distance : {1.0, 2.0, 3.0, 4.0, 4.1, 4.2, 5.0}) {
     setEnemies({Point(distance, 0.0)});
     EXPECT_NEAR(
       wm->getLargestAttackGoalAngleRangeFromPoint(ball).angle_width,
-      std::atan(0.9 / 4.0) - std::asin(0.1 / distance), 1e-6)
+      std::atan(0.9 / 6.0) - std::asin(0.1 / distance), 1e-6)
       << "distance=" << distance;
   }
 }
