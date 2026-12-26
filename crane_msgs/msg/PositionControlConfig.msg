@@ -1,6 +1,6 @@
 # CM4 側の位置制御 PID へ crane が送った設定そのもの。
 #
-# フィールドは Orion_CM4 cm4/bridge/config_packet.h の 28 バイトパケットと 1:1 対応する。
+# v2 は specs/common/config_packet.md、v3 は specs/common/motion_control_packets.md を参照。
 # 設定パケットを送るたびに publish するので、bag にはゲイン変更の時刻が残る。
 # 記録する理由と読み方は docs/network.md を参照。
 

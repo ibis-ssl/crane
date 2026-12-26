@@ -8,7 +8,7 @@
 
 `VisibilityGraphPlanner` が相対速度から予測した障害物を可視グラフで回避し、先読み位置指令（`POSITION_TARGET_MODE`）を生成する。実機とシミュレーションで使用する。
 
-実機で位置目標モード（`POSITION_TARGET_MODE` / ワイヤ mode 4）を運用する場合は、ロボット側に位置制御ループを実行する CM4（[Orion_CM4](https://github.com/ibis-ssl/Orion_CM4)）が必要です。詳細は [CM4・cm4-simでの位置制御](network.md#ロボット側の位置制御) を参照してください。Atlas は CM4 の位置制御が無いので、sender が位置指令を速度へ変換します。
+Orion実機で位置目標モード（`POSITION_TARGET_MODE` / ワイヤ mode 4）を運用する場合は、ロボット側に位置制御ループを実行する CM4（[機種ごとの指令経路](https://github.com/ibis-ssl/specs/blob/main/pc/crane_integration.md#機種ごとの指令経路)）が必要です。詳細は [CM4・cm4-simでの位置制御](network.md#ロボット側の位置制御) を参照してください。Atlas は CM4 の位置制御が無いので、sender が位置指令を速度へ変換します。
 
 ## 制約
 

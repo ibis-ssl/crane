@@ -1385,8 +1385,7 @@ private:
    * 位置制御ゲインの遠隔調整（ibis-ssl/crane#1442）
    *
    * ibis_sender は 1 秒ごとに position_control.* を get_parameter() で読み直し、
-   * 28 バイト（v2）の設定パケットとして CM4 へ送る（Orion_CM4
-   * cm4/bridge/config_packet.h、UDP 12350）。位置制御ループ自体は CM4 側で
+   * 28 バイト（v2）の設定パケットとして CM4 へ送る（specs/common/config_packet.md、UDP 12350）。位置制御ループ自体は CM4 側で
    * 閉じているので、ここでパラメータを書き換えることがロボットのゲインを
    * 稼働中に変える唯一の経路になる。ロボットの再起動は要らない。
    */
