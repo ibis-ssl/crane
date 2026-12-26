@@ -48,18 +48,20 @@ STOP_CONTINUE_TIMEOUT = 3
 STOP_RECOVERY_TIMEOUT = 15
 
 # 代行する継続アクションの優先順位（この一覧に無いものは絶対に送らない）。
-# ボール配置を最優先にするのは、場外のまま再開すると NO_PROGRESS_IN_GAME に
-# なるため。ステージ送りを最後にするのは、ボールを戻す前に前後半を進めない
-# ようにするため。
+# ステージ送りを最優先にするのは、GCが通常ステージでこれを出すのが時間切れの後
+# だけだから。後回しにすると、時間切れ後も停止のたびに再開してしまい、前半が
+# 数分延びる。次のキックオフのボールは place_ball_at_designated_position で置く。
+# その次をボール配置にするのは、場外のまま再開すると NO_PROGRESS_IN_GAME に
+# なるため。
 #
 # 許可リスト方式にしているのは、GCが END_GAME のような「押したら試合が終わる」
 # アクションも READY_MANUAL として並べてくるため。「BLOCKEDでない先頭を押す」
 # という一般則にすると試合を即終了させてしまう。
 CONTINUE_ACTION_PRIORITY = (
+    "NEXT_STAGE",
     "BALL_PLACEMENT_START",
     "NEXT_COMMAND",
     "RESUME_FROM_HALT",
-    "NEXT_STAGE",
 )
 # 実行可能とみなす継続アクションの状態（BLOCKED / DISABLED は送っても無駄で、
 # 送る次コマンドが無い状態のNEXT_COMMANDはGCをクラッシュさせることがある）
@@ -72,6 +74,13 @@ ACTIONABLE_STATES = ("READY_AUTO", "READY_MANUAL")
 # END_GAME で POST_GAME へ送れば、監視ループが stage == "POST_GAME" を見て
 # 正常に試合を終えられる。
 STAGES_TO_END_INSTEAD_OF_ADVANCE = ("NORMAL_SECOND_HALF",)
+# GCがボール配置を指示しない再開。人がボールを置く前提で、置かれるまで再開できない
+MANUAL_PLACEMENT_COMMANDS = (
+    "PREPARE_KICKOFF_YELLOW",
+    "PREPARE_KICKOFF_BLUE",
+    "PREPARE_PENALTY_YELLOW",
+    "PREPARE_PENALTY_BLUE",
+)
 # PREPARE_KICKOFF/PENALTY後にNORMAL_STARTを送信するまでの秒数
 PREPARE_RECOVERY_TIMEOUT = 5
 
@@ -96,6 +105,9 @@ class MatchController:
         self.events: list[tuple[float, str]] = []
         self.start_time: float | None = None
         self.match_duration = 0.0
+        # 最後に受信したステージと残り時間 [秒]（試合を最後まで行えたかの判定に使う）
+        self.last_stage = ""
+        self.stage_time_left = 0.0
 
         # ファウル・カード追跡
         self.yellow_cards = {"YELLOW": 0, "BLUE": 0}
@@ -173,22 +185,23 @@ class MatchController:
         if command in ("PREPARE_KICKOFF_YELLOW", "PREPARE_KICKOFF_BLUE"):
             self.teleport_ball_to_center()
         elif command == "PREPARE_PENALTY_YELLOW":
-            # Yellowにペナルティ → Blueがキック → Yellow側ゴール(+x方向)へ
-            # ペナルティスポット: センターから -PENALTY_SPOT_OFFSET = -2.0 m
-            self.teleport_ball_to_position(-PENALTY_SPOT_OFFSET, 0.0)
-        elif command == "PREPARE_PENALTY_BLUE":
-            # Blueにペナルティ → Yellowがキック → Blue側ゴール(-x方向)へ
-            # ペナルティスポット: センターから +PENALTY_SPOT_OFFSET = +2.0 m
+            # Yellowがキック → Blue側ゴール(-x方向)へ。スポットはゴールから 8 m の +2.0 m
             self.teleport_ball_to_position(PENALTY_SPOT_OFFSET, 0.0)
-        elif command in (
-            "BALL_PLACEMENT_YELLOW",
-            "BALL_PLACEMENT_BLUE",
-        ) and referee_msg.HasField("designated_position"):
-            # SSL referee protobufはミリメートル単位、ssl-simulation-protocolはメートル単位
-            self.teleport_ball_to_position(
-                referee_msg.designated_position.x / 1000.0,
-                referee_msg.designated_position.y / 1000.0,
-            )
+        elif command == "PREPARE_PENALTY_BLUE":
+            # Blueがキック → Yellow側ゴール(+x方向)へ。スポットはゴールから 8 m の -2.0 m
+            self.teleport_ball_to_position(-PENALTY_SPOT_OFFSET, 0.0)
+        elif command in ("BALL_PLACEMENT_YELLOW", "BALL_PLACEMENT_BLUE"):
+            self.place_ball_at_designated_position(referee_msg)
+
+    def place_ball_at_designated_position(self, referee_msg) -> None:
+        """GCが指定する再開位置へボールを置く（指定が無ければ何もしない）"""
+        if not referee_msg.HasField("designated_position"):
+            return
+        # SSL referee protobufはミリメートル単位、ssl-simulation-protocolはメートル単位
+        self.teleport_ball_to_position(
+            referee_msg.designated_position.x / 1000.0,
+            referee_msg.designated_position.y / 1000.0,
+        )
 
     def _extract_event_team(self, ev) -> str | None:
         """ゲームイベントからチーム名を抽出する"""
@@ -339,7 +352,7 @@ class MatchController:
             return []
         return actions
 
-    def send_available_continue_action(self, stage: str | None = None) -> bool:
+    def send_available_continue_action(self, stage: str, referee_msg) -> bool:
         """GCが提示している継続アクションを代行実行する。
 
         GCエンジンが autoContinue で自動実行するのは ContinueActions[0] が
@@ -348,6 +361,9 @@ class MatchController:
         が先頭に入ると、その後ろに BALL_PLACEMENT_START(READY_AUTO) が
         並んでいても自動実行は止まる。オペレータが居ないCIではここで代わりに
         押してやる必要がある。
+
+        代行できるものが無く NEXT_COMMAND が BLOCKED のときは、配置の成功後に
+        ボールが場外へ転がった場合などなので、ボールを再開位置へ置き直す。
         """
         priority = CONTINUE_ACTION_PRIORITY
         if stage in STAGES_TO_END_INSTEAD_OF_ADVANCE:
@@ -360,6 +376,9 @@ class MatchController:
             for a in actions
             if a.get("state") in ACTIONABLE_STATES and a.get("type")
         }
+        # END_GAME は10点差などでも提示される。規定時間を戦うため、時間切れまで送らない
+        if referee_msg.stage_time_left >= 0:
+            usable.pop("END_GAME", None)
         for type_name in priority:
             action = usable.get(type_name)
             if action is None:
@@ -378,8 +397,16 @@ class MatchController:
                 return False
             return True
         if actions:
-            offered = ", ".join(f"{a.get('type')}({a.get('state')})" for a in actions)
+            offered = ", ".join(
+                f"{a.get('type')}({': '.join([a.get('state', '?'), *a.get('continuationIssues', [])])})"
+                for a in actions
+            )
             print(f"  実行可能な継続アクションなし: {offered}")
+        if any(
+            a.get("type") == "NEXT_COMMAND" and a.get("state") == "BLOCKED"
+            for a in actions
+        ):
+            self.place_ball_at_designated_position(referee_msg)
         return False
 
     def get_current_command(self) -> str | None:
@@ -462,6 +489,7 @@ class MatchController:
         prev_blue_score = 0
         last_event_count = 0
         last_command = ""
+        last_manual_placement = ""
 
         try:
             while True:
@@ -502,6 +530,8 @@ class MatchController:
 
                     stage = referee_pb2.Referee.Stage.Name(referee_msg.stage)
                     command = referee_pb2.Referee.Command.Name(referee_msg.command)
+                    self.last_stage = stage
+                    self.stage_time_left = referee_msg.stage_time_left / 1e6
 
                     # 新規イベントのみ処理（game_eventsは累積リスト）
                     event_count = len(referee_msg.game_events)
@@ -540,6 +570,18 @@ class MatchController:
                         stop_since = None
                         last_command = command
 
+                    # キックオフ・ペナルティ前のSTOPに入ったら、人の代わりにボールを置く
+                    manual_placement = ""
+                    if command == "STOP" and referee_msg.HasField("next_command"):
+                        next_command = referee_pb2.Referee.Command.Name(
+                            referee_msg.next_command
+                        )
+                        if next_command in MANUAL_PLACEMENT_COMMANDS:
+                            manual_placement = next_command
+                    if manual_placement and manual_placement != last_manual_placement:
+                        self.place_ball_at_designated_position(referee_msg)
+                    last_manual_placement = manual_placement
+
                     # STOP/HALT 状態の処理
                     if command == "HALT":
                         # ゴール後のHALTは NEXT_COMMAND でキックオフへ進むが、
@@ -551,7 +593,7 @@ class MatchController:
                         if stop_since is None:
                             stop_since = current_time
                         elif current_time - stop_since > HALT_RECOVERY_TIMEOUT:
-                            self.send_available_continue_action(stage)
+                            self.send_available_continue_action(stage, referee_msg)
                             stop_since = None
                     elif command == "STOP":
                         if stop_since is None:
@@ -587,13 +629,8 @@ class MatchController:
                             stop_since = None
                         elif current_time - last_continue_try > STOP_CONTINUE_TIMEOUT:
                             last_continue_try = current_time
-                            self.send_available_continue_action(stage)
-                    elif command in (
-                        "PREPARE_KICKOFF_YELLOW",
-                        "PREPARE_KICKOFF_BLUE",
-                        "PREPARE_PENALTY_YELLOW",
-                        "PREPARE_PENALTY_BLUE",
-                    ):
+                            self.send_available_continue_action(stage, referee_msg)
+                    elif command in MANUAL_PLACEMENT_COMMANDS:
                         if stop_since is None:
                             stop_since = current_time
                         elif current_time - stop_since > PREPARE_RECOVERY_TIMEOUT:
@@ -647,6 +684,10 @@ class MatchController:
             result_str = "TIGERs WIN"
         else:
             result_str = "DRAW"
+        if self.last_stage == "POST_GAME":
+            completion = "完了"
+        else:
+            completion = f"未完了（{self.last_stage or '審判メッセージなし'}、残り{self.stage_time_left:.0f}秒）"
 
         try:
             with open(f"/app/results/{filename}", "w", encoding="utf-8") as f:
@@ -656,6 +697,7 @@ class MatchController:
                     f"最終スコア: {self.yellow_name} {self.yellow_score} - {self.blue_score} {self.blue_name}\n\n"
                 )
                 f.write(f"結果: {result_str}\n")
+                f.write(f"試合の完了: {completion}\n")
                 f.write(f"イベント数: {len(self.events)}\n")
 
                 if self.events:
@@ -697,6 +739,7 @@ class MatchController:
 
             print(f"✓ 試合結果を保存: {filename}")
             print(f"  結果: {result_str}")
+            print(f"  試合の完了: {completion}")
         except Exception as e:  # noqa: BLE001
             print(f"✗ 結果保存エラー: {e}", file=sys.stderr)
 
@@ -721,7 +764,7 @@ class MatchController:
             return 1
 
         # 試合監視
-        max_duration = int(os.environ.get("MATCH_MAX_DURATION", "840"))
+        max_duration = int(os.environ.get("MATCH_MAX_DURATION", "1500"))
         if not self.monitor_match(max_duration=max_duration):
             return 1
 

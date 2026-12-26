@@ -155,5 +155,5 @@ services:
     working_dir: /app
     environment:
       PYTHONUNBUFFERED: "1"
-      MATCH_MAX_DURATION: ${MATCH_MAX_DURATION:-840}
+      MATCH_MAX_DURATION: ${MATCH_MAX_DURATION:-1500}
     restart: "no"
