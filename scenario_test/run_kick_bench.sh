@@ -6,7 +6,8 @@
 #
 # - シナリオは crane_sessions/config/kick_bench.yaml（CRANE_KICK_BENCH_CONFIG で差し替え可）。
 # - 全試行が終わるか上限秒数を過ぎたら、自分が起動した launch だけを止める。
-# - 実ボールは使わない。フィールドに実ボールとほかの機体がないことを確かめてから実行すること。
+# - 既定は仮想ボール。フィールドに実ボールとほかの機体がないことを確かめてから実行すること。
+# - 実ボールのシナリオ（real_*）は、最後の引数に virtual_ball:=false を付ける。球を蹴るので、球の飛ぶ先にも人がいないこと。
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
