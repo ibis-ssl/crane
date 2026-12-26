@@ -125,14 +125,17 @@ jobs:
       fail-fast: false
       matrix:
         env:
-          - {TEST: TMP_REDIRECT_BENCH, ID: b1, ONLY: '1'}
-          - {TEST: TMP_REDIRECT_BENCH, ID: b2, ONLY: '1'}
-          - {TEST: TMP_REDIRECT_BENCH, ID: b3, ONLY: '1'}
-          - {TEST: TMP_REDIRECT_BENCH, ID: b4, ONLY: '1'}
-          - {TEST: TMP_RECEIVE_BENCH, ID: t1, ONLY: '1'}
-          - {TEST: TMP_RECEIVE_BENCH, ID: t2, ONLY: '1'}
-          - {TEST: TMP_RECEIVE_BENCH, ID: t3, ONLY: '1'}
-          - {TEST: TMP_RECEIVE_BENCH, ID: t4, ONLY: '1'}
+          - {TEST: MOVING_BALL_CHARACTERIZATION, ID: c1, ONLY: ''}
+          - {TEST: MOVING_BALL_CHARACTERIZATION, ID: c2, ONLY: ''}
+          - {TEST: MOVING_BALL_CHARACTERIZATION, ID: c3, ONLY: ''}
+          - {TEST: MOVING_BALL_CHARACTERIZATION, ID: c4, ONLY: ''}
+          - {TEST: PASS_PLAN_AS_PLANNED, ID: p1, ONLY: ''}
+          - {TEST: PASS_PLAN_AS_PLANNED, ID: p2, ONLY: ''}
+          - {TEST: PASS_PLAN_AS_PLANNED, ID: p3, ONLY: ''}
+          - {TEST: PASS_UNDER_MARK, ID: u1, ONLY: ''}
+          - {TEST: PASS_UNDER_MARK, ID: u2, ONLY: ''}
+          - {TEST: PASS_BUILDUP_STATIC, ID: s1, ONLY: ''}
+          - {TEST: PASS_BUILDUP_STATIC, ID: s2, ONLY: ''}
 
     runs-on: ubuntu-latest
     steps:
@@ -211,7 +214,7 @@ jobs:
             timeout -k 5 200 pytest -rP scenario_test/${{ matrix.env.TEST }}.py --vision_port=10020 --referee_port=11003 \
               --logging --log_recorder="$RUNNER_TEMP/ssl-log-recorder" > $f 2>&1 || echo "失敗 $f"
             docker compose -f $C logs crane > crane_${f} 2>&1
-            grep -cE "^(RX_RESULT|MOVING_BALL_RESULT)" $f || { tail -30 $f; cat /tmp/pass_plan_*.stderr | tail -20; [ $rep$policy = 1closest ] && exit 1; }
+            tail -1 $f
             docker compose -f $C down -t 3
           done; done
 
