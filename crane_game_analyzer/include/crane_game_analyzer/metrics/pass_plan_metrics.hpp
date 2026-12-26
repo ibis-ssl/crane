@@ -131,8 +131,10 @@ private:
   // 評価パラメータ
   ReceiveFeasibilityParams feasibility_{};
   SlackTimeConfig enemy_slack_config_{
-    .robot_max_acceleration = 3.0,  // 敵は自チームより高め（安全マージン）
-    .robot_max_velocity = 5.5,      // 敵は自チームより高め（安全マージン）
+    .robot_max_acceleration =
+      motion_profiles::ENEMY_INTERCEPT.max_acceleration,  // 敵は自チームより高め（安全マージン）
+    .robot_max_velocity =
+      motion_profiles::ENEMY_INTERCEPT.max_velocity,  // 敵は自チームより高め（安全マージン）
   };
   double slack_scale_ = 1.0;
   double min_pass_score_ = 0.5;

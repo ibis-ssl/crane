@@ -146,8 +146,9 @@ GameAnalyzerComponent::GameAnalyzerComponent(const rclcpp::NodeOptions & options
   // 敵の迎撃モデル（3.0/5.5・マージンなし）より不利な扱いになっていた。
   // 実測（パス距離 3.0m・飛行 1.49s）では受け手の到達半径 1.05m に対し敵 1.65m。
   // 揃えると受け手 1.76m となり、ようやく敵と同等以上になる。
-  declare_parameter("pass_plan.receiver_max_acceleration", 5.0);
-  declare_parameter("pass_plan.receiver_max_velocity", 5.0);
+  declare_parameter(
+    "pass_plan.receiver_max_acceleration", motion_profiles::PASS_RECEIVER.max_acceleration);
+  declare_parameter("pass_plan.receiver_max_velocity", motion_profiles::PASS_RECEIVER.max_velocity);
   // 受領点での到達速度。詳細な実測値は ReceiveFeasibilityParams のコメント参照。
   // 減速度が実測 0.36 m/s^2 と小さいため、1.5 では受領点通過後 3.1m 転がる。
   declare_parameter("pass_plan.desired_arrival_speed", 1.0);
