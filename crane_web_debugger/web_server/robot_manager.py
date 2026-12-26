@@ -6,10 +6,7 @@
 
 """Robot Manager: Raspberry Pi 上のロボットプロセスを操作するプロキシ。
 
-もとは Orion_CM4 の host/robot-manager/server.py として別サービス・別イメージで
-動いていた。テーマ（m3e-theme.css）を丸ごとコピーして持っていたためドリフトの
-温床になっていたので、crane_web_debugger (8090) に内包する。Orion 側には
-Pi 側 API の契約文書だけを残す。
+crane_web_debuggerの管理画面からOrionの制御APIを呼び出す。AtlasのSPI中継は対象外。
 
 Pi 側の契約（この 3 つだけに依存する）:
     GET  http://<ROBOT_IP_BASE><ROBOT_IP_OFFSET + id>:<ROBOT_PORT>/status

@@ -138,7 +138,12 @@ void Attacker::initialize()
 
   addStateFunction(static_cast<int>(AttackerState::RECEIVE), [this]() -> Status {
     if (std::getenv("CRANE_RX_ONLY")) {  // TMP比較用。パスの受け手と同じ、Receive の既定の設定で受ける
-      receive_skill.setParameter("enable_redirect", false);
+      const bool redirect = std::getenv("CRANE_RX_REDIRECT") != nullptr;
+      receive_skill.setParameter("enable_redirect", redirect);
+      if (redirect) {  // 本来の RECEIVE::REDIRECT と同じ設定。狙いだけゴール中央に固定する
+        receive_skill.setParameter("redirect_target", world_model()->getAttackGoalCenter());
+        receive_skill.setParameter("redirect_kick_power", 0.4);
+      }
       return receive_skill.run();
     }
     auto redirect_target = [&]() -> Point {

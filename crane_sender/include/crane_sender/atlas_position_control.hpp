@@ -10,11 +10,9 @@
 // Atlas（4WS）には CM4 の位置制御（mode 4 → mode 3）が無いので、visibility_graph の位置指令を
 // sender 側で極座標速度に変換する。ROS に依存しないので単体でテストできる。
 //
-// 出典（Orion_CM4 と同じ計算を、Atlas 向けに sender へ移植している）:
-//   - 制御則: Orion_CM4 doc/position_control.md「制御則」（cm4/control/position_controller.cpp）
+// 指令の経路は specs/pc/crane_integration.md、設定は specs/common/config_packet.md を参照。
 //       v = kp·e + ff、|v| <= min(linear_velocity_limit, sqrt(|ff|² + 2·deceleration·|e|))
-//   - 経路追従: Orion_CM4 cm4/control/path_follower.cpp と、specs
-//     common/motion_control_packets.md「経路追従」（手順 1〜5、区間の選択、停止点）。
+//   - 経路追従: specs/common/motion_control_packets.md「経路追従」（手順 1〜5、区間の選択、停止点）。
 //     use_path = false にすると基本指令（サブゴール＋終端速度）だけを使う。
 //
 // CM4 の path_follower との違い（意図的）:
