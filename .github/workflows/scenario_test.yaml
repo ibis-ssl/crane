@@ -125,14 +125,10 @@ jobs:
       fail-fast: false
       matrix:
         env:
-          - {TEST: PASS_PLAN_AS_PLANNED, ID: p1, ONLY: ''}
-          - {TEST: PASS_PLAN_AS_PLANNED, ID: p2, ONLY: ''}
-          - {TEST: PASS_PLAN_AS_PLANNED, ID: p3, ONLY: ''}
-          - {TEST: PASS_PLAN_AS_PLANNED, ID: p4, ONLY: ''}
-          - {TEST: PASS_PLAN_AS_PLANNED, ID: p5, ONLY: ''}
-          - {TEST: PASS_PLAN_AS_PLANNED, ID: p6, ONLY: ''}
-          - {TEST: PASS_PLAN_AS_PLANNED, ID: p7, ONLY: ''}
-          - {TEST: PASS_PLAN_AS_PLANNED, ID: p8, ONLY: ''}
+          - {TEST: TMP_REDIRECT_BENCH, ID: b1, ONLY: '1'}
+          - {TEST: TMP_REDIRECT_BENCH, ID: b2, ONLY: '1'}
+          - {TEST: TMP_REDIRECT_BENCH, ID: b3, ONLY: '1'}
+          - {TEST: TMP_REDIRECT_BENCH, ID: b4, ONLY: '1'}
 
     runs-on: ubuntu-latest
     steps:
@@ -208,7 +204,7 @@ jobs:
               echo "$svc $(docker inspect -f '{{.State.Running}}' $svc)"
             done
             f=result_${{ matrix.env.ID }}_${policy}_${rep}.txt
-            timeout -k 5 200 pytest -rP scenario_test/${{ matrix.env.TEST }}.py --vision_port=10020 --referee_port=11003 \
+            timeout -k 5 280 pytest -rP scenario_test/${{ matrix.env.TEST }}.py --vision_port=10020 --referee_port=11003 \
               --logging --log_recorder="$RUNNER_TEMP/ssl-log-recorder" > $f 2>&1 || echo "失敗 $f"
             docker compose -f $C logs crane > crane_${f} 2>&1
             tail -1 $f

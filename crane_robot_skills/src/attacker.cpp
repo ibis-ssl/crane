@@ -141,7 +141,6 @@ void Attacker::initialize()
       receive_skill.setParameter("enable_redirect", redirect);
       if (redirect) {  // 本来の RECEIVE::REDIRECT と同じ設定。狙いだけゴール中央に固定する
         receive_skill.setParameter("redirect_target", world_model()->getAttackGoalCenter());
-        receive_skill.setParameter("redirect_kick_power", 0.4);
       }
       return receive_skill.run();
     }
