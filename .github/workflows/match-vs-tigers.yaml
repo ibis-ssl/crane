@@ -174,7 +174,14 @@ jobs:
           chmod 777 docker/match-vs-tigers/ssl-logs
           mkdir -p docker/match-vs-tigers/crane-rosbag
           chmod 777 docker/match-vs-tigers/crane-rosbag
-          docker compose -f docker/match-vs-tigers/docker-compose.yaml up -d
+          # レジストリの一時的なエラー (502 など) で対戦が失敗しないよう再試行する
+          for i in 1 2 3; do
+            docker compose -f docker/match-vs-tigers/docker-compose.yaml up -d && exit 0
+            echo "::warning::起動に失敗しました ($i/3 回目)"
+            docker compose -f docker/match-vs-tigers/docker-compose.yaml down || true
+            [ "$i" = 3 ] || sleep 10
+          done
+          exit 1
         env:
           CRANE_TAG: ${{ env.CRANE_TAG }}
           HALF_DURATION: ${{ env.HALF_DURATION }}

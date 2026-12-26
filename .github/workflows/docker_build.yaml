@@ -21,11 +21,6 @@ jobs:
     name: build Docker targets
     runs-on: ubuntu-latest
     steps:
-      - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: false
-
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -120,6 +115,10 @@ jobs:
             type=registry,ref=ghcr.io/${{ github.repository }}:scenario-develop
             type=gha,scope=scenario-develop
           cache-to: type=gha,mode=min,scope=scenario-develop
+
+      - name: Show disk usage
+        if: always()
+        run: df -h /
 
   match_vs_tigers:
     name: TIGERs対戦
