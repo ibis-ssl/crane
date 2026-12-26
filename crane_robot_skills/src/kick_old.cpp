@@ -4,6 +4,7 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
+#include <algorithm>
 #include <crane_robot_skills/kick_old.hpp>
 #include <magic_enum/magic_enum.hpp>
 
@@ -162,7 +163,17 @@ auto KickOld::kickWithChip() -> void
 auto KickOld::kickStraight() -> void
 {
   if (getParameter<bool>("use_target_kick_speed")) {
-    command->setKickStraightTargetSpeed(getParameter<double>("target_kick_speed"));
+    // 蹴った後の球速は、蹴る前の球速にキックの速さが足されたものになる。
+    // 前進して球を押しながら蹴ると、審判の上限（6.5 m/s）を超えるので、前進の分だけ弱める
+    constexpr double MAX_BALL_SPEED = 6.2;
+    constexpr double MIN_KICK_SPEED = 2.0;
+    const Vector2 forward_dir = getNormVec(robot()->pose.theta);
+    const double forward_speed = std::max(
+      {0.0, robot()->vel.linear.dot(forward_dir), world_model()->ball().vel.dot(forward_dir)});
+    command->setKickStraightTargetSpeed(
+      std::min(
+        getParameter<double>("target_kick_speed"),
+        std::max(MIN_KICK_SPEED, MAX_BALL_SPEED - forward_speed)));
   } else {
     command->kickStraight(getParameter<double>("kick_power"));
   }

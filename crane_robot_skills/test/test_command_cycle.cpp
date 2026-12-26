@@ -118,6 +118,28 @@ TEST_F(CommandCycleTest, KickOldRestoresAvoidanceAndKickWhenBallGoesFar)
   EXPECT_FALSE(far.disable_ball_avoidance);
   EXPECT_FALSE(far.kick_power_override);
 }
+
+TEST_F(CommandCycleTest, KickOldWeakensKickWhenBallIsPushedForward)
+{
+  skills::KickOld skill(0, wm);
+  skill.setParameter("target", Point(5.0, 0.0));
+  skill.setParameter("use_target_kick_speed", true);
+  skill.setParameter("target_kick_speed", 6.0);
+  const auto kickSpeed = [&](double robot_vx, double ball_vx) {
+    auto & robot = msg.robot_info_ours.front();
+    robot.pose.x = -0.1;
+    robot.pose.theta = 0.0;
+    robot.velocity.x = robot_vx;
+    msg.ball_info.velocity.x = ball_vx;
+    wm->update(msg);
+    skill.run();
+    return skill.getRobotCommand().local_planner_config.target_kick_ball_speed;
+  };
+  EXPECT_NEAR(kickSpeed(0.0, 0.0), 6.0, 1e-3);
+  EXPECT_NEAR(kickSpeed(1.2, 0.0), 5.0, 1e-3);
+  EXPECT_NEAR(kickSpeed(0.5, 1.2), 5.0, 1e-3);
+  EXPECT_NEAR(kickSpeed(-1.0, 0.0), 6.0, 1e-3);
+}
 }  // namespace crane
 
 auto main(int argc, char ** argv) -> int
