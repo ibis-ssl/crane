@@ -163,7 +163,9 @@ jobs:
           HALF_MINUTES=$(( DURATION_MINUTES / 2 ))
           HALF_SECONDS=$(( (DURATION_MINUTES % 2) * 30 ))
           echo "HALF_DURATION=${HALF_MINUTES}m${HALF_SECONDS}s" >> $GITHUB_ENV
-          echo "MATCH_MAX_DURATION=$(( DURATION_MINUTES * 60 * 14 / 10 ))" >> $GITHUB_ENV
+          # 試合は POST_GAME で終わる。これは進行が止まったときの上限（実時間）。
+          # 試合の時計は停止中とボール配置中に進まないので、公称より長くかかる。
+          echo "MATCH_MAX_DURATION=$(( DURATION_MINUTES * 60 * 25 / 10 ))" >> $GITHUB_ENV
           echo "試合時間: ${DURATION_MINUTES}分（前半/後半: ${HALF_MINUTES}m${HALF_SECONDS}s）"
 
       - name: Start Docker Compose services
@@ -179,11 +181,16 @@ jobs:
           MATCH_MAX_DURATION: ${{ env.MATCH_MAX_DURATION }}
 
       - name: Wait for match to complete
-        timeout-minutes: 30
         run: |
           echo "試合の完了を待機中（最大 ${{ inputs.match_duration || 5 }} 分試合）..."
           # match-controllerコンテナが終了するまで待機
+          # （結果の保存より先に打ち切らないよう、試合の上限に起動と保存の余裕を足す）
+          LIMIT=$(( MATCH_MAX_DURATION + 300 ))
           while docker ps | grep -q match_controller; do
+            if [ "$SECONDS" -gt "$LIMIT" ]; then
+              echo "::error::match-controller が ${LIMIT} 秒以内に終了しませんでした"
+              exit 1
+            fi
             sleep 5
           done
           echo "試合が完了しました"
@@ -273,7 +280,9 @@ jobs:
       - name: Show match result
         if: env.RESULT_EXISTS == 'true'
         run: |
-          if grep -q "TIGERs WIN" match_result.txt; then
+          if grep -q "試合の完了: 未完了" match_result.txt; then
+            echo "::warning::試合が最後まで終わっていません。$(grep '試合の完了:' match_result.txt)"
+          elif grep -q "TIGERs WIN" match_result.txt; then
             echo "::notice::craneが敗北しました"
           elif grep -q "CRANE WIN" match_result.txt; then
             echo "::notice::craneが勝利しました！"
