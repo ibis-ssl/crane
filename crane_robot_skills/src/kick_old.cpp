@@ -4,6 +4,7 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
+#include <algorithm>
 #include <crane_robot_skills/kick_old.hpp>
 #include <magic_enum/magic_enum.hpp>
 
@@ -84,16 +85,8 @@ void KickOld::initialize()
         .build();
 
       // 近距離フェーズ: ロボット相対の move_direction ベクトルで回り込む
-      auto calculateRatio =
-        [](const double distance, const double min_distance, const double max_distance) {
-          return (distance - min_distance) / (max_distance - min_distance);
-        };
-
       using boost::math::constants::degree;
-      double ratio =
-        1.5 +
-        std::clamp(
-          -calculateRatio(robot()->getDistance(world_model()->ball().pos), 0.2, 1.5), -0.5, 0.);
+      constexpr double ratio = 1.7;
 
       double move_direction = getAngle(target - robot()->pose.pos) +
                               (getAngleDiff(
@@ -101,31 +94,42 @@ void KickOld::initialize()
                                 getAngle(target - robot()->pose.pos))) *
                                 ratio;
       Vector2 move_vec = getNormVec(move_direction);
-      double move_vec_gain = [&]() {
-        if (
-          std::abs(getAngleDiff(getAngle(target - ball_pos), robot()->pose.theta)) <
-          2.5 * degree<double>()) {
-          return 0.4;
-        } else {
-          return 0.2;
-        }
-      }();
 
-      Vector2 ball_away_vec = (robot()->pose.pos - world_model()->ball().pos).normalized();
-      double ball_away_gain = 0.0;
+      // 蹴る前の球の横速度はキックの後も残るので、その分だけ狙う向きを逆へずらす
+      double kick_theta = getAngle(target - ball_pos);
+      if (getParameter<bool>("use_target_kick_speed") && !getParameter<bool>("chip_kick")) {
+        constexpr double MAX_CORRECTION = 15. * degree<double>();
+        const Vector2 left = getNormVec(kick_theta + M_PI_2);
+        const double kick_speed = std::max(getParameter<double>("target_kick_speed"), 2.0);
+        const double lateral_ratio = world_model()->ball().vel.dot(left) / kick_speed;
+        kick_theta -= std::clamp(
+          std::asin(std::clamp(lateral_ratio, -1., 1.)), -MAX_CORRECTION, MAX_CORRECTION);
+      }
 
-      command->lookAtFrom(target, ball_pos)
+      const double position_angle_error =
+        std::abs(getAngleDiff(getAngle(target - ball_pos), getAngle(ball_pos - robot()->pose.pos)));
+      // 回り込みの途中で遠くを狙うと、横へ動いたまま球に着く。向きと位置の両方がそろってから押し込む
+      const double move_vec_gain =
+        std::abs(getAngleDiff(kick_theta, robot()->pose.theta)) < 2.5 * degree<double>() &&
+            position_angle_error < 20. * degree<double>()
+          ? 0.4
+          : 0.25;
+
+      // キック方向に対して横の、球との相対速度を打ち消す
+      const Vector2 kick_dir = (target - ball_pos).normalized();
+      const Vector2 relative_vel = robot()->vel.linear - world_model()->ball().vel;
+      const Vector2 lateral_vel = relative_vel - kick_dir * relative_vel.dot(kick_dir);
+
+      // setDribblerTargetPosition は設定済みの向きから機体の位置を決めるので、向きを先に設定する
+      command->setTargetTheta(kick_theta)
         .setDribblerTargetPosition(
           robot()->pose.pos + move_vec * move_vec_gain +
-          (world_model()->ball().getPredictedPosition(0.5) - world_model()->ball().pos) +
-          ball_away_vec * ball_away_gain)
+          (world_model()->ball().getPredictedPosition(0.35) - world_model()->ball().pos) -
+          lateral_vel * 0.05)
         .disableCollisionAvoidance()
         .disableBallAvoidance();
 
-      if (
-        std::abs(
-          getAngleDiff(getAngle(target - ball_pos), getAngle(ball_pos - robot()->pose.pos))) <
-        20. * degree<double>()) {
+      if (position_angle_error < 20. * degree<double>()) {
         if (getParameter<bool>("chip_kick")) {
           kickWithChip();
         } else {
@@ -162,7 +166,17 @@ auto KickOld::kickWithChip() -> void
 auto KickOld::kickStraight() -> void
 {
   if (getParameter<bool>("use_target_kick_speed")) {
-    command->setKickStraightTargetSpeed(getParameter<double>("target_kick_speed"));
+    // 蹴った後の球速は、蹴る前の球速にキックの速さが足されたものになる。
+    // 前進して球を押しながら蹴ると、審判の上限（6.5 m/s）を超えるので、前進の分だけ弱める
+    constexpr double MAX_BALL_SPEED = 6.2;
+    constexpr double MIN_KICK_SPEED = 2.0;
+    const Vector2 forward_dir = getNormVec(robot()->pose.theta);
+    const double forward_speed = std::max(
+      {0.0, robot()->vel.linear.dot(forward_dir), world_model()->ball().vel.dot(forward_dir)});
+    command->setKickStraightTargetSpeed(
+      std::min(
+        getParameter<double>("target_kick_speed"),
+        std::max(MIN_KICK_SPEED, MAX_BALL_SPEED - forward_speed)));
   } else {
     command->kickStraight(getParameter<double>("kick_power"));
   }
