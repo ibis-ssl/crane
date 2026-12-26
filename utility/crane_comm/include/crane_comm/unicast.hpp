@@ -68,8 +68,13 @@ struct AsioContext
 class AsyncUdpReceiver
 {
 public:
+  /// UDP の 1 データグラムの上限。バッファがこれより小さいと、入りきらない分は黙って捨てられる。
+  /// 審判のメッセージは反則が重なると 2048 バイトを超えるので、既定では必ず入る大きさにする。
+  static constexpr size_t MAX_DATAGRAM_SIZE = 65536;
+
   AsyncUdpReceiver(
-    asio::io_context & io_ctx, const std::string & host, const int port, size_t buffer_size = 2048,
+    asio::io_context & io_ctx, const std::string & host, const int port,
+    size_t buffer_size = MAX_DATAGRAM_SIZE,
     std::optional<asio::ip::address_v4> multicast_interface = std::nullopt)
   : socket_(io_ctx, asio::ip::udp::v4()), recv_buffer_(buffer_size)
   {
