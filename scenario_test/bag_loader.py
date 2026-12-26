@@ -79,6 +79,10 @@ class RunData:
     t0_abs: float = 0.0
     diag: list[tuple[float, int]] = field(default_factory=list)  # (時刻, reason)
     a: np.ndarray | None = None  # (N,2) 加速度（Tracker）
+    # (M,2) CM4 が Main へ出した速度指令の大きさ（絶対時刻, m/s）。約 20 Hz
+    cmd: np.ndarray | None = None
+    # (K,5) 4 輪の回転数の帰還（絶対時刻, rps x 4）。約 125 Hz
+    wheels: np.ndarray | None = None
 
 
 def load_run(bag_path: Path, robot_id: int) -> RunData:
@@ -94,6 +98,8 @@ def load_run(bag_path: Path, robot_id: int) -> RunData:
     n_active = n_rej = 0
     dirty = False
     volts: list[float] = []
+    cmd: list[tuple[float, float]] = []
+    wheels: list[tuple[float, ...]] = []
     for topic, m in iter_messages(bag_path, REQUIRED_TOPICS + OPTIONAL_TOPICS):
         if topic == "/world_model":
             for r in m.robot_info_ours:
@@ -112,12 +118,18 @@ def load_run(bag_path: Path, robot_id: int) -> RunData:
         elif topic == "/cm4_diagnostics":
             if m.robot_id == robot_id:
                 diag.append((stamp_s(m.header.stamp), m.reason))
+                cmd.append((stamp_s(m.header.stamp), m.output_velocity_r))
                 reasons[m.reason] = reasons.get(m.reason, 0) + 1
                 n_active += bool(m.flags & FLAG_PATH_ACTIVE)
                 n_rej += bool(m.flags & FLAG_PATH_REJECTED)
                 dirty |= bool(m.flags & FLAG_BUILD_DIRTY)
         elif topic == "/robot_feedback":
             for f in m.feedback:
+                if f.robot_id == robot_id and len(f.values) >= 10:
+                    # 同じ帰還が続けて配信されることがあるので、受信時刻が進んだものだけ残す
+                    ts_fb = stamp_s(f.received_stamp)
+                    if not wheels or ts_fb > wheels[-1][0]:
+                        wheels.append((ts_fb, *f.values[6:10]))
                 if (
                     f.robot_id == robot_id
                     and len(f.voltage) > 0
@@ -141,6 +153,8 @@ def load_run(bag_path: Path, robot_id: int) -> RunData:
         float(ts[0]),
         diag,
         np.array(a),
+        np.array(cmd) if cmd else None,
+        np.array(wheels) if wheels else None,
     )
 
 
