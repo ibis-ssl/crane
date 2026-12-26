@@ -5,6 +5,7 @@
 // https://opensource.org/licenses/MIT.
 
 #include <algorithm>
+#include <crane_robot_skills/ball_approach.hpp>
 #include <crane_robot_skills/receive.hpp>
 #include <iomanip>
 #include <iostream>
@@ -66,6 +67,10 @@ namespace crane::skills
 {
 Status Receive::update()
 {
+  if (getParameter<std::string>("policy") == "approach") {
+    return updateWithApproach();
+  }
+
   // ボール方向が90度以上変わったら前フレームインターセプト位置をリセット
   // (Sumatra BallInterceptor参考: 大きな方向変化は新規インターセプト位置を採用)
   if (prev_interception_point_) {
@@ -178,6 +183,72 @@ Status Receive::update()
   }
   command->setDribblerTargetPosition(interception_point).disableBallAvoidance();
 
+  return Status::RUNNING;
+}
+
+Status Receive::updateWithApproach()
+{
+  const auto & ball = world_model()->ball();
+  const auto & slack_config = world_model()->getSlackConfig();
+  const auto enemies = world_model()->theirs().robotsWhere().available().get();
+
+  BallApproachConfig config;
+  config.profile.max_acceleration = slack_config.robot_max_acceleration;
+  config.profile.max_velocity = slack_config.robot_max_velocity;
+  config.circling_radius = slack_config.circling_radius;
+
+  BallApproachInput input;
+  input.ball_position = [&](double t) { return ball.getPredictedPosition(t); };
+  input.ball_velocity = [&](double t) { return Vector2(ball.getPredictedVelocity(t)); };
+  input.ball_stop_time = ball.isMoving(slack_config.velocity_epsilon) ? ball.getStopTime() : 0.0;
+  input.robot_position = robot()->pose.pos;
+  input.robot_velocity = robot()->vel.linear;
+  input.previous_contact = prev_contact_;
+  const bool redirect = getParameter<bool>("enable_redirect");
+  if (redirect) {
+    input.redirect_target = getParameter<Point>("redirect_target");
+  }
+  input.is_allowed = [&](const Point & p) {
+    return world_model()->point_checker.isFieldInside(p) &&
+           !world_model()->point_checker.isPenaltyArea(p);
+  };
+  input.is_blocked = [&](const Point & p) {
+    constexpr double BLOCKING_DISTANCE = 0.2;
+    const auto nearest = world_model()->getNearestRobotWithDistanceFromPoint(p, enemies);
+    return nearest.has_value() && nearest->distance < BLOCKING_DISTANCE;
+  };
+
+  const auto plan = planBallTrap(input, config);
+  if (!plan) {
+    prev_contact_ = std::nullopt;
+    command->stopHere().lookAtBall().kickStraight(0.0).withDribble(0.0);
+    command->addPlanningFactor("Receive::approach", "NO_CONTACT_POINT");
+    return Status::RUNNING;
+  }
+  prev_contact_ = plan->contact;
+
+  command->setTargetTheta(plan->target_theta)
+    .setTargetPosition(plan->target)
+    .setTerminalVelocity(plan->terminal_speed);
+  if (!plan->needs_ball_avoidance) {
+    command->disableBallAvoidance();
+  }
+  if (redirect) {
+    command->dribble(0.0).kickStraight(getParameter<double>("redirect_kick_power"));
+  } else {
+    // 触れる少し前から、止めた後も回し続ける
+    constexpr double DRIBBLE_DISTANCE = 0.3;
+    const bool near_ball = robot()->getDistance(ball.pos) < DRIBBLE_DISTANCE;
+    command->kickStraight(0.0).withDribble(near_ball ? getParameter<double>("dribble_power") : 0.0);
+  }
+
+  command->addPlanningFactor("Receive::approach", plan->reachable ? "REACHABLE" : "LATE");
+  if (getParameter<bool>("viz_candidates")) {
+    std::ostringstream label;
+    label << std::fixed << std::setprecision(2) << plan->slack() << "s";
+    visualizer->doubleCircle(plan->contact, 0.06, 0.09, "#ffffff", "#222", 8);
+    visualizer->drawCenteredLabel(plan->contact + Vector2(0.0, -0.18), label.str(), "white", 60);
+  }
   return Status::RUNNING;
 }
 
