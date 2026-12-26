@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <crane_robot_skills/kick_old.hpp>
 #include <crane_robot_skills/skill_base.hpp>
 #include <memory>
@@ -139,6 +140,25 @@ TEST_F(CommandCycleTest, KickOldWeakensKickWhenBallIsPushedForward)
   EXPECT_NEAR(kickSpeed(1.2, 0.0), 5.0, 1e-3);
   EXPECT_NEAR(kickSpeed(0.5, 1.2), 5.0, 1e-3);
   EXPECT_NEAR(kickSpeed(-1.0, 0.0), 6.0, 1e-3);
+}
+
+TEST_F(CommandCycleTest, KickOldAimsAgainstLateralBallVelocity)
+{
+  skills::KickOld skill(0, wm);
+  skill.setParameter("target", Point(5.0, 0.0));
+  skill.setParameter("use_target_kick_speed", true);
+  skill.setParameter("target_kick_speed", 6.0);
+  const auto theta = [&](double ball_vy) {
+    msg.robot_info_ours.front().pose.x = -0.1;
+    msg.ball_info.velocity.y = ball_vy;
+    wm->update(msg);
+    skill.run();
+    return skill.getRobotCommand().target_theta;
+  };
+  EXPECT_NEAR(theta(0.0), 0.0, 1e-3);
+  EXPECT_NEAR(theta(0.6), -std::asin(0.1), 1e-3);
+  EXPECT_NEAR(theta(-0.6), std::asin(0.1), 1e-3);
+  EXPECT_NEAR(theta(3.0), -15. * M_PI / 180., 1e-3);  // ずらす量には上限がある
 }
 }  // namespace crane
 
