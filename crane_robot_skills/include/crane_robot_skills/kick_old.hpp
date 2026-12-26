@@ -43,6 +43,9 @@ private:
 
   // 直進キックで指令する速さ [m/s]（use_target_kick_speed のとき）
   auto straightKickSpeed() -> double;
+
+  // 球がゴールの脇にあるとき、ゴールの中へ下がってポストに引っかからないよう、目標を手前に抑える
+  auto keepOutOfGoalPost(const Point & position, const Point & ball_pos) const -> Point;
 };
 }  // namespace crane::skills
 #endif  // CRANE_ROBOT_SKILLS__KICK_OLD_HPP_

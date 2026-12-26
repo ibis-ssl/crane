@@ -142,6 +142,32 @@ TEST_F(CommandCycleTest, KickOldWeakensKickWhenBallIsPushedForward)
   EXPECT_NEAR(kickSpeed(-1.0, 0.0), 6.0, 1e-3);
 }
 
+// ゴールの脇の球の後ろへ回るとき、ゴールの中まで下がるとポストに引っかかって止まる
+TEST_F(CommandCycleTest, KickOldStaysOutOfGoalWhenBallIsBesidePost)
+{
+  msg.field_info.x = 9;
+  msg.field_info.y = 6;
+  msg.goal_size.x = 0.18;
+  msg.goal_size.y = 1.0;
+  skills::KickOld skill(0, wm);
+  skill.setParameter("target", Point(4.5, 0.0));
+  const auto targetX = [&](const Point & robot, const Point & ball) {
+    msg.robot_info_ours.front().pose.x = robot.x();
+    msg.robot_info_ours.front().pose.y = robot.y();
+    msg.ball_info.position.x = ball.x();
+    msg.ball_info.position.y = ball.y();
+    wm->update(msg);
+    skill.run();
+    return skill.getRobotCommand().position_target_mode.front().target_x;
+  };
+  const Point beside_post(-4.3, 0.55);
+  EXPECT_NEAR(targetX(Point(-4.2, -0.6), beside_post), -4.41, 1e-5);   // 遠いとき
+  EXPECT_NEAR(targetX(Point(-4.54, 0.41), beside_post), -4.41, 1e-5);  // 近いとき
+  // 球がゴールの正面か、ゴールから離れていれば、ラインの外へ下がってよい
+  EXPECT_LT(targetX(Point(-4.2, -0.6), Point(-4.3, 0.0)), -4.5);
+  EXPECT_LT(targetX(Point(-4.2, 1.2), Point(-4.3, 2.0)), -4.5);
+}
+
 TEST_F(CommandCycleTest, KickOldAimsAgainstLateralBallVelocity)
 {
   skills::KickOld skill(0, wm);

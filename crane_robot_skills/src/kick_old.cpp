@@ -73,7 +73,9 @@ void KickOld::initialize()
         .fontSize(100)
         .build();
       // 遠距離フェーズ: ボール後方の固定点へ向かいつつ角度を合わせる
-      command->setTargetPosition(ball_pos + (ball_pos - target).normalized() * 0.3)
+      command
+        ->setTargetPosition(
+          keepOutOfGoalPost(ball_pos + (ball_pos - target).normalized() * 0.3, ball_pos))
         .lookAtFrom(target, ball_pos);
       return Status::RUNNING;
     } else {
@@ -119,12 +121,13 @@ void KickOld::initialize()
       const Vector2 relative_vel = robot()->vel.linear - world_model()->ball().vel;
       const Vector2 lateral_vel = relative_vel - kick_dir * relative_vel.dot(kick_dir);
 
-      // setDribblerTargetPosition は設定済みの向きから機体の位置を決めるので、向きを先に設定する
+      const Point kicker_target =
+        robot()->pose.pos + move_vec * move_vec_gain +
+        (world_model()->ball().getPredictedPosition(0.35) - world_model()->ball().pos) -
+        lateral_vel * 0.05;
       command->setTargetTheta(kick_theta)
-        .setDribblerTargetPosition(
-          robot()->pose.pos + move_vec * move_vec_gain +
-          (world_model()->ball().getPredictedPosition(0.35) - world_model()->ball().pos) -
-          lateral_vel * 0.05)
+        .setTargetPosition(keepOutOfGoalPost(
+          kicker_target - getNormVec(kick_theta) * robot()->getDribblerDistance(), ball_pos))
         .disableCollisionAvoidance()
         .disableBallAvoidance();
 
@@ -151,6 +154,24 @@ void KickOld::initialize()
     return world_model()->ball().isMoving(getParameter<double>("kicked_speed_threshold")) &&
            world_model()->ball().isMovingAwayFrom(robot()->pose.pos, 30.);
   });
+}
+
+auto KickOld::keepOutOfGoalPost(const Point & position, const Point & ball_pos) const -> Point
+{
+  constexpr double ROBOT_RADIUS = 0.09;
+  constexpr double BALL_RADIUS = 0.0215;
+  const double limit_x = world_model()->fieldSize().x() * 0.5 - ROBOT_RADIUS;
+  const double goal_half_width = world_model()->goalSize().y() * 0.5;
+  // 球がゴールの口の正面にあれば、ゴールに入っても、まっすぐ出てこられる
+  const bool is_ball_beside_goal = std::abs(ball_pos.y()) > goal_half_width - ROBOT_RADIUS;
+  const bool is_near_goal = std::min(std::abs(ball_pos.y()), std::abs(robot()->pose.pos.y())) <
+                            goal_half_width + ROBOT_RADIUS;
+  // 球がラインに近すぎると、手前に抑えたままでは後ろに回れない
+  const bool has_space_behind_ball = std::abs(ball_pos.x()) < limit_x - BALL_RADIUS;
+  if (!is_ball_beside_goal || !is_near_goal || !has_space_behind_ball) {
+    return position;
+  }
+  return Point(std::clamp(position.x(), -limit_x, limit_x), position.y());
 }
 
 auto KickOld::kickWithChip() -> void
