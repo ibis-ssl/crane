@@ -25,7 +25,7 @@ def _trial(field: Field, label):
     field.send_empty_world()
     field.send_yellow_robot(0, -3.9, 0.0, 0.0)
     field.send_yellow_robot(1, *robot, math.atan2(ball0[1]-robot[1], ball0[0]-robot[0]))
-    field.send_ball(3.8, 2.8)
+    field.send_ball(*ball0)
     wait_for_robots(field, {1: robot})
     comm.change_referee_command("FORCE_START", 0.05)
     # 合図が届くまで動かさず、置き直してから転がす
@@ -35,12 +35,14 @@ def _trial(field: Field, label):
     t0 = time.time()
     while time.time()-t0 < 2.0:
         b = world().get_ball()
-        if math.hypot(b.x-ball0[0], b.y-ball0[1]) < 0.5: break
+        if 0.05 < math.hypot(b.x-ball0[0], b.y-ball0[1]) < 0.6: break
         time.sleep(0.004)
     else:
         return {"label": label, "error": "no ball"}
+    r0 = world().get_yellow_robots().get(1)
+    start = [round(r0.x-robot[0], 3), round(r0.y-robot[1], 3)] if r0 else None
     be, re = _BallSpeedEstimator(), _BallSpeedEstimator()
-    t0 = time.time(); touch = None; out = {"label": label, "min_d": 9.0}; tr = []
+    t0 = time.time(); touch = None; out = {"label": label, "min_d": 9.0, "start": start}; tr = []
     while time.time()-t0 < 6.0:
         w = world(); b = w.get_ball(); r = w.get_yellow_robots().get(1); t = w.get_timestamp(); el = time.time()-t0
         if r is None: time.sleep(0.004); continue
@@ -58,6 +60,7 @@ def _trial(field: Field, label):
     return out
 
 def test_receive_bench(field: Field, pass_plan_log):
+    _trial(field, "front_off08")  # 起動直後は別の役割が付くので、1 回目は捨てる
     for label in CASES:
         started = time.time(); out = _trial(field, label)
         mine = [f for f in pass_plan_log.records("factors") if f["robot"] == 1 and f["t"] <= time.time()]

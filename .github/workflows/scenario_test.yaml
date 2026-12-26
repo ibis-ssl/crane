@@ -129,6 +129,10 @@ jobs:
           - {TEST: TMP_REDIRECT_BENCH, ID: b2, ONLY: '1'}
           - {TEST: TMP_REDIRECT_BENCH, ID: b3, ONLY: '1'}
           - {TEST: TMP_REDIRECT_BENCH, ID: b4, ONLY: '1'}
+          - {TEST: TMP_RECEIVE_BENCH, ID: t1, ONLY: '1'}
+          - {TEST: TMP_RECEIVE_BENCH, ID: t2, ONLY: '1'}
+          - {TEST: TMP_RECEIVE_BENCH, ID: t3, ONLY: '1'}
+          - {TEST: TMP_RECEIVE_BENCH, ID: t4, ONLY: '1'}
 
     runs-on: ubuntu-latest
     steps:
@@ -194,7 +198,8 @@ jobs:
         run: |
           source env/bin/activate
           C=docker/scenario/docker-compose.yaml
-          [ -n "${{ matrix.env.ONLY }}" ] && export CRANE_RX_ONLY=1 CRANE_RX_REDIRECT=1
+          [ -n "${{ matrix.env.ONLY }}" ] && export CRANE_RX_ONLY=1
+          [ "${{ matrix.env.TEST }}" = TMP_REDIRECT_BENCH ] && export CRANE_RX_REDIRECT=1
           for i in 1 2 3 4; do docker compose -f $C pull -q && break; sleep 10; done
           for rep in 1 2 3; do for policy in closest approach; do
             export CRANE_RX_POLICY=$policy

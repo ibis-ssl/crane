@@ -34,7 +34,7 @@ def _trial(field: Field, label):
     t0 = time.time()
     while time.time()-t0 < 2.0:
         b = world().get_ball()
-        if math.hypot(b.x-ball0[0], b.y-ball0[1]) < 0.5: break
+        if 0.05 < math.hypot(b.x-ball0[0], b.y-ball0[1]) < 0.6: break
         time.sleep(0.004)
     else:
         return {"label": label, "error": "no ball"}
