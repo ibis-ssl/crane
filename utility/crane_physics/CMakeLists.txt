@@ -74,6 +74,10 @@ if(BUILD_TESTING)
   target_include_directories(test_ball_info PUBLIC include)
   target_link_libraries(test_ball_info Eigen3::Eigen)
 
+  ament_auto_add_gtest(test_ball_rolling_prediction test/test_ball_rolling_prediction.cpp)
+  target_include_directories(test_ball_rolling_prediction PUBLIC include)
+  target_link_libraries(test_ball_rolling_prediction Eigen3::Eigen)
+
   ament_auto_add_gtest(test_ball_model test/test_ball_model.cpp)
   target_include_directories(test_ball_model PUBLIC include)
   target_link_libraries(test_ball_model Eigen3::Eigen)
