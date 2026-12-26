@@ -3,11 +3,18 @@ name: cppcheck
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
   merge_group:
+
+concurrency:
+  # 新しい push だけでなく、PR のマージ・クローズ (closed) でも実行中のジョブを止める
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   job:
     name: cppcheck
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - name: Install Cppcheck from snap
