@@ -11,9 +11,18 @@
 kind:
   straight_y / straight_x : 停止往復。レグごとに 5 cm 収束時間・行き過ぎ・停止誤差を出す。
   corner                  : 迂回あり停止往復。上に加えて折れ線（A→角→B）からの最大逸脱。
+                            停止往復ではどれも、下の「停止直前の指標」も出す。
   figure8                 : 8の字。measure_figure_eight.py のローブ指標（所要時間・横ずれ）。
 
 `--label` は以降の BAG に付く条件名で、複数回指定して条件を並べて比較する。
+
+停止直前の指標:
+  10cm→停止     : 目標の 10 cm 以内に入ってから、最後に静止するまでの時間
+  低速の時間     : 最大速度の後、静止するまでに 0.3 m/s 未満で動いていた時間
+  再発進         : 5 cm 以内で CM4 が到達（AT_TARGET）から制御（OK）へ戻った回数
+  指令の戻り     : 最大速度の後、静止するまでに CM4 の速度指令が増えた量の合計（減速だけなら 0）
+  車輪の脈動     : 減速中の車輪の回転数から滑らかな変化を除いた残りの、平均の回転数に対する比
+
 実測の位置・速度は /world_model（Tracker 出力）、診断は /cm4_diagnostics、電圧は /robot_feedback。
 """
 
@@ -54,6 +63,14 @@ STILL_SPEED = 0.08  # [m/s] これ未満が続けば静止
 STILL_HOLD_S = 0.4  # [s]
 AT_POINT_M = 0.20  # [m] 端点とみなす距離
 SETTLE_M = 0.05  # [m] 収束半径
+NEAR_M = 0.10  # [m] 停止直前とみなす距離
+DEPART_S = 0.3  # [s] 区間の終わりのうち、次の出発の指令・動きが混ざりうる長さ
+REST_M = 0.005  # [m] 最後の位置からこれ以内なら静止
+SLOW_SPEED = 0.3  # [m/s]
+REASON_OK, REASON_AT_TARGET = 0, 1
+RIPPLE_HZ = 125.0  # 帰還の周期に合わせた再標本化
+RIPPLE_MAX_GAP_S = 0.05  # [s] 帰還がこれより長く途切れた窓は使わない
+RIPPLE_WINDOW = 48  # 約 0.38 s。滑らかな減速は 4 次式で表せる長さ
 SAFE_STOP_REASONS = {2, 3, 4, 5, 6, 7}  # AT_TARGET(1) と OK(0) 以外
 
 
@@ -68,6 +85,11 @@ class Leg:
     final_error_m: float
     peak_speed_mps: float
     path_dev_max_m: float | None  # corner のみ
+    near_to_rest_s: float | None  # 10 cm 以内に入ってから静止まで（入らなければ None）
+    slow_time_s: float  # 静止までに 0.3 m/s 未満で動いた時間
+    restarts: int | None  # 5 cm 以内での到達 → 再発進
+    cmd_rise_mps: float | None  # 減速中に指令が増えた量の合計
+    wheel_ripple: float | None  # 減速中の車輪の回転数の脈動（平均に対する比）
 
 
 def load_endpoints(kind: str, yaml_path: Path = BENCH_YAML) -> np.ndarray:
@@ -92,6 +114,73 @@ def stationary_intervals(t: np.ndarray, speed: np.ndarray) -> list[tuple[int, in
             i = j + 1
         else:
             i += 1
+    return out
+
+
+def wheel_ripple(wheels: np.ndarray, t0: float, t1: float) -> float | None:
+    """[t0, t1] の車輪の回転数から 4 次式を除いた残りの RMS を、平均の回転数で割る（窓ごとの中央値）。"""
+    grid = np.arange(t0, t1, 1.0 / RIPPLE_HZ)
+    if len(grid) < RIPPLE_WINDOW:
+        return None
+    w = np.array([np.interp(grid, wheels[:, 0], wheels[:, i]) for i in range(1, 5)])
+    x = np.linspace(-1.0, 1.0, RIPPLE_WINDOW)
+    out = []
+    for i in range(0, len(grid) - RIPPLE_WINDOW + 1, RIPPLE_WINDOW // 4):
+        s = w[:, i : i + RIPPLE_WINDOW]
+        # 帰還のない時間を補間した値で脈動を測らないように、前後 1 点を含めて途切れを調べる
+        a = np.searchsorted(wheels[:, 0], grid[i], side="right") - 1
+        z = np.searchsorted(wheels[:, 0], grid[i + RIPPLE_WINDOW - 1])
+        if a < 0 or z >= len(wheels):
+            continue
+        if np.max(np.diff(wheels[a : z + 1, 0])) > RIPPLE_MAX_GAP_S:
+            continue
+        mean = float(np.abs(s).mean())
+        if mean < 0.5:  # ほぼ止まっている窓は比が発散する
+            continue
+        fit = np.polynomial.polynomial.polyfit(x, s.T, 4)
+        out.append(float((s - np.polynomial.polynomial.polyval(x, fit)).std()) / mean)
+    return statistics.median(out) if out else None
+
+
+def approach_metrics(b: Bag, seg: slice, goal: np.ndarray) -> dict:
+    """1 レグの停止直前の指標。seg は次の出発の直前まで（到着後の再発進と、その後の静止を含む）。"""
+    t, p = b.t[seg], b.xy[seg]
+    speed = np.linalg.norm(b.v[seg], axis=1)
+    d = np.linalg.norm(p - goal, axis=1)
+    peak = int(np.argmax(speed))
+    # 区間の終わりは次の出発の動き出しを含みうるので、静止の判定から除く
+    calm = t <= t[-1] - DEPART_S
+    rest_pos = np.median(p[calm & (t >= t[-1] - DEPART_S - 0.3)], axis=0)
+    away = np.nonzero(calm & (np.linalg.norm(p - rest_pos, axis=1) > REST_M))[0]
+    rest = min(int(away[-1]) + 1, len(t) - 1) if len(away) else 0
+    near = np.nonzero(d[peak:] <= NEAR_M)[0]
+    slow = (speed[peak + 1 : rest + 1] < SLOW_SPEED) if rest > peak else np.zeros(0)
+    out: dict = {
+        "near_to_rest_s": float(max(0.0, t[rest] - t[peak + int(near[0])]))
+        if len(near)
+        else None,
+        "slow_time_s": float(np.sum(np.diff(t[peak : rest + 1])[slow > 0]))
+        if len(slow)
+        else 0.0,
+        "restarts": None,
+        "cmd_rise_mps": None,
+        "wheel_ripple": None,
+    }
+    lo, hi = b.t0_abs + t[peak], b.t0_abs + t[rest]
+    if b.diag:
+        end = b.t0_abs + t[-1] - DEPART_S
+        rs = [(ts - b.t0_abs, r) for ts, r in b.diag if lo <= ts <= end]
+        out["restarts"] = sum(
+            1
+            for (_, x), (ts, y) in pairwise(rs)
+            if (x, y) == (REASON_AT_TARGET, REASON_OK)
+            and np.interp(ts, t, d) <= SETTLE_M
+        )
+    if b.cmd is not None:
+        c = b.cmd[(b.cmd[:, 0] >= lo) & (b.cmd[:, 0] <= hi), 1]
+        out["cmd_rise_mps"] = float(np.sum(np.clip(np.diff(c), 0.0, None)))
+    if b.wheels is not None:
+        out["wheel_ripple"] = wheel_ripple(b.wheels, lo, hi)
     return out
 
 
@@ -124,7 +213,7 @@ def analyze_legs(
     poly = None
     if kind == "corner":
         poly = np.array([ends[0], CORNER_VERTEX, ends[1]])
-    for n, ((_, i_dep, _), (i_end, _, k_goal)) in enumerate(pairwise(visits)):
+    for n, ((_, i_dep, _), (i_end, i_last, k_goal)) in enumerate(pairwise(visits)):
         goal = ends[k_goal]
         seg = slice(i_dep, i_end + 1)
         t, p = b.t[seg], b.xy[seg]
@@ -150,6 +239,7 @@ def analyze_legs(
                 float(np.max(fe.dist_to_polyline(p, poly, closed=False)))
                 if poly is not None
                 else None,
+                **approach_metrics(b, slice(i_dep, i_last + 1), goal),
             )
         )
     return legs
@@ -171,6 +261,11 @@ def summarize_legs(rows: list[Leg], bags: dict[str, list[Bag]]) -> str:
         ("final_error_m", "停止誤差[m]"),
         ("peak_speed_mps", "最大速度[m/s]"),
         ("path_dev_max_m", "経路逸脱最大[m]"),
+        ("near_to_rest_s", "10cm→停止[s]"),
+        ("slow_time_s", "低速の時間[s]"),
+        ("restarts", "再発進[回]"),
+        ("cmd_rise_mps", "指令の戻り[m/s]"),
+        ("wheel_ripple", "車輪の脈動[比]"),
     ]
     out = []
     for lab in labels:
@@ -186,7 +281,8 @@ def summarize_legs(rows: list[Leg], bags: dict[str, list[Bag]]) -> str:
             out.append(
                 f"- 端点{goal}行き (n={len(gs)}): "
                 f"5cm収束 med {statistics.median(settle):.3f} / 最大 {max(settle):.3f} s、"
-                f"行き過ぎ med {statistics.median(over):.3f} / 最大 {max(over):.3f} m"
+                f"行き過ぎ med {statistics.median(over):.3f} / 最大 {max(over):.3f} m、"
+                f"10cm→停止 {_stat([r.near_to_rest_s for r in gs])} s"
             )
         out.append(diag_summary(bags[lab]))
     return "\n".join(out)
@@ -311,7 +407,56 @@ def selftest() -> None:
         assert [asdict(x) | {"label": ""} for x in legs3] == [
             asdict(x) | {"label": ""} for x in legs
         ]
+    selftest_approach()
     print("selftest OK")
+
+
+def selftest_approach() -> None:
+    """停止直前の指標を、答えの分かる動きで確かめる。"""
+    # 1 m/s で 0.8 m 進み、残り 0.2 m を 0.2 m/s で 1 秒かけて進んで止まる
+    t = np.arange(0, 6, 0.01)
+    # 最後の 0.15 秒は次の出発で、7 mm 動く（速度が静止のしきい値より低いので、区間に含まれる）
+    x = np.interp(t, [0, 1, 1.8, 2.8, 5.85, 6], [0, 0, 0.8, 1.0, 1.0, 0.993])
+    xy = np.stack([x, np.zeros_like(x)], axis=1)
+    v = np.gradient(xy, t, axis=0)
+    ends = np.array([[0.0, 0.0], [1.0, 0.0]])
+    # 指令は 0.5 → 0.1 → 0.3 → 0 と 1 回戻る。停止の前後で到達と再発進を 1 回はさむ
+    cmd = np.array([(1.9, 0.5), (2.2, 0.1), (2.4, 0.3), (2.7, 0.0), (5.9, 2.0)])
+    diag = [(2.6, 0), (3.0, 1), (3.1, 0), (3.2, 1), (5.9, 0)]
+    tw = np.arange(0, 6, 1 / 125)
+    base = np.interp(tw, t, v[:, 0]) * 5
+    clean = np.stack([tw, base, base, base, base], axis=1)
+    b = Bag(t, xy, v, 1.0, diag=diag, cmd=cmd, wheels=clean)
+    leg = analyze_legs(b, ends, "straight_y", "t", "approach")[0]
+    assert abs(leg.near_to_rest_s - 0.475) < 0.03, leg
+    assert abs(leg.slow_time_s - 0.975) < 0.03, leg
+    assert leg.restarts == 1, leg  # 5.9 s は次の出発なので数えない
+    assert abs(leg.cmd_rise_mps - 0.2) < 1e-6, leg
+    # 目標の 15 cm 手前で止まったレグは、10 cm に入っていないので None
+    short = Bag(t, xy * [0.85, 1.0], v * 0.85, 1.0)
+    leg = analyze_legs(short, ends, "straight_y", "t", "short")[0]
+    assert leg.near_to_rest_s is None, leg
+    # 0.5 秒止まってから 2 cm 動き直して止まる: 最後の静止までを測り、動き直しも数える
+    x2 = np.interp(
+        t, [0, 1, 1.8, 2.7, 3.2, 3.3, 5.85, 6], [0, 0, 0.8, 0.98, 0.98, 1, 1, 0.993]
+    )
+    xy2 = np.stack([x2, np.zeros_like(x2)], axis=1)
+    diag2 = [(2.8, 1), (3.2, 0), (3.4, 1), (5.9, 0)]
+    again = Bag(t, xy2, np.gradient(xy2, t, axis=0), 1.0, diag=diag2)
+    leg = analyze_legs(again, ends, "straight_y", "t", "again")[0]
+    assert leg.near_to_rest_s > 0.9 and leg.restarts == 1, leg
+    # 一定の減速に 15 Hz、平均の 5 % の正弦波を足すと、比は 0.05/√2
+    ramp = np.linspace(10, 5, 125)
+    tr = np.arange(125) / 125
+    wave = ramp + 7.5 * 0.05 * np.sin(2 * math.pi * 15 * tr)
+    smooth = wheel_ripple(np.stack([tr] + [ramp] * 4, axis=1), 0, 1)
+    rough = wheel_ripple(np.stack([tr] + [wave] * 4, axis=1), 0, 1)
+    assert smooth < 1e-6, smooth
+    assert abs(rough - 0.05 / math.sqrt(2)) < 0.005, rough
+    # 帰還が途中で途切れた窓と、帰還の範囲外の窓は使わない
+    gap = np.stack([tr] + [wave] * 4, axis=1)[(tr < 0.1) | (tr > 0.9)]
+    assert wheel_ripple(gap, 0, 1) is None
+    assert wheel_ripple(np.stack([tr] + [wave] * 4, axis=1), 2, 3) is None
 
 
 def main() -> None:
