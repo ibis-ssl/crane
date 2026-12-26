@@ -8,7 +8,7 @@ package_name = "crane_mcap_tools"
 
 setup(
     name=package_name,
-    version="1.0.661",
+    version="1.0.662",
     packages=[
         package_name,
         f"{package_name}.mcap_analysis",
