@@ -70,6 +70,9 @@ services:
       - CRANE_TRACKER_SOURCE=port
       - CRANE_RX_POLICY
       - CRANE_RX_ONLY
+    volumes:
+      - /tmp:/tmp
+      - ../../scenario_test:/scenario_test:ro
     command: |
       bash -c "
       source /root/ibis_ws/install/setup.bash &&

@@ -205,10 +205,10 @@ jobs:
               echo "$svc $(docker inspect -f '{{.State.Running}}' $svc)"
             done
             f=result_${{ matrix.env.ID }}_${policy}_${rep}.txt
-            timeout 300 pytest -rP scenario_test/${{ matrix.env.TEST }}.py --vision_port=10020 --referee_port=11003 \
+            timeout -k 5 200 pytest -rP scenario_test/${{ matrix.env.TEST }}.py --vision_port=10020 --referee_port=11003 \
               --logging --log_recorder="$RUNNER_TEMP/ssl-log-recorder" > $f 2>&1 || echo "失敗 $f"
             docker compose -f $C logs crane > crane_${f} 2>&1
-            grep -cE "^(RX_RESULT|MOVING_BALL_RESULT)" $f || tail -30 $f
+            grep -cE "^(RX_RESULT|MOVING_BALL_RESULT)" $f || { tail -30 $f; cat /tmp/pass_plan_*.stderr | tail -20; [ $rep$policy = 1closest ] && exit 1; }
             docker compose -f $C down -t 3
           done; done
 

@@ -194,14 +194,15 @@ class _RecorderProcess:
         # （蹴ったロボット・初速・キック時刻）を取るには受信ノードが別途要る。
         # start_new_session でプロセスグループを分けているので、stop() の killpg で
         # 両方まとめて止まる。
-        script = os.path.join(scenario_dir, "pass_plan_recorder.py")
-        command = (
-            "source /opt/ros/jazzy/setup.bash && "
-            f"source {workspace_root}/install/local_setup.bash && "
+        # TMP(CI): 実行環境に ROS が無いので、crane のコンテナの中で動かす
+        inner = (
+            "source /opt/ros/jazzy/setup.bash && source /root/ibis_ws/install/setup.bash && "
             "ros2 run robocup_ssl_comm tracker_node --ros-args "
             f"-p multicast_port:={TRACKER_PORT} >/dev/null 2>&1 & "
-            f"exec /usr/bin/python3 {script} --out {self.path}"
+            "source /opt/ros/jazzy/setup.bash && source /root/ibis_ws/install/setup.bash && "
+            f"exec /usr/bin/python3 /scenario_test/pass_plan_recorder.py --out {self.path}"
         )
+        command = f"exec docker exec crane bash -c '{inner}'"
         # 子プロセスが動いている間の出力先。stop() まで開いたままにする。
         self._log = open(self.path + ".stderr", "w", encoding="utf-8")  # noqa: SIM115
         self._proc = subprocess.Popen(
@@ -229,6 +230,7 @@ class _RecorderProcess:
         )
 
     def stop(self) -> None:
+        subprocess.run(["docker", "exec", "crane", "pkill", "-f", "pass_plan_recorder|tracker_node"])
         if self._proc.poll() is None:
             os.killpg(os.getpgid(self._proc.pid), signal.SIGINT)
             try:
