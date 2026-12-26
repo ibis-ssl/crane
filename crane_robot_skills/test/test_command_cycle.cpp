@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <crane_robot_skills/kick_old.hpp>
 #include <crane_robot_skills/skill_base.hpp>
 #include <memory>
@@ -117,6 +118,76 @@ TEST_F(CommandCycleTest, KickOldRestoresAvoidanceAndKickWhenBallGoesFar)
   EXPECT_FALSE(far.disable_collision_avoidance);
   EXPECT_FALSE(far.disable_ball_avoidance);
   EXPECT_FALSE(far.kick_power_override);
+}
+
+TEST_F(CommandCycleTest, KickOldWeakensKickWhenBallIsPushedForward)
+{
+  skills::KickOld skill(0, wm);
+  skill.setParameter("target", Point(5.0, 0.0));
+  skill.setParameter("use_target_kick_speed", true);
+  skill.setParameter("target_kick_speed", 6.0);
+  const auto kickSpeed = [&](double robot_vx, double ball_vx) {
+    auto & robot = msg.robot_info_ours.front();
+    robot.pose.x = -0.1;
+    robot.pose.theta = 0.0;
+    robot.velocity.x = robot_vx;
+    msg.ball_info.velocity.x = ball_vx;
+    wm->update(msg);
+    skill.run();
+    return skill.getRobotCommand().local_planner_config.target_kick_ball_speed;
+  };
+  EXPECT_NEAR(kickSpeed(0.0, 0.0), 6.0, 1e-3);
+  EXPECT_NEAR(kickSpeed(1.2, 0.0), 5.0, 1e-3);
+  EXPECT_NEAR(kickSpeed(0.5, 1.2), 5.0, 1e-3);
+  EXPECT_NEAR(kickSpeed(-1.0, 0.0), 6.0, 1e-3);
+}
+
+// ゴールの脇の球の後ろへ回るとき、ゴールの中まで下がるとポストに引っかかって止まる
+TEST_F(CommandCycleTest, KickOldStaysOutOfGoalWhenBallIsBesidePost)
+{
+  msg.field_info.x = 9;
+  msg.field_info.y = 6;
+  msg.goal_size.x = 0.18;
+  msg.goal_size.y = 1.0;
+  skills::KickOld skill(0, wm);
+  skill.setParameter("target", Point(4.5, 0.0));
+  const auto targetX = [&](const Point & robot, const Point & ball) {
+    msg.robot_info_ours.front().pose.x = robot.x();
+    msg.robot_info_ours.front().pose.y = robot.y();
+    msg.ball_info.position.x = ball.x();
+    msg.ball_info.position.y = ball.y();
+    wm->update(msg);
+    skill.run();
+    return skill.getRobotCommand().position_target_mode.front().target_x;
+  };
+  const Point beside_post(-4.3, 0.55);
+  EXPECT_NEAR(targetX(Point(-4.2, -0.6), beside_post), -4.41, 1e-5);   // 遠いとき
+  EXPECT_NEAR(targetX(Point(-4.54, 0.41), beside_post), -4.41, 1e-5);  // 近いとき
+  // 球がゴールの正面か、ゴールから離れていれば、ラインの外へ下がってよい
+  EXPECT_LT(targetX(Point(-4.2, -0.6), Point(-4.3, 0.0)), -4.5);
+  EXPECT_LT(targetX(Point(-4.2, 1.2), Point(-4.3, 2.0)), -4.5);
+}
+
+TEST_F(CommandCycleTest, KickOldAimsAgainstLateralBallVelocity)
+{
+  skills::KickOld skill(0, wm);
+  skill.setParameter("target", Point(5.0, 0.0));
+  skill.setParameter("use_target_kick_speed", true);
+  skill.setParameter("target_kick_speed", 6.0);
+  const auto theta = [&](double ball_vy) {
+    msg.robot_info_ours.front().pose.x = -0.1;
+    msg.ball_info.velocity.y = ball_vy;
+    wm->update(msg);
+    skill.run();
+    return skill.getRobotCommand().target_theta;
+  };
+  EXPECT_NEAR(theta(0.0), 0.0, 1e-3);
+  EXPECT_NEAR(theta(0.6), -std::asin(0.1), 1e-3);
+  EXPECT_NEAR(theta(-0.6), std::asin(0.1), 1e-3);
+  EXPECT_NEAR(theta(3.0), -15. * M_PI / 180., 1e-3);  // ずらす量には上限がある
+  // 前進の分だけキックを弱めたら（6.2 - 2.2 = 4.0 m/s）、ずらす量もその速さで決める
+  msg.robot_info_ours.front().velocity.x = 2.2;
+  EXPECT_NEAR(theta(0.8), -std::asin(0.2), 1e-3);
 }
 }  // namespace crane
 
