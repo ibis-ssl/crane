@@ -2,9 +2,8 @@ name: full build test
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - develop
+  schedule:
+    - cron: '0 20 * * *' # 毎日 UTC20:00 (JST 05:00)
 
 jobs:
   job:
@@ -18,13 +17,6 @@ jobs:
       matrix:
         rosdistro: [jazzy]
     steps:
-      - name: Check disk space before cleanup
-        run: |
-          echo "=== Disk space before cleanup ==="
-          df -h
-          echo "=== Largest directories ==="
-          du -h / 2>/dev/null | sort -rh | head -20 || true
-
       - name: free disk
         uses: jlumbroso/free-disk-space@main
         with:
