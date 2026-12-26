@@ -18,10 +18,12 @@ CASES = {
 }
 
 def _trial(field: Field, label):
-    robot, ball0, vel = CASES[label]
+    # 相手ゴールの向き（+x）へ転がす
+    robot, ball0, vel = ((-x, y) for x, y in CASES[label])
     comm = field.comm
     comm.change_referee_command("STOP", 0.5)
     field.send_empty_world()
+    field.send_yellow_robot(0, -3.9, 0.0, 0.0)
     field.send_yellow_robot(1, *robot, math.atan2(ball0[1]-robot[1], ball0[0]-robot[0]))
     field.send_ball(3.8, 2.8)
     wait_for_robots(field, {1: robot})
@@ -58,5 +60,10 @@ def _trial(field: Field, label):
 def test_receive_bench(field: Field, pass_plan_log):
     for label in CASES:
         started = time.time(); out = _trial(field, label)
-        out["states"] = sorted({str({k: v for k, v in f["factors"].items() if k in ("attacker","Receive::policy","Receive::approach","goalie","defender")}) for f in pass_plan_log.between("factors", started, time.time())})[:6]
+        mine = [f for f in pass_plan_log.records("factors") if f["robot"] == 1 and f["t"] <= time.time()]
+        # 試行中に機体 1 が取った状態。始まる前から続いている状態も含める
+        before = [f for f in mine if f["t"] < started + 0.8][-1:]
+        during = [f for f in mine if f["t"] >= started + 0.8]
+        out["states"] = sorted({str(f["factors"].get("attacker", "/".join(sorted(f["factors"])))) for f in before + during})
+        out["approach"] = sorted({f["factors"].get("Receive::approach", "") for f in during})
         print("RX_RESULT " + json.dumps(out))

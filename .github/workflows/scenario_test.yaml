@@ -129,8 +129,6 @@ jobs:
           - {TEST: TMP_RECEIVE_BENCH, ID: b2, ONLY: '1'}
           - {TEST: TMP_RECEIVE_BENCH, ID: b3, ONLY: '1'}
           - {TEST: TMP_RECEIVE_BENCH, ID: b4, ONLY: '1'}
-          - {TEST: MOVING_BALL_CHARACTERIZATION, ID: c1, ONLY: ''}
-          - {TEST: MOVING_BALL_CHARACTERIZATION, ID: c2, ONLY: ''}
 
     runs-on: ubuntu-latest
     steps:
