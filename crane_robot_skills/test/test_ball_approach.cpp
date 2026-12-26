@@ -178,6 +178,14 @@ TEST(BallApproachTest, RedirectFacesBetweenTargetAndBall)
   EXPECT_GT(plan->target_theta, deg2rad(95.0));
   EXPECT_LT(plan->target_theta, deg2rad(135.0));
 
+  // 機体から見て、ボールが横へ流れていく側へ 12 mm ずれて待つ
+  const Vector2 front = getNormVec(plan->target_theta);
+  const Vector2 left(-front.y(), front.x());
+  const Vector2 to_robot = plan->target - plan->contact;
+  EXPECT_NEAR(to_robot.dot(front), -0.1115, 1e-9);
+  EXPECT_NEAR(std::abs(to_robot.dot(left)), 0.012, 1e-9);
+  EXPECT_GT(to_robot.dot(left) * in.ball_velocity(plan->ball_time).dot(left), 0.0);
+
   in = makeInput({Point(0.0, 0.0), Vector2::Zero()}, Point(-1.0, 0.5));
   in.redirect_target = Point(3.0, 0.0);
   plan = planBallTrap(in, {});

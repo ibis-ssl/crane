@@ -40,6 +40,10 @@ struct BallApproachConfig
   double cushion_time = 0.25;  // [s]
   double cushion_ratio = 0.5;
   double cushion_distance = 0.15;  // 触れる位置からこれより離れていれば、下がらずに寄る [m]
+  // 蹴り返すとき、ボールは蹴るまでの間に口の中を横へ流れ、端に当たると大きくそれる。
+  // 流れる側へ機体をずらして、口の来た側へ入れる。横の速さが下の値に満たなければ比例して減らす
+  double redirect_offset = 0.012;      // [m]
+  double redirect_offset_speed = 0.5;  // [m/s]
 };
 
 struct BallApproachInput
@@ -131,6 +135,12 @@ inline auto planBallTrap(const BallApproachInput & in, const BallApproachConfig 
     }
     plan.target_theta = getAngle(front);
     plan.target = plan.contact - front * config.contact_distance;
+    if (in.redirect_target && !resting) {
+      const Vector2 left(-front.y(), front.x());
+      plan.target += left *
+                     std::clamp(velocity.dot(left) / config.redirect_offset_speed, -1.0, 1.0) *
+                     config.redirect_offset;
+    }
     plan.terminal_speed = 0.0;
     const double distance = (plan.target - in.robot_position).norm();
     const bool arrived =
