@@ -109,17 +109,18 @@ void KickOld::initialize()
 
       const double position_angle_error =
         std::abs(getAngleDiff(getAngle(target - ball_pos), getAngle(ball_pos - robot()->pose.pos)));
-      // 回り込みの途中で遠くを狙うと、横へ動いたまま球に着く。向きと位置の両方がそろってから押し込む
-      const double move_vec_gain =
-        std::abs(getAngleDiff(kick_theta, robot()->pose.theta)) < 2.5 * degree<double>() &&
-            position_angle_error < 20. * degree<double>()
-          ? 0.4
-          : 0.25;
-
       // キック方向に対して横の、球との相対速度を打ち消す
       const Vector2 kick_dir = (target - ball_pos).normalized();
       const Vector2 relative_vel = robot()->vel.linear - world_model()->ball().vel;
       const Vector2 lateral_vel = relative_vel - kick_dir * relative_vel.dot(kick_dir);
+
+      // 回り込みの途中で遠くを狙うと、横へ動いたまま球に着く。
+      // 向きと位置がそろい、横の動きが収まってから押し込む
+      const double move_vec_gain =
+        std::abs(getAngleDiff(kick_theta, robot()->pose.theta)) < 2.5 * degree<double>() &&
+            position_angle_error < 20. * degree<double>() && lateral_vel.norm() < 0.2
+          ? 0.4
+          : 0.25;
 
       const Point kicker_target =
         robot()->pose.pos + move_vec * move_vec_gain +
