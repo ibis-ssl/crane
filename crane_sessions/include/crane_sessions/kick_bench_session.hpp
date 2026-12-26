@@ -50,8 +50,8 @@ struct KickBenchScenario
   int repeat = 1;
   // 実ボールを使う。試行の前に、機体が自分で球を ball の位置へ戻す（ドリブラーを使う）
   bool real_ball = false;
-  // 実ボールのときに許すキックの速さ [m/s]。0 なら蹴らない
-  double max_kick_speed = 0.0;
+  // 実ボールのときに指令する、キックの目標の速さの上限 [m/s]。0 なら蹴らない
+  double max_target_kick_speed = 0.0;
   std::vector<KickBenchTrial> trials;
 };
 

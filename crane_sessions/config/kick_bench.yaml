@@ -12,7 +12,8 @@ bounds: {min: [-0.22, -0.72], max: [1.02, 0.72]}
 
 # 実ボール（real_ball: true）のときだけ使う。launch には virtual_ball:=false を渡す。
 # - 試行の前に、機体がドリブラーで球を ball の位置へ戻す。placement_bounds はそのとき機体が動いてよい範囲。
-# - max_kick_speed [m/s] を超える速さでは蹴らない。省くと蹴らない。
+# - max_target_kick_speed [m/s] は、指令するキックの目標の速さの上限。省くと蹴らない。
+#   実際の球速の上限ではない。8 番機では、目標 1.2 で約 2.4 m/s、2.0 で 3.3〜4.1 m/s 出た。
 # - 機体の向きの延長が kick_exit の線分（x、|y| < half_y）を通るときだけ蹴る。球が止まる側に置くこと。
 # - 球を見失うか範囲の外に出たら止まり、launch をやり直すまで動かない。
 placement_bounds: {min: [-0.3, -0.95], max: [1.22, 0.95]}
@@ -51,7 +52,7 @@ trial_sets:
 scenarios:
   # 実ボール。先に real_check（低速・キックなし）で動きを確かめる
   real_check: {skill: kick_old, trials: real, repeat: 1, max_velocity: 0.5, max_acceleration: 2.0, real_ball: true}
-  real_kick: {skill: kick_old, params: {use_target_kick_speed: true, target_kick_speed: 2.0}, trials: real, repeat: 1, max_velocity: 2.0, max_acceleration: 4.0, real_ball: true, max_kick_speed: 1.2}
+  real_kick: {skill: kick_old, params: {use_target_kick_speed: true, target_kick_speed: 2.0}, trials: real, repeat: 1, max_velocity: 2.0, max_acceleration: 4.0, real_ball: true, max_target_kick_speed: 1.2}
 
   # 最初の動作確認。遅く、1 巡だけ
   check: {skill: kick_old, trials: static, repeat: 1, max_velocity: 0.5, max_acceleration: 3.0}

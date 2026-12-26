@@ -47,7 +47,7 @@ protected:
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
       rclcpp::spin_some(node);
     }
-    ASSERT_EQ(session->phase(), KickBenchSession::Phase::MOVE);
+    ASSERT_EQ(session->phase(), start_expected);
   }
 
   void place(double x, double y, double theta)
@@ -90,6 +90,7 @@ protected:
   WorldModelWrapper::SharedPtr wm;
   std::shared_ptr<KickBenchSession> session;
   crane_msgs::msg::RobotCommand last;
+  KickBenchSession::Phase start_expected = KickBenchSession::Phase::MOVE;
 };
 
 TEST_F(KickBenchSessionTest, NeverKicksEvenWhenSkillWantsTo)
@@ -149,7 +150,7 @@ protected:
          "scenarios:\n"
          "  s: {skill: kick_old, params: {use_target_kick_speed: true, target_kick_speed: 6.0}, "
          "trials: a, repeat: 1, max_velocity: 1.0, max_acceleration: 3.0, real_ball: true, "
-         "max_kick_speed: 2.0}\n";
+         "max_target_kick_speed: 2.0}\n";
     setenv("CRANE_KICK_BENCH_CONFIG", path.c_str(), 1);
     node = std::make_shared<rclcpp::Node>("test_kick_bench_real");
     wm = std::make_shared<WorldModelWrapper>(*node, false);
@@ -198,8 +199,41 @@ TEST_F(KickBenchRealBallTest, KicksOnlyTowardExitAndBelowLimit)
   EXPECT_FLOAT_EQ(maxKickSpeed(), 0.0f);
 }
 
+// 蹴りに行く途中で球が見えなくなったら、古い座標のまま動いたり蹴ったりしない
+TEST_F(KickBenchRealBallTest, StopsRunWhenBallDisappears)
+{
+  startReal(0.0);
+  for (int i = 0; i < 400 && session->phase() != KickBenchSession::Phase::RUN; ++i) {
+    session->calculatePositionCommand({{true, 8}});
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  ASSERT_EQ(session->phase(), KickBenchSession::Phase::RUN);
+  auto msg = wm->getMsg();
+  msg.ball_info.detected = false;
+  wm->update(msg);
+  for (int i = 0; i < 40 && session->phase() == KickBenchSession::Phase::RUN; ++i) {
+    session->calculatePositionCommand({{true, 8}});
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_NE(session->phase(), KickBenchSession::Phase::RUN);
+  last = session->calculatePositionCommand({{true, 8}}).second.at(0);
+  EXPECT_FALSE(last.local_planner_config.kick_power_override);
+}
+
+TEST_F(KickBenchSessionTest, UnknownParameterStopsBeforeRunning)
+{
+  start("kick", "{no_such_parameter: 1.0}");
+  EXPECT_TRUE(runUntil(KickBenchSession::Phase::FINISHED));
+}
+
+TEST(KickBenchConfig, SharedConfigIsValid)
+{
+  const auto config =
+    loadKickBenchConfig(resolve_package_path("crane_sessions", "kick_bench.yaml").string());
+  EXPECT_FALSE(config.scenarios.empty());
+}
 // 球を見失って止まったら、人が球を置き直しても、launch をやり直すまで動かない。
-// 止まった状態はプロセスに残るので、このテストは実ボールのテストの最後に置く
+// 止まった状態はプロセスに残るので、このテストはファイルの最後に置く
 TEST_F(KickBenchRealBallTest, StaysStoppedAfterBallIsLost)
 {
   startReal(0.0);
@@ -229,19 +263,9 @@ TEST_F(KickBenchRealBallTest, StaysStoppedAfterBallIsLost)
   EXPECT_TRUE(config.disable_placement_avoidance);
   EXPECT_TRUE(config.disable_collision_avoidance);
   EXPECT_TRUE(config.disable_field_boundary);
-}
 
-TEST_F(KickBenchSessionTest, UnknownParameterStopsBeforeRunning)
-{
-  start("kick", "{no_such_parameter: 1.0}");
-  EXPECT_TRUE(runUntil(KickBenchSession::Phase::FINISHED));
-}
-
-TEST(KickBenchConfig, SharedConfigIsValid)
-{
-  const auto config =
-    loadKickBenchConfig(resolve_package_path("crane_sessions", "kick_bench.yaml").string());
-  EXPECT_FALSE(config.scenarios.empty());
+  start_expected = KickBenchSession::Phase::FINISHED;
+  start("kick_old");  // 仮想ボールのシナリオでも動かない
 }
 }  // namespace crane
 

@@ -46,8 +46,10 @@ constexpr double PLACE_CLEARANCE = 0.22;  // 戻した後、機体が球から�
 constexpr double PLACE_MAX_VELOCITY = 1.0;
 constexpr double PLACE_MAX_DRIBBLE = 0.6;
 constexpr double BALL_LOST_SEC = 1.0;
-constexpr double BALL_RETURN_SEC = 6.0;  // 見えない所へ出た球が、跳ね返って戻るのを待つ時間
-constexpr double BALL_HIDDEN_SEC = 4.0;  // 機体のそばでは、球が隠れて見えないことがある
+constexpr double RUN_BALL_LOST_SEC = 0.3;  // 触れる前にこれだけ見えなければ、試行をやめる
+constexpr double PLACE_START_SEC = 1.0;    // 仮想ボールの座標が残っていても、消えるのを待つ
+constexpr double BALL_RETURN_SEC = 6.0;    // 見えない所へ出た球が、跳ね返って戻るのを待つ時間
+constexpr double BALL_HIDDEN_SEC = 4.0;    // 機体のそばでは、球が隠れて見えないことがある
 
 // 通信の途切れで機体が一時的に利用不可になると、割り当てが外れてセッションが作り直される。
 // 作り直されても続きの試行から再開できるよう、進み具合をインスタンスの外に置く
@@ -147,8 +149,11 @@ auto loadKickBenchConfig(const std::string & path) -> KickBenchConfig
     scenario.max_acceleration = node["max_acceleration"].as<double>();
     scenario.repeat = node["repeat"].as<int>();
     if (node["real_ball"]) scenario.real_ball = node["real_ball"].as<bool>();
-    if (node["max_kick_speed"]) scenario.max_kick_speed = node["max_kick_speed"].as<double>();
-    if (scenario.max_kick_speed > 0.0 && (!scenario.real_ball || config.kick_exit_half_y <= 0.0)) {
+    if (node["max_target_kick_speed"])
+      scenario.max_target_kick_speed = node["max_target_kick_speed"].as<double>();
+    if (
+      scenario.max_target_kick_speed > 0.0 &&
+      (!scenario.real_ball || config.kick_exit_half_y <= 0.0)) {
       throw std::runtime_error(
         "シナリオ " + name + " で蹴るには real_ball と kick_exit が必要です");
     }
@@ -197,7 +202,7 @@ auto KickBenchSession::select(const std::string & name, size_t trial_index) -> v
   consecutive_failures_ = 0;
   if (scenario_->trials.empty() || scenario_->repeat <= 0) {
     enter(Phase::FINISHED, clock_->now().seconds());
-  } else if (scenario_->real_ball && real_ball_halt) {
+  } else if (real_ball_halt) {
     RCLCPP_ERROR(benchLogger(), "止まったままにします: %s", real_ball_halt->c_str());
     enter(Phase::FINISHED, clock_->now().seconds());
   } else {
@@ -483,6 +488,23 @@ KickBenchSession::calculatePositionCommand(const std::vector<RobotIdentifier> & 
     now - phase_started_at_ > (real_ball ? REAL_REST_SEC : REST_SEC)) {
     enter(real_ball ? Phase::PLACE : Phase::MOVE, now);
   }
+  // 離れた所の球が見えなければ、見失ったと決まる前でも、古い座標では動かない
+  if (
+    real_ball && !world_model->getMsg().ball_info.detected &&
+    robot->getDistance(world_model->ball().pos) > 0.2) {
+    waiting_ball = true;
+  }
+  if (real_ball && phase_ == Phase::PLACE && now - phase_started_at_ < PLACE_START_SEC) {
+    waiting_ball = true;
+  }
+  if (real_ball && phase_ == Phase::RUN && !touched_at_) {
+    std::string problem = realBallProblem(now);
+    if (problem.empty() && now - ball_seen_at_.value_or(now) > RUN_BALL_LOST_SEC) {
+      problem = "BALL_LOST";
+    }
+    // 次の PLACE で、球が戻るのを待つか、止まったままにするかを決める
+    if (!problem.empty()) finishTrial(problem, now);
+  }
   if (real_ball && (phase_ == Phase::PLACE || phase_ == Phase::MOVE)) {
     std::string problem = realBallProblem(now);
     if (!problem.starts_with("BALL_")) {
@@ -537,10 +559,10 @@ KickBenchSession::calculatePositionCommand(const std::vector<RobotIdentifier> & 
   } else if (active && phase_ == Phase::RUN) {
     msg = runSkill(now);
     if (
-      real_ball && scenario_->max_kick_speed > 0.0 && !msg.chip_enable &&
+      real_ball && scenario_->max_target_kick_speed > 0.0 && !msg.chip_enable &&
       msg.local_planner_config.kick_power_override && isKickDirectionSafe()) {
       kick_speed = std::min<double>(
-        msg.local_planner_config.target_kick_ball_speed, scenario_->max_kick_speed);
+        msg.local_planner_config.target_kick_ball_speed, scenario_->max_target_kick_speed);
     }
     const double heading_error = std::abs(getAngleDiff(msg.target_theta, robot->pose.theta));
     if (!touched_at_ && robot->getDistance(world_model->ball().pos) < TOUCH_DISTANCE) {
@@ -573,7 +595,9 @@ KickBenchSession::calculatePositionCommand(const std::vector<RobotIdentifier> & 
   msg.local_planner_config.kick_power_override = kick_speed > 0.0;
   msg.local_planner_config.target_kick_ball_speed = static_cast<float>(kick_speed);
 
-  publishBall(now);
+  // 実ボールの試験では送らない。
+  // 送ると、virtual_ball:=true のままの launch で、自分の送った座標を追ってしまう
+  if (!real_ball) publishBall(now);
   publishStatus("");
   return {Status::RUNNING, {msg}};
 }
