@@ -50,6 +50,8 @@ if(BUILD_TESTING)
   ament_auto_add_gtest(test_line_kick test/test_line_kick.cpp)
   ament_auto_add_gtest(test_free_kicker test/test_free_kicker.cpp)
   ament_auto_add_gtest(test_kick_old test/test_kick_old.cpp)
+  ament_auto_add_gtest(test_ball_approach test/test_ball_approach.cpp)
+  ament_auto_add_gtest(test_receive_approach test/test_receive_approach.cpp)
   ament_auto_add_gtest(test_command_cycle test/test_command_cycle.cpp)
 endif()
 
