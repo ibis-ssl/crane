@@ -100,8 +100,7 @@ void KickOld::initialize()
       if (getParameter<bool>("use_target_kick_speed") && !getParameter<bool>("chip_kick")) {
         constexpr double MAX_CORRECTION = 15. * degree<double>();
         const Vector2 left = getNormVec(kick_theta + M_PI_2);
-        const double kick_speed = std::max(getParameter<double>("target_kick_speed"), 2.0);
-        const double lateral_ratio = world_model()->ball().vel.dot(left) / kick_speed;
+        const double lateral_ratio = world_model()->ball().vel.dot(left) / straightKickSpeed();
         kick_theta -= std::clamp(
           std::asin(std::clamp(lateral_ratio, -1., 1.)), -MAX_CORRECTION, MAX_CORRECTION);
       }
@@ -162,20 +161,24 @@ auto KickOld::kickWithChip() -> void
   }
 }
 
+auto KickOld::straightKickSpeed() -> double
+{
+  // 蹴った後の球速は、蹴る前の球速にキックの速さが足されたものになる。
+  // 前進して球を押しながら蹴ると、審判の上限（6.5 m/s）を超えるので、前進の分だけ弱める
+  constexpr double MAX_BALL_SPEED = 6.2;
+  constexpr double MIN_KICK_SPEED = 2.0;
+  const Vector2 forward_dir = getNormVec(robot()->pose.theta);
+  const double forward_speed = std::max(
+    {0.0, robot()->vel.linear.dot(forward_dir), world_model()->ball().vel.dot(forward_dir)});
+  return std::min(
+    std::max(getParameter<double>("target_kick_speed"), 0.1),
+    std::max(MIN_KICK_SPEED, MAX_BALL_SPEED - forward_speed));
+}
+
 auto KickOld::kickStraight() -> void
 {
   if (getParameter<bool>("use_target_kick_speed")) {
-    // 蹴った後の球速は、蹴る前の球速にキックの速さが足されたものになる。
-    // 前進して球を押しながら蹴ると、審判の上限（6.5 m/s）を超えるので、前進の分だけ弱める
-    constexpr double MAX_BALL_SPEED = 6.2;
-    constexpr double MIN_KICK_SPEED = 2.0;
-    const Vector2 forward_dir = getNormVec(robot()->pose.theta);
-    const double forward_speed = std::max(
-      {0.0, robot()->vel.linear.dot(forward_dir), world_model()->ball().vel.dot(forward_dir)});
-    command->setKickStraightTargetSpeed(
-      std::min(
-        getParameter<double>("target_kick_speed"),
-        std::max(MIN_KICK_SPEED, MAX_BALL_SPEED - forward_speed)));
+    command->setKickStraightTargetSpeed(straightKickSpeed());
   } else {
     command->kickStraight(getParameter<double>("kick_power"));
   }

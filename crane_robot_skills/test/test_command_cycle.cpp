@@ -159,6 +159,9 @@ TEST_F(CommandCycleTest, KickOldAimsAgainstLateralBallVelocity)
   EXPECT_NEAR(theta(0.6), -std::asin(0.1), 1e-3);
   EXPECT_NEAR(theta(-0.6), std::asin(0.1), 1e-3);
   EXPECT_NEAR(theta(3.0), -15. * M_PI / 180., 1e-3);  // ずらす量には上限がある
+  // 前進の分だけキックを弱めたら（6.2 - 2.2 = 4.0 m/s）、ずらす量もその速さで決める
+  msg.robot_info_ours.front().velocity.x = 2.2;
+  EXPECT_NEAR(theta(0.8), -std::asin(0.2), 1e-3);
 }
 }  // namespace crane
 

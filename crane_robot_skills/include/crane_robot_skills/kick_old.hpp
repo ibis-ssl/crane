@@ -40,6 +40,9 @@ private:
   void kickWithChip();
 
   void kickStraight();
+
+  // 直進キックで指令する速さ [m/s]（use_target_kick_speed のとき）
+  auto straightKickSpeed() -> double;
 };
 }  // namespace crane::skills
 #endif  // CRANE_ROBOT_SKILLS__KICK_OLD_HPP_
