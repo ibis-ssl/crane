@@ -54,6 +54,10 @@ if(BUILD_TESTING)
   target_include_directories(test_travel_time PUBLIC include)
   target_link_libraries(test_travel_time Eigen3::Eigen)
 
+  ament_auto_add_gtest(test_intercept test/test_intercept.cpp)
+  target_include_directories(test_intercept PUBLIC include)
+  target_link_libraries(test_intercept Eigen3::Eigen)
+
   ament_auto_add_gtest(test_pass_kick test/test_pass_kick.cpp)
   target_include_directories(test_pass_kick PUBLIC include)
   target_link_libraries(test_pass_kick Eigen3::Eigen)

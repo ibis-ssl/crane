@@ -5,6 +5,7 @@
 // https://opensource.org/licenses/MIT.
 
 #include <crane_geometry/geometry_operations.hpp>
+#include <crane_physics/intercept.hpp>
 #include <crane_physics/robot_info.hpp>
 #include <crane_physics/travel_time.hpp>
 #include <crane_robot_skills/goalie.hpp>
@@ -272,10 +273,10 @@ void Goalie::inplay(bool enable_emit)
               std::vector<Point> forward_points = getSeparatedPoints(forward_line, 20);
               for (int i = forward_points.size() - 1; i >= 0; --i) {
                 // goalieが前進守備位置に到達する時間
-                double travel_time = getTravelTime(
-                  robot()->pose.pos, robot()->vel.linear, forward_points[i],
-                  motion_profiles::GOALIE_ADVANCE);
-                if (estimated_ball_reach_time > travel_time) {
+                const auto candidate = evaluateIntercept(
+                  forward_points[i], *estimated_ball_reach_time, robot()->pose.pos,
+                  robot()->vel.linear, motion_profiles::GOALIE_ADVANCE);
+                if (candidate.isReachable()) {
                   threat_point = forward_points[i];
                   break;
                 }

@@ -14,6 +14,7 @@
 #include <crane_msgs/msg/practice_mode.hpp>
 #include <crane_msgs/msg/world_model.hpp>
 #include <crane_physics/ball_info.hpp>
+#include <crane_physics/intercept.hpp>
 #include <crane_physics/robot_info.hpp>
 #include <crane_physics/slack_time_config.hpp>
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
@@ -280,11 +281,23 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
 
   struct SlackTimeResult
   {
+    /// 先着の余裕 [s]。ball_time − robot_time + margin。正ならロボットが先に着く。
     double slack_time;
 
     Point intercept_point;
 
     std::shared_ptr<RobotInfo> robot;
+
+    /// ボールが intercept_point に着くまでの時間 [s]
+    double ball_time = 0.0;
+
+    /// ロボットが intercept_point に着くまでの時間 [s]
+    double robot_time = 0.0;
+
+    /// slack_time に足した余裕 [s]。軌道上の候補を並べる経路
+    /// （getSlackInterceptPointAndSlackTimeArray）は slack_time_offset を足す。
+    /// 余裕を含まない値が要るときは ball_time − robot_time を使う。
+    double margin = 0.0;
   };
 
   [[nodiscard]] auto getBallSequence(double t_horizon, double t_step)
