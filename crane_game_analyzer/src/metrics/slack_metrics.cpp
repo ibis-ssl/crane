@@ -23,12 +23,14 @@ void computeSlackForTeam(
     slack_msg.id = robot->id;
 
     if (min_slack) {
+      slack_msg.min.valid = true;
       slack_msg.min.slack_time = min_slack->slack_time;
       slack_msg.min.x = min_slack->intercept_point.x();
       slack_msg.min.y = min_slack->intercept_point.y();
     }
 
     if (max_slack) {
+      slack_msg.max.valid = true;
       slack_msg.max.slack_time = max_slack->slack_time;
       slack_msg.max.x = max_slack->intercept_point.x();
       slack_msg.max.y = max_slack->intercept_point.y();
@@ -68,7 +70,7 @@ auto OurSlackMetric::visualize(
     }
     if (!slack_data) continue;
 
-    if (slack_data->min.slack_time != 0.0) {
+    if (slack_data->min.valid) {
       visualizer->text()
         .position(robot->pose.pos.x(), robot->pose.pos.y() - 0.3)
         .text("min slack: " + std::to_string(slack_data->min.slack_time))
@@ -83,7 +85,7 @@ auto OurSlackMetric::visualize(
         .build();
     }
 
-    if (slack_data->max.slack_time > 0.0) {
+    if (slack_data->max.valid && slack_data->max.slack_time > 0.0) {
       visualizer->text()
         .position(robot->pose.pos.x(), robot->pose.pos.y() - 0.5)
         .text("max slack: " + std::to_string(slack_data->max.slack_time))

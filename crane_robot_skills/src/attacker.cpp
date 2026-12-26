@@ -74,6 +74,10 @@ void Attacker::initialize()
         !world_model()->point_checker.isFriendPenaltyArea(world_model()->ball().pos, 0.15)) {
         // GameAnalysisの既存slackデータで敵との競合チェック（追加計算コストなし）
         const auto & ga = world_model()->getMsg().game_analysis;
+        // 先に着ける点がないロボットの値は 0 のまま比べる（valid を見ない）。
+        // valid で区別すると RECEIVE と KICK の行き来が増え、ボールへ向かう動きは
+        // 変わらなかった（KICK もボールを追うため）。比べている値は「先に着ける最初の点」
+        // での slack で、ほぼ常に 0 に近い。条件は、比べる値を決め直すときに一緒に直す。
         double my_min_slack = -100.0;
         for (const auto & s : ga.our_slack) {
           if (s.id == robot()->id) {

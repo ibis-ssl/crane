@@ -282,13 +282,18 @@ auto WorldModelWrapper::getBallSlackTime(
   const Point & ball_origin, const Vector2 & ball_velocity, double time, const RobotList & robots,
   const SlackTimeConfig & config) -> std::optional<SlackTimeResult>
 {
+  return getSlackTimeAt(ball_origin + ball_velocity * time, ball_velocity, time, robots, config);
+}
+
+auto WorldModelWrapper::getSlackTimeAt(
+  const Point & intercept_point, const Vector2 & ball_velocity, double time,
+  const RobotList & robots, const SlackTimeConfig & config) -> std::optional<SlackTimeResult>
+{
   // https://www.youtube.com/live/bizGFvaVUIk?si=mFZqirdbKDZDttIA&t=1452
 
   if (robots.empty()) {
     return std::nullopt;
   }
-
-  Point intercept_point = ball_origin + ball_velocity * time;
 
   if (!std::isfinite(intercept_point.x()) || !std::isfinite(intercept_point.y())) {
     RCLCPP_WARN(
@@ -336,9 +341,8 @@ auto WorldModelWrapper::getBallSlackTime(
   const Point & intercept_point, double time, const RobotList & robots,
   const SlackTimeConfig & config) -> std::optional<SlackTimeResult>
 {
-  // 事前計算済みのインターセプト地点をそのまま渡す。
-  // Vector2::Zero() を速度に指定することで intercept_point + Zero * time = intercept_point となる。
-  return getBallSlackTime(intercept_point, Vector2::Zero(), time, robots, config);
+  // ボールの向きを与えないので、回り込みの時間は足さない。
+  return getSlackTimeAt(intercept_point, Vector2::Zero(), time, robots, config);
 }
 
 auto WorldModelWrapper::getBallSequence(double t_horizon, double t_step)
@@ -379,7 +383,10 @@ auto WorldModelWrapper::getSlackInterceptPointAndSlackTimeArray(
          }) |
          ranges::views::transform([&](const auto & ball_state) -> std::optional<SlackTimeResult> {
            auto [p_ball, t_ball] = ball_state;
-           auto slack = getBallSlackTime(p_ball, t_ball, robots, config);
+           // その点を通るときのボール速度を渡す。ボールの後ろから追う機体には、
+           // 前へ回り込む時間が足される。
+           auto slack =
+             getSlackTimeAt(p_ball, ball_.getPredictedVelocity(t_ball), t_ball, robots, config);
            if (slack) {
              // 余裕を足した値を slack_time に入れる。足したぶんは margin に残す。
              slack->margin = config.slack_time_offset;
