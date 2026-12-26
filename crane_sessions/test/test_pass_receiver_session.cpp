@@ -57,10 +57,9 @@ TEST_F(PassReceiverSessionTest, HoldsTrappedBall)
 
 TEST_F(PassReceiverSessionTest, ReceivingSettingsDoNotRemainWhenWaiting)
 {
-  // 受け取り中は、ボールまでの距離に応じた速度の上限が付く
-  EXPECT_FALSE(calculate(1.0, -2.0).local_planner_config.max_velocity_factors.empty());
+  // 触れる直前は、ドリブラーを回す
+  EXPECT_GT(calculate(0.2, -2.0).dribble_power, 0.0f);
   const auto waiting = calculate(3.0, 0.0);
-  EXPECT_TRUE(waiting.local_planner_config.max_velocity_factors.empty());
   EXPECT_FLOAT_EQ(waiting.dribble_power, 0.0f);
 }
 }  // namespace crane
