@@ -67,6 +67,7 @@ namespace crane::skills
 {
 Status Receive::update()
 {
+  if (const char * p = std::getenv("CRANE_RX_POLICY")) setParameter("policy", std::string(p));  // TMP比較用
   if (getParameter<std::string>("policy") == "approach") {
     return updateWithApproach();
   }

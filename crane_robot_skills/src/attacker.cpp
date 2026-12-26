@@ -66,6 +66,7 @@ void Attacker::initialize()
   addTransition(
     static_cast<int>(AttackerState::ENTRY_POINT), static_cast<int>(AttackerState::RECEIVE),
     [this]() -> bool {
+      if (std::getenv("CRANE_RX_ONLY")) return true;  // TMP比較用
       // ボールが遠くにいて動いている場合にRECEIVEへ遷移する。
       // Attackerはボール取得が役割なので、転がるボールを積極的に追いかけるべきである。
       if (
@@ -101,6 +102,7 @@ void Attacker::initialize()
   addTransition(
     static_cast<int>(AttackerState::RECEIVE), static_cast<int>(AttackerState::ENTRY_POINT),
     [this]() -> bool {
+      if (std::getenv("CRANE_RX_ONLY")) return false;  // TMP比較用
       using std::chrono_literals::operator""s;
       if (world_model()->ball().isStopped(MOVING_BALL_VELOCITY)) {
         // ボールが止まっている
@@ -135,6 +137,10 @@ void Attacker::initialize()
     });
 
   addStateFunction(static_cast<int>(AttackerState::RECEIVE), [this]() -> Status {
+    if (std::getenv("CRANE_RX_ONLY")) {  // TMP比較用。パスの受け手と同じ、Receive の既定の設定で受ける
+      receive_skill.setParameter("enable_redirect", false);
+      return receive_skill.run();
+    }
     auto redirect_target = [&]() -> Point {
       double angle = GoalKick::getBestAngleToShootFromPoint(
         deg2rad(10.0), robot()->pose.pos, world_model(), visualizer);

@@ -107,17 +107,6 @@ jobs:
             type=gha,scope=scenario-develop
             type=gha,scope=scenario
 
-      # 直前のビルドの build ステージを再利用するため、再コンパイルは発生しない
-      - name: Run unit tests
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/Dockerfile
-          target: unit-test
-          cache-from: |
-            type=registry,ref=ghcr.io/${{ github.repository }}:deps-jazzy
-            type=gha,scope=scenario-develop
-
       - name: Show disk usage
         if: always()
         run: df -h /
@@ -136,12 +125,12 @@ jobs:
       fail-fast: false
       matrix:
         env:
-          # - TEST: STOP_AVOID_BALL
-          - TEST: STOP_ROBOT_SPEED
-          - TEST: emit_from_penalty_01
-          - TEST: BALL_PLACEMENT_NEAR_WALL
-          - TEST: PENALTY_AREA_BYPASS_STABILITY
-          - TEST: VISIBILITY_OBSTACLE_AVOIDANCE
+          - {TEST: TMP_RECEIVE_BENCH, ID: b1, ONLY: '1'}
+          - {TEST: TMP_RECEIVE_BENCH, ID: b2, ONLY: '1'}
+          - {TEST: TMP_RECEIVE_BENCH, ID: b3, ONLY: '1'}
+          - {TEST: TMP_RECEIVE_BENCH, ID: b4, ONLY: '1'}
+          - {TEST: MOVING_BALL_CHARACTERIZATION, ID: c1, ONLY: ''}
+          - {TEST: MOVING_BALL_CHARACTERIZATION, ID: c2, ONLY: ''}
 
     runs-on: ubuntu-latest
     steps:
@@ -198,103 +187,36 @@ jobs:
       - name: Prepare SSL log recorder
         run: bash scripts/scenario_test/prepare_recorder.sh "$RUNNER_TEMP/ssl-log-recorder"
 
-      - name: Start Docker Compose services
-        run: |
-          for i in 1 2 3; do
-            docker compose -f docker/scenario/docker-compose.yaml up -d && break
-            echo "Attempt $i failed, retrying in 10s..."
-            docker compose -f docker/scenario/docker-compose.yaml down 2>/dev/null || true
-            sleep 10
-          done
+      - name: Compare receive policies
+        timeout-minutes: 45
         env:
           CRANE_TAG: scenario-${{ github.sha }}
           USE_LOCAL: '0'
-
-      - name: Wait for crane to start
-        timeout-minutes: 5
-        run: |
-          sleep 5
-
-      # cm4-sim は位置制御ループそのもの。落ちているとテストは無意味に失敗し、
-      # 原因が crane 側にあるように見えてしまうのでここで切り分ける。
-      - name: Check simulator stack is up
-        run: |
-          docker compose -f docker/scenario/docker-compose.yaml ps
-          for svc in erforce-sim cm4-sim crane; do
-            state="$(docker inspect -f '{{.State.Running}}' "$svc" 2>/dev/null || echo missing)"
-            if [ "$state" != "true" ]; then
-              echo "::error::サービス $svc が起動していません (state=$state)"
-              docker compose -f docker/scenario/docker-compose.yaml logs "$svc" || true
-              exit 1
-            fi
-          done
-
-      - name: Run pytest
-        id: pytest
-        env:
           SSL_LOG_RECORDER_FEEDBACK_ENABLED: "false"
         run: |
           source env/bin/activate
-          pytest scenario_test/${{ matrix.env.TEST }}.py --vision_port=10020 --referee_port=11003 --logging \
-            --log_recorder="$RUNNER_TEMP/ssl-log-recorder"
+          C=docker/scenario/docker-compose.yaml
+          [ -n "${{ matrix.env.ONLY }}" ] && export CRANE_RX_ONLY=1
+          for i in 1 2 3 4; do docker compose -f $C pull -q && break; sleep 10; done
+          for rep in 1 2 3; do for policy in closest approach; do
+            export CRANE_RX_POLICY=$policy
+            docker compose -f $C up -d; sleep 6
+            for svc in erforce-sim cm4-sim crane; do
+              echo "$svc $(docker inspect -f '{{.State.Running}}' $svc)"
+            done
+            f=result_${{ matrix.env.ID }}_${policy}_${rep}.txt
+            timeout 300 pytest -rP scenario_test/${{ matrix.env.TEST }}.py --vision_port=10020 --referee_port=11003 \
+              --logging --log_recorder="$RUNNER_TEMP/ssl-log-recorder" > $f 2>&1 || echo "失敗 $f"
+            docker compose -f $C logs crane > crane_${f} 2>&1
+            grep -cE "^(RX_RESULT|MOVING_BALL_RESULT)" $f || tail -30 $f
+            docker compose -f $C down -t 3
+          done; done
 
-      - name: Get and print logs
+      - name: Upload results
         if: always()
-        run: docker compose -f docker/scenario/docker-compose.yaml logs
-
-      - name: Clean up Docker Compose services
-        if: always()
-        run: docker compose -f docker/scenario/docker-compose.yaml down
-
-      - name: setup ssl-log-video
-        if: ${{ failure() || contains(github.event.pull_request.labels.*.name, 'シナリオテスト動画出力') }}
-        run: |
-          export PATH=$PATH:/usr/local/go/bin && \
-          git clone https://github.com/ibis-ssl/ssl-go-tools.git -b video && \
-          cd ssl-go-tools/cmd/ssl-log-video && \
-          go mod tidy && \
-          go build -o ssl-log-video ssl-log-video.go && \
-          chmod +x ssl-log-video
-
-      - name: make log video
-        if: ${{ failure() || contains(github.event.pull_request.labels.*.name, 'シナリオテスト動画出力') }}
-        run: |
-          export PATH=$PATH:/usr/local/go/bin
-          sudo apt update
-          sudo apt install -y ffmpeg
-          find . -maxdepth 1 -type f -name '*.log.gz' -exec sh -c '
-            log=${1%.gz}
-            if ! gunzip -c "$1" > "$log.partial"; then
-              rm -f "$log.partial"
-              exit 1
-            fi
-            mv "$log.partial" "$log" &&
-              ./ssl-go-tools/cmd/ssl-log-video/ssl-log-video -file "$log" -output "$log.avi" &&
-              ffmpeg -i "$log.avi" -vcodec libx264 -acodec aac "$log.mp4"
-          ' _ {} \;
-
-      - name: Upload video
-        id: upload-video
-        if: ${{ failure() || contains(github.event.pull_request.labels.*.name, 'シナリオテスト動画出力') }}
         uses: actions/upload-artifact@v5
         with:
-          name: ${{ matrix.env.TEST}}-failure-log-video
-          path: '*.mp4'
-
-      - name: Upload log
-        id: upload-log
-        if: ${{ failure() || contains(github.event.pull_request.labels.*.name, 'シナリオテスト動画出力') }}
-        uses: actions/upload-artifact@v5
-        with:
-          name: ${{ matrix.env.TEST}}-failure-log
-          path: '*.log'
-
-      - name: Comment PR with Artifact URL
-        if: ${{ failure() && github.event_name == 'pull_request' }}
-        # フォーク PR では書き込み権限が無く 403 になる。本来のテスト失敗を隠さないよう無視する
-        continue-on-error: true
-        uses: peter-evans/create-or-update-comment@v4
-        with:
-          issue-number: ${{ github.event.pull_request.number }}
-          body: |
-            Failure logs: ${{ steps.upload-video.outputs.artifact-url }}
+          name: result-${{ matrix.env.ID }}
+          path: |
+            result_*.txt
+            crane_result_*.txt

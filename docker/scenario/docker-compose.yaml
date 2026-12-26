@@ -68,6 +68,8 @@ services:
     # 渡さないと常に既定値になる（compose はホストの環境変数を自動転送しない）。
     environment:
       - CRANE_TRACKER_SOURCE=port
+      - CRANE_RX_POLICY
+      - CRANE_RX_ONLY
     command: |
       bash -c "
       source /root/ibis_ws/install/setup.bash &&
