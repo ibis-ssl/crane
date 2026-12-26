@@ -103,10 +103,20 @@ void KickOld::initialize()
                                 getAngle(target - robot()->pose.pos))) *
                                 ratio;
       Vector2 move_vec = getNormVec(move_direction);
+
+      // 蹴る前の球の横速度はキックの後も残るので、その分だけ狙う向きを逆へずらす
+      double kick_theta = getAngle(target - ball_pos);
+      if (getParameter<bool>("use_target_kick_speed") && !getParameter<bool>("chip_kick")) {
+        constexpr double MAX_CORRECTION = 15. * degree<double>();
+        const Vector2 left = getNormVec(kick_theta + M_PI_2);
+        const double kick_speed = std::max(getParameter<double>("target_kick_speed"), 2.0);
+        const double lateral_ratio = world_model()->ball().vel.dot(left) / kick_speed;
+        kick_theta -= std::clamp(
+          std::asin(std::clamp(lateral_ratio, -1., 1.)), -MAX_CORRECTION, MAX_CORRECTION);
+      }
+
       double move_vec_gain = [&]() {
-        if (
-          std::abs(getAngleDiff(getAngle(target - ball_pos), robot()->pose.theta)) <
-          2.5 * degree<double>()) {
+        if (std::abs(getAngleDiff(kick_theta, robot()->pose.theta)) < 2.5 * degree<double>()) {
           return 0.4;
         } else {
           return 0.2;
@@ -116,7 +126,8 @@ void KickOld::initialize()
       Vector2 ball_away_vec = (robot()->pose.pos - world_model()->ball().pos).normalized();
       double ball_away_gain = 0.0;
 
-      command->lookAtFrom(target, ball_pos)
+      // setDribblerTargetPosition は設定済みの向きから機体の位置を決めるので、向きを先に設定する
+      command->setTargetTheta(kick_theta)
         .setDribblerTargetPosition(
           robot()->pose.pos + move_vec * move_vec_gain + world_model()->ball().vel * 0.5 +
           ball_away_vec * ball_away_gain)
