@@ -122,6 +122,7 @@ auto WorldModelWrapper::update(const crane_msgs::msg::WorldModel & world_model) 
   theirs_.max_allowed_bots = world_model.their_max_allowed_bots;
 
   ball_.fromMsg(world_model.ball_info);
+  slack_config_.updateFromMsg(world_model.slack_config);
   ball_.ball_speed_hysteresis.update(ball_.vel.norm());
   ball_.side_hysteresis.update(ball_.pos.y());
 
@@ -386,7 +387,7 @@ auto WorldModelWrapper::getSlackInterceptPointAndSlackTimeArray(
   const RobotList & robots, const SlackTimeConfig & config) -> std::vector<SlackTimeResult>
 {
   // 減速モデル（BallPhysicsModel）を使ってボールシーケンスを生成する。
-  // 等速直線モデルとは異なり、実際のボール減速（~0.7 m/s²）を考慮した
+  // 等速直線モデルとは異なり、実際のボールの減速を考慮した
   // インターセプト候補を計算できる。
   std::vector<std::pair<Point, double>> ball_sequence;
   if (ball_.isMoving(config.velocity_epsilon)) {

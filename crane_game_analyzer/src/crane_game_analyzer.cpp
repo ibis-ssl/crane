@@ -45,24 +45,10 @@ GameAnalyzerComponent::GameAnalyzerComponent(const rclcpp::NodeOptions & options
   kick_event_detector_ = std::make_unique<KickEventDetector>();
 
   // キック予測モデル初期化（ongoing_kickの予測トレース生成に使用）
-  std::string ball_physics_config_path =
-    crane::get_or_declare_parameter(this, "ball_physics_config_path", "");
-  std::shared_ptr<BallPhysicsModel> ball_physics_model;
-  if (!ball_physics_config_path.empty()) {
-    auto full_config_path = crane::resolve_package_path(
-      get_logger(), "crane_world_model_publisher", ball_physics_config_path);
-    try {
-      ball_physics_model = BallPhysicsModelFactory::createWithYAMLConfig(full_config_path);
-      RCLCPP_INFO(get_logger(), "ボール物理設定を読み込みました: %s", full_config_path.c_str());
-    } catch (const std::exception & ex) {
-      RCLCPP_WARN(
-        get_logger(), "ボール物理設定の読み込みに失敗 (%s): %s。デフォルト設定を使用します",
-        full_config_path.c_str(), ex.what());
-      ball_physics_model = BallPhysicsModelFactory::getInstance();
-    }
-  } else {
-    ball_physics_model = BallPhysicsModelFactory::getInstance();
-  }
+  // ボール物理は world model のボールが持つモデルを共有する。
+  // world_model_publisher が配る設定で、このモデルがその場で更新される。
+  const std::shared_ptr<BallPhysicsModel> ball_physics_model =
+    world_model->ball().getPhysicsModel();
 
   std::string kicker_physics_config_path =
     crane::get_or_declare_parameter(this, "kicker_physics_config_path", "");

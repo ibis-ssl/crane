@@ -7,6 +7,7 @@
 #ifndef CRANE_PHYSICS__SLACK_TIME_CONFIG_HPP_
 #define CRANE_PHYSICS__SLACK_TIME_CONFIG_HPP_
 
+#include <crane_msgs/msg/slack_time_config.hpp>
 #include <crane_utils/parameter.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <string>
@@ -90,6 +91,45 @@ struct SlackTimeConfig
     crane::get_or_declare_parameter(node, prefix + "circling_radius", config.circling_radius);
 
     return config;
+  }
+
+  [[nodiscard]] auto toMsg() const -> crane_msgs::msg::SlackTimeConfig
+  {
+    crane_msgs::msg::SlackTimeConfig msg;
+    msg.robot_max_acceleration = robot_max_acceleration;
+    msg.robot_max_velocity = robot_max_velocity;
+    msg.time_horizon = time_horizon;
+    msg.time_step = time_step;
+    msg.slack_time_offset = slack_time_offset;
+    msg.distance_horizon = distance_horizon;
+    msg.velocity_epsilon = velocity_epsilon;
+    msg.circling_radius = circling_radius;
+    return msg;
+  }
+
+  /**
+   * @brief メッセージの値で上書きする
+   *
+   * @return 上書きしたら true。未設定のメッセージ（ゼロ初期化）なら何もせず false
+   *
+   * @details 加速度・最高速度・時間刻みが 0 以下だと到達時間や軌道の評価が成り立たないので、
+   *          未設定とみなして手元の値を保つ。
+   */
+  auto updateFromMsg(const crane_msgs::msg::SlackTimeConfig & msg) -> bool
+  {
+    if (
+      msg.robot_max_acceleration <= 0.0 || msg.robot_max_velocity <= 0.0 || msg.time_step <= 0.0) {
+      return false;
+    }
+    robot_max_acceleration = msg.robot_max_acceleration;
+    robot_max_velocity = msg.robot_max_velocity;
+    time_horizon = msg.time_horizon;
+    time_step = msg.time_step;
+    slack_time_offset = msg.slack_time_offset;
+    distance_horizon = msg.distance_horizon;
+    velocity_epsilon = msg.velocity_epsilon;
+    circling_radius = msg.circling_radius;
+    return true;
   }
 };
 
