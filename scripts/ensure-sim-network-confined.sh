@@ -7,7 +7,8 @@
 # 系コンテナ(erforce-sim + ssl-game-controller等)を起動する経路は全て
 # この隔離設定を適用してから起動すること。
 #
-# 常に適用を試み、失敗したら起動を中断する（fail-closed）。sudoのパスワード入力が
+# 設定済みかどうかを root 権限なしで調べ、設定済みなら sudo を呼ばずに終わる。
+# 未設定か判定できないときは適用を試み、失敗したら起動を中断する（fail-closed）。sudoのパスワード入力が
 # できない非対話環境で意図的にスキップしたい場合のみ、CRANE_ALLOW_MULTICAST_LEAK=1 を
 # 明示的に指定すること（現状このリポジトリのCIはこの経路を通らないため、通常は不要）。
 set -euo pipefail
@@ -17,6 +18,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ ${CRANE_ALLOW_MULTICAST_LEAK:-0} == "1" ]]; then
     echo "⚠️  CRANE_ALLOW_MULTICAST_LEAK=1 が指定されているため、マルチキャスト隔離設定を明示的にスキップします。" >&2
     echo "    (Wi-Fi/LANへのマルチキャスト漏洩を防げません。物理Wi-Fiが無い使い捨て環境以外では指定しないこと)" >&2
+    exit 0
+fi
+
+if "${SCRIPT_DIR}/setup-multicast.sh" --check; then
     exit 0
 fi
 
