@@ -30,7 +30,7 @@ public:
     setParameter("enable_active_receive", true);
     setParameter("enable_redirect", false);
     setParameter("redirect_target", Point(0, 0));
-    setParameter("redirect_kick_power", 0.3);
+    setParameter("redirect_kick_speed", 3.9);  // 蹴り返す初速 [m/s]
 
     // Visualization toggles
     setParameter("viz_ball_traj", true);

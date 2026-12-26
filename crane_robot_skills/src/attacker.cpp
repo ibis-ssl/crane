@@ -164,7 +164,6 @@ void Attacker::initialize()
       printTextOnRobot("RECEIVE::REDIRECT");
       receive_skill.setParameter("enable_redirect", true);
       receive_skill.setParameter("redirect_target", redirect_target);
-      receive_skill.setParameter("redirect_kick_power", 0.4);
     } else {
       printTextOnRobot("RECEIVE::NORMAL");
       receive_skill.setParameter("enable_redirect", false);
