@@ -124,7 +124,7 @@ TEST(RobotPacket, EncodeDecode)
 //
 // 上の EncodeDecode は serialize -> deserialize の「対称性」しか見ていないため、
 // 両者が同じ誤ったオフセットを使っていても通ってしまう。robot_packet.h は
-// crane / G474_Orion_main / framework の 3 リポジトリで共有される正本であり、
+// 配置の基準は specs/common/control_packet.md にあり、
 // 守るべきは絶対オフセットそのものなので、ここで直接固定する。
 TEST(RobotPacket, Mode4ByteLayout)
 {

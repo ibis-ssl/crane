@@ -109,7 +109,7 @@ public:
     ++valid_packet_count_;
     receive_timestamps_.push_back(stamp);
     pruneTimestampsLocked();
-    // J13で未取得の姿勢はNaN。通信統計には含め、制御用の平均には渡さない。
+    // Atlasで未取得の姿勢（specs/common/feedback_packet.md）はNaN。通信統計には含め、制御用の平均には渡さない。
     // 位置・オドメトリ速度は現行のAtlasでは常にNaN（specs/common/feedback_packet.md）なので
     // 除外の条件にしない。条件にすると Atlas の帰還が一切配信されず、機体種別や駆動状態も届かない。
     // 位置のNaNは集約後もNaNのまま配信し、消費側が有限判定で扱う。

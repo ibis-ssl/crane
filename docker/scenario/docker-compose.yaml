@@ -35,7 +35,7 @@ services:
   # --feedback-port-base は simulator-cli の --ibis-feedback-port-base と揃える。
   # 購読した受信者には購読パケットの送信元へ個別に unicast で返す。
   #
-  # イメージは commit SHA で固定する。latest に追従させると Orion_CM4 側の push だけで
+  # イメージは commit SHA で固定する。latest に追従させると イメージの公開元への push だけで
   # crane の CI が壊れ、crane のリグレッションに見えてしまう。
   # 更新するときは CM4_SIM_TAG で試したうえでこの既定値を上げる。
   cm4-sim:

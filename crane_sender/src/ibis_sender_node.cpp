@@ -49,7 +49,7 @@ constexpr int AI_CMD_V2_ROBOT_NUM = 11;
 // 先頭は機体 ID ではなくコマンド本体の byte 1 と同じ CHECK_COUNTER。
 // 機体は実機なら宛先 IP、sim なら宛先で識別される
 constexpr int AI_CMD_V2_PACKET_SIZE = AI_CMD_V2_SIZE + 1;
-// 位置制御設定パケットのフォーマット版（Orion_CM4 cm4/bridge/config_packet.h の byte 4）
+// 位置制御設定パケットのフォーマット版（specs/common/config_packet.md の byte 4）
 constexpr uint8_t POSITION_CONTROL_CONFIG_VERSION = 2;
 // version 3 は version 2 に lateral_acceleration / path_deceleration / lookahead_distance を
 // 足した 40 バイト（specs common/motion_control_packets.md「位置制御設定：version 3」）。
@@ -151,7 +151,7 @@ private:
   // 経路頂点を追従に使うか。false なら基本指令（サブゴール＋終端速度）だけを使う
   bool atlas_use_path_ = true;
   // PAD_POLAR 経路で送るモード。5 = Mode 5 A1（既定）、3 = Mode 3。
-  // A1 の既定値は Orion_CM4 の参照 GUI（host/apps/main_network_gui.py）と同じ。
+  // A1 の形式は specs/common/control_modes.md を参照。
   int atlas_pad_polar_mode_ = 5;
   double atlas_agility_ = 1.0;           // 機動性 0..1
   double atlas_yaw_priority_ = 0.6;      // 方位優先度 0..1
@@ -873,7 +873,7 @@ private:
   }
 
   /**
-   * @brief 位置制御ゲインを CM4 へ送る（Orion_CM4 cm4/bridge/config_packet.h、28 バイト固定）
+   * @brief 位置制御ゲインを CM4 へ送る（specs/common/config_packet.md、v3 は specs/common/motion_control_packets.md）
    *
    * 位置制御ループは CM4 側で閉じているので、ゲインを変えるにはロボットへ届ける必要がある。
    * 指令パケットに相乗りさせないのは、64 バイトのレイアウトが crane / G474 / framework /
@@ -930,7 +930,7 @@ private:
     config_msg.ki = static_cast<float>(get_parameter("position_control.ki").as_double());
     config_msg.kd = static_cast<float>(get_parameter("position_control.kd").as_double());
 
-    // 並び順は Orion_CM4 cm4/bridge/config_packet.h の byte 8..27 と対応する。
+    // 並び順は specs/common/config_packet.md の byte 8..27 と対応する。
     const float values[5] = {
       config_msg.kp, config_msg.deceleration, config_msg.tolerance, config_msg.ki, config_msg.kd};
 

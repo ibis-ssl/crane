@@ -8,7 +8,7 @@
 """robot_packet.h と ibis_sender_node.cpp から layout.py を生成する。
 
 このツールが存在する理由: 同じバイトオフセット表が既に crane の robot_packet.h、
-Orion_CM4 の packet_codec.py、scenario_test/dump_ibis_packets.py に散らばっている。
+機体側のデコーダ（仕様は specs/common/control_packet.md）、scenario_test/dump_ibis_packets.py に散らばっている。
 4 つ目を手書きで増やすと、ヘッダが動いたときに黙ってずれる。
 
 特に注意するのは「レンジ」で、これは enum ではなく serialize 本体の
