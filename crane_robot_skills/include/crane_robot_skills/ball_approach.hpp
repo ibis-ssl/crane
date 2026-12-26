@@ -182,18 +182,35 @@ inline auto planBallTrap(const BallApproachInput & in, const BallApproachConfig 
   // 前の周期の点にまだ間に合い、早くなる分も小さければ、点を変えない。
   // 機体が近づくほど早い点が見つかり続け、目標がボールへ寄っていくのを防ぐ
   if (kept) {
-    const double max_shift = 0.5 * config.time_step * in.ball_velocity(0.0).norm() + 0.05;
-    const bool on_trajectory = (kept->contact - *in.previous_contact).norm() <= max_shift;
+    // 刻みの間を詰めて、前の点に最も近い、今の軌道上の点を求める。前の点そのものは使わない。
+    // ボールは予測からずれて止まるので、古い予測の点に留まると触れられない
+    const auto error = [&](double t) {
+      return (in.ball_position(t) - *in.previous_contact).norm();
+    };
+    double lower = std::max(0.0, kept->ball_time - config.time_step);
+    double upper = std::min(end, kept->ball_time + config.time_step);
+    for (int k = 0; k < 12; ++k) {
+      const double third = (upper - lower) / 3.0;
+      if (error(lower + third) < error(upper - third)) {
+        upper -= third;
+      } else {
+        lower += third;
+      }
+    }
+    if (
+      const auto refined = evaluate(0.5 * (lower + upper));
+      in.is_allowed(refined.contact) && std::isfinite(refined.robot_time)) {
+      kept = refined;
+    }
+    constexpr double MAX_PREDICTION_CHANGE = 0.1;  // これより離れたら、別の軌道とみなす [m]
+    const bool on_trajectory =
+      (kept->contact - *in.previous_contact).norm() <= MAX_PREDICTION_CHANGE;
     // 触れる位置のそばでは、わずかな行き過ぎで余裕が大きく減るので、見積もりによらず留まる
     const bool in_time = kept->slack() >= config.keep_slack ||
                          kept->ball_time >= in.ball_stop_time ||
                          (kept->target - in.robot_position).norm() < config.cushion_distance;
     if (on_trajectory && in_time && kept->ball_time - plan.ball_time < config.switch_gain) {
-      // 刻みの分だけずれるので、元の点に合わせ直す
-      const Vector2 shift = *in.previous_contact - kept->contact;
       plan = *kept;
-      plan.contact += shift;
-      plan.target += shift;
       plan.reachable = true;
     }
   }
