@@ -29,7 +29,11 @@ ament_export_dependencies(diagnostic_updater)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
+  find_package(ament_cmake_gtest REQUIRED)
+  find_package(rclcpp REQUIRED)
   ament_lint_auto_find_test_dependencies()
+  ament_auto_add_gtest(test_async_udp_receiver test/test_async_udp_receiver.cpp)
+  ament_target_dependencies(test_async_udp_receiver rclcpp)
 endif()
 
 ament_auto_package(USE_SCOPED_HEADER_INSTALL_DIR)
