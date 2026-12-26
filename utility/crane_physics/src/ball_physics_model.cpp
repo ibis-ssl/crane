@@ -184,19 +184,8 @@ auto BallPhysicsModel::getMaxDistance(
 
 auto BallPhysicsModel::getFlyingLandingTime(double pos_z, double vel_z) const -> double
 {
-  // z(t) = pos_z + vel_z * t + 0.5 * gravity * t^2 = 0 を解く。
-  // gravity < 0 で z(t) は上に凸なので、大きい方の根が下降して地面に達する時刻になる。
-  // 小さい方の根は pos_z < 0 から上昇して地面を通過する時刻なので着地には使わない。
-  const double a = 0.5 * config_.gravity;
-  const double discriminant = vel_z * vel_z - 4 * a * pos_z;
-  if (discriminant < 0) {
-    // pos_z < 0 のまま地面まで上がらない
-    return 0.0;
-  }
-  const double sqrt_discriminant = std::sqrt(discriminant);
-  const double landing_time =
-    std::max((-vel_z + sqrt_discriminant) / (2 * a), (-vel_z - sqrt_discriminant) / (2 * a));
-  return landing_time > 1e-6 ? landing_time : 0.0;
+  // 地面に届かない場合（pos_z < 0 のまま上がりきらない）は、すでに着地しているものとして扱う
+  return parabolicLandingTime(pos_z, vel_z, config_.gravity).value_or(0.0);
 }
 
 auto BallPhysicsModel::getRollingStopTime(const Point & velocity) const -> double
