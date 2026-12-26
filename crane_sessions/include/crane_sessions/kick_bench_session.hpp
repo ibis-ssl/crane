@@ -141,6 +141,7 @@ private:
   std::shared_ptr<PositionCommandWrapper> command_;
   std::shared_ptr<skills::SkillInterface> skill_;
   std::shared_ptr<skills::SkillInterface> placement_;
+  double placement_edge_margin_ = 0.0;
 };
 }  // namespace crane
 #endif  // CRANE_SESSIONS__KICK_BENCH_SESSION_HPP_

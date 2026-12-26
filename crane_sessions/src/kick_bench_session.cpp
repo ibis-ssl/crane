@@ -41,7 +41,8 @@ constexpr double PLACE_TIMEOUT_SEC = 60.0;
 constexpr double PLACE_TOLERANCE = 0.15;
 constexpr double REACH = 0.1;              // 機体の中心から、前にある球の中心まで
 constexpr double PLACE_EDGE_MARGIN = 0.3;  // 線からこの距離より外の球は、端にあるとみなす
-constexpr double PLACE_CLEARANCE = 0.22;   // 戻した後、機体が球から離れる距離
+constexpr double PLACE_EDGE_BAND = 0.08;
+constexpr double PLACE_CLEARANCE = 0.22;  // 戻した後、機体が球から離れる距離
 constexpr double PLACE_MAX_VELOCITY = 1.0;
 constexpr double PLACE_MAX_DRIBBLE = 0.6;
 constexpr double BALL_LOST_SEC = 1.0;
@@ -293,10 +294,22 @@ auto KickBenchSession::placeBall(double now) -> crane_msgs::msg::RobotCommand
     placement_ = std::make_shared<skills::SingleBallPlacement>(config_.robot_id, world_model);
     placement_->setParameter("placement_x", trial().ball.x());
     placement_->setParameter("placement_y", trial().ball.y());
-    // 端の近くの球は、外側へ回り込まず、内側から近づいて引き戻す。
-    // 外側へ出ると Vision から外れ、機体の位置が分からなくなる
-    placement_->setParameter("コート端判定のオフセット", -PLACE_EDGE_MARGIN);
+    placement_edge_margin_ = PLACE_EDGE_MARGIN;
   }
+  // 端の近くの球は、外側へ回り込まず、内側から近づいて引き戻す。
+  // 外側へ出ると Vision から外れ、機体の位置が分からなくなる。
+  // スキルは境目の内側 0.05 m では引き戻す先を球の位置にしてしまい、球を外へ押し出す。
+  // 球がそこにあれば境目を外へずらし、端ではないとみなさせる
+  const Point half = world_model->fieldSize() * 0.5;
+  const double beyond_edge =
+    std::max(std::abs(ball.pos.x()) - half.x(), std::abs(ball.pos.y()) - half.y()) +
+    PLACE_EDGE_MARGIN;
+  if (beyond_edge > 0.0) {
+    placement_edge_margin_ = PLACE_EDGE_MARGIN;
+  } else if (beyond_edge > -PLACE_EDGE_BAND) {
+    placement_edge_margin_ = PLACE_EDGE_MARGIN - PLACE_EDGE_BAND;
+  }
+  placement_->setParameter("コート端判定のオフセット", -placement_edge_margin_);
   // スキルは目標を審判の指示からも読むので、呼ぶ間だけ書き換える
   auto & situation = world_model->getEditableMsg().play_situation;
   const auto original = situation;
