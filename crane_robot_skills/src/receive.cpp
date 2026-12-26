@@ -145,7 +145,7 @@ Status Receive::update()
       return getIntermediateAngle(getAngle(to_ball), getAngle(to_target));
     }();
     command->dribble(0.0)
-      .kickStraight(getParameter<double>("redirect_kick_power"))
+      .setKickStraightTargetSpeed(getParameter<double>("redirect_kick_speed"))
       .setTargetTheta(target_angle);
 
     // Redirect preview (incoming and outgoing directions)
@@ -207,6 +207,7 @@ Status Receive::updateWithApproach()
   const bool redirect = getParameter<bool>("enable_redirect");
   if (redirect) {
     input.redirect_target = getParameter<Point>("redirect_target");
+    input.redirect_speed = getParameter<double>("redirect_kick_speed");
   }
   input.is_allowed = [&](const Point & p) {
     return world_model()->point_checker.isFieldInside(p) &&
@@ -234,7 +235,7 @@ Status Receive::updateWithApproach()
     command->disableBallAvoidance();
   }
   if (redirect) {
-    command->dribble(0.0).kickStraight(getParameter<double>("redirect_kick_power"));
+    command->dribble(0.0).setKickStraightTargetSpeed(input.redirect_speed);
   } else {
     // 触れる少し前から、止めた後も回し続ける
     constexpr double DRIBBLE_DISTANCE = 0.3;

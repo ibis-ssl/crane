@@ -40,6 +40,10 @@ struct BallApproachConfig
   double cushion_time = 0.25;  // [s]
   double cushion_ratio = 0.5;
   double cushion_distance = 0.15;  // 触れる位置からこれより離れていれば、下がらずに寄る [m]
+  // 蹴り返すとき、ボールは蹴るまでの間に口の中を横へ流れ、端に当たると大きくそれる。
+  // 流れる側へ機体をずらして、口の来た側へ入れる。横の速さが下の値に満たなければ比例して減らす
+  double redirect_offset = 0.012;      // [m]
+  double redirect_offset_speed = 0.5;  // [m/s]
 };
 
 struct BallApproachInput
@@ -54,6 +58,7 @@ struct BallApproachInput
   std::optional<Point> previous_contact;
   /// 受けたボールをそのまま蹴り返す先。なければ、ボールへ正対して受け止める
   std::optional<Point> redirect_target;
+  double redirect_speed = 4.0;  // 蹴り返す初速 [m/s]。機体の向きを決めるのに使う
   /// ボールに触れてよい点か（フィールドの中、ペナルティエリアの外など）
   std::function<bool(const Point &)> is_allowed = [](const Point &) { return true; };
   /// ボールがここで遮られるか。true なら、その先の軌道は調べない
@@ -72,6 +77,32 @@ struct BallApproachPlan
   bool needs_ball_avoidance;  // 今のボールをよけて回り込む必要があるか
   [[nodiscard]] auto slack() const -> double { return ball_time - robot_time; }
 };
+
+/// @brief 来たボールを out_angle へ蹴り返すための、機体の向きを求める [rad]
+///
+/// 機体の正面方向の速度は受け止められてキックの初速に置き換わり、横方向の速度はそのまま残る
+/// とみなす。残った横速度の分だけ、狙う向きからボールの来る側へ機体を向ける。
+inline auto getRedirectAngle(const Vector2 & ball_velocity, double out_angle, double kick_speed)
+  -> double
+{
+  const double speed = ball_velocity.norm();
+  if (speed < 1e-3) {
+    return out_angle;
+  }
+  const double incoming = getAngleDiff(getAngle(Vector2(-ball_velocity)), out_angle);
+  // 蹴った後の速度のうち、狙う向きに直交する成分。狙う向きで負、ボールの来る向きで正になる
+  const auto error = [&](double offset) {
+    return kick_speed * std::sin(offset) -
+           speed * std::sin(std::abs(incoming) - offset) * std::cos(offset);
+  };
+  double lower = 0.0;
+  double upper = std::min(std::abs(incoming), M_PI_2);
+  for (int i = 0; i < 20; ++i) {
+    const double middle = 0.5 * (lower + upper);
+    (error(middle) < 0.0 ? lower : upper) = middle;
+  }
+  return normalizeAngle(out_angle + std::copysign(0.5 * (lower + upper), incoming));
+}
 
 /// @brief 転がるボールを受けるための、触れる点・機体の目標・向き・終端速度を決める
 ///
@@ -97,13 +128,19 @@ inline auto planBallTrap(const BallApproachInput & in, const BallApproachConfig 
     front = front.norm() > 1e-6 ? Vector2(front.normalized()) : Vector2(1.0, 0.0);
     if (in.redirect_target) {
       const Vector2 out = *in.redirect_target - plan.contact;
-      const Vector2 middle = front + (out.norm() > 1e-6 ? Vector2(out.normalized()) : front);
-      if (middle.norm() > 1e-6) {
-        front = middle.normalized();
+      if (out.norm() > 1e-6) {
+        front = getNormVec(getRedirectAngle(
+          resting ? Vector2(Vector2::Zero()) : velocity, getAngle(out), in.redirect_speed));
       }
     }
     plan.target_theta = getAngle(front);
     plan.target = plan.contact - front * config.contact_distance;
+    if (in.redirect_target && !resting) {
+      const Vector2 left(-front.y(), front.x());
+      plan.target += left *
+                     std::clamp(velocity.dot(left) / config.redirect_offset_speed, -1.0, 1.0) *
+                     config.redirect_offset;
+    }
     plan.terminal_speed = 0.0;
     const double distance = (plan.target - in.robot_position).norm();
     const bool arrived =
