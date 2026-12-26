@@ -1,21 +1,18 @@
 name: cache cleanup
 
-# GitHub Actions のキャッシュはリポジトリ全体で10GB上限。scenario_test.yaml が
-# pull_request/merge_group のたびに書き込む Docker レイヤーキャッシュ
-# (buildkit-blob-*, scope=scenario-develop) は refs/pull/<N>/merge にスコープされ、
+# GitHub Actions のキャッシュはリポジトリ全体で10GB上限。PRのワークフローが書き込む
+# キャッシュ (pip など) は refs/pull/<N>/merge にスコープされ、
 # PRがクローズ/マージされた後は二度と読まれないのに残り続ける。放置すると上限に
 # 張り付き、新規ビルドが「error writing layer blob: failed to reserve cache」で
 # 失敗する (2026-09-17, match-vs-tigers.yaml で発生実績あり。実測: クローズ済み
 # PR 13件だけで 5.17GiB を占有していた)。
 #
-# refs/heads/develop 向けキャッシュは対象外。全PRの cache-from から毎回読み直され
-# ている現役キャッシュなので、誤って消すとビルド速度が悪化する。
+# refs/heads/develop 向けキャッシュは、全PRの cache-from から毎回読み直されている
+# 現役キャッシュなので消さない。例外は ccache (docker-ccache-*) で、コミットごとに
+# 1件増え、読まれるのは最新だけなので、新しい2件を残して削除する。
 #
-# pull_request: closed トリガーでの即時削除は採用しない。match-vs-tigers.yaml が
-# 同じ pull_request: closed イベントで同じ ref (refs/pull/<N>/merge) に
-# cache-to: scope=match-develop を書き込むため、即時削除フックがそのビルド中に
-# キャッシュを消してしまうレースが生じる。日次スケジュールなら、その日に閉じた
-# PR分の掃除が1日遅れるだけで実害がなく、レースも起きない。
+# pull_request: closed での即時削除はせず、日次でまとめて行う。掃除が1日遅れても
+# 実害がなく、PRごとにジョブを増やさずに済む。
 on:
   schedule:
     - cron: '0 16 * * *' # 毎日 UTC16:00 (JST 01:00)
@@ -30,6 +27,19 @@ jobs:
     name: クローズ済みPRの残存キャッシュを掃除
     runs-on: ubuntu-latest
     steps:
+      - name: Prune old develop ccache entries
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ids=$(gh cache list --repo "$REPO" --ref refs/heads/develop --key docker-ccache- \
+            --sort created_at --order desc --limit 1000 --json id --jq '.[2:][].id')
+          for id in $ids; do
+            # 一覧の取得後に自動削除されていることがある。後続の掃除を止めない
+            gh cache delete "$id" --repo "$REPO" || echo "::warning::キャッシュ $id を削除できませんでした"
+          done
+
       - name: Delete caches for already-closed/merged PRs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

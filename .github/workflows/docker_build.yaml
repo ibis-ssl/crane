@@ -6,6 +6,12 @@ on:
       - develop
   workflow_dispatch:
 
+concurrency:
+  # 実行中のものは最後まで走らせ、待機中のものは最新のコミットに置き換える
+  # 手動実行は対戦を含まないので、待機中の push を置き換えないよう別グループにする
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
   packages: write
@@ -41,19 +47,23 @@ jobs:
         uses: actions/cache@v4
         with:
           path: cache-mount
-          key: docker-ccache-v2-${{ runner.os }}-${{ hashFiles('dependency_jazzy.repos', 'docker/Dockerfile') }}-${{ github.sha }}
+          key: docker-ccache-v3-${{ runner.os }}-${{ hashFiles('dependency_jazzy.repos', 'docker/Dockerfile') }}-${{ github.sha }}
           restore-keys: |
-            docker-ccache-v2-${{ runner.os }}-${{ hashFiles('dependency_jazzy.repos', 'docker/Dockerfile') }}-
-            docker-ccache-v2-${{ runner.os }}-
+            docker-ccache-v3-${{ runner.os }}-${{ hashFiles('dependency_jazzy.repos', 'docker/Dockerfile') }}-
+            docker-ccache-v3-${{ runner.os }}-
 
       - name: Inject compiler cache into BuildKit
         uses: reproducible-containers/buildkit-cache-dance@v3
         with:
           builder: ${{ steps.buildx.outputs.name }}
           cache-dir: cache-mount
+          # キーは actions/cache の path、id は Dockerfile の --mount の id と一致させる
           cache-map: |
             {
-              "crane-ccache": "/root/.ccache"
+              "cache-mount": {
+                "target": "/root/.ccache",
+                "id": "crane-ccache"
+              }
             }
           skip-extraction: ${{ steps.ccache.outputs.cache-hit }}
 
@@ -110,3 +120,12 @@ jobs:
             type=registry,ref=ghcr.io/${{ github.repository }}:scenario-develop
             type=gha,scope=scenario-develop
           cache-to: type=gha,mode=min,scope=scenario-develop
+
+  match_vs_tigers:
+    name: TIGERs対戦
+    needs: [build]
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/match-vs-tigers.yaml
+    with:
+      crane_image_tag: scenario-${{ github.sha }}
+      match_duration: '5'

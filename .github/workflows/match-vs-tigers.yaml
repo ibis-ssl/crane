@@ -1,14 +1,17 @@
 name: TIGERs対戦CI
 
 on:
-  # develop へのマージ（PRマージによるマージコミットのpush）で対戦を実行する。
-  # 以前は pull_request: types:[closed] をトリガーにしていたが、GitHub が
-  # 2026-06-26 に導入した「low-trustトリガーのキャッシュ書き込み制限」により、
-  # マージ後のイベント解決先がデフォルトブランチ(develop)になり buildx の
-  # type=gha cache-to が書き込み権限を失って `failed to reserve cache` で
-  # 失敗するようになった。push トリガーは許可リストに含まれるため書き込み可能。
-  push:
-    branches: [develop]
+  # develop への push では docker_build.yaml が、ビルドしたイメージを渡して呼び出す。
+  workflow_call:
+    inputs:
+      crane_image_tag:
+        description: '対戦に使う既存のcraneイメージタグ'
+        required: true
+        type: string
+      match_duration:
+        description: '試合時間（分）'
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       crane_image_tag:
@@ -49,6 +52,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up buildx
+        id: buildx
         uses: docker/setup-buildx-action@v3
 
       - name: Login to GitHub Container Registry
@@ -61,27 +65,12 @@ jobs:
       - name: Check if reusable scenario image exists
         id: check_scenario_image
         run: |
-          CANDIDATE_TAGS=()
-          if [ -n "${{ github.sha }}" ]; then
-            CANDIDATE_TAGS+=("scenario-${{ github.sha }}")
-          fi
-          # push イベントの github.sha は develop 上のマージコミット。
-          # PRマージによるマージコミットなら第2親が scenario_test.yaml で
-          # ビルド済みの PR head sha と一致するため、それも候補に加える。
-          MERGE_PARENT2_SHA=$(git rev-parse HEAD^2 2>/dev/null || true)
-          if [ -n "${MERGE_PARENT2_SHA}" ]; then
-            CANDIDATE_TAGS+=("scenario-${MERGE_PARENT2_SHA}")
-          fi
-
+          TAG="scenario-${{ github.sha }}"
+          IMAGE="ghcr.io/${{ github.repository }}:${TAG}"
           FOUND_TAG=""
-          for tag in "${CANDIDATE_TAGS[@]}"; do
-            IMAGE="ghcr.io/${{ github.repository }}:${tag}"
-            echo "Checking image: ${IMAGE}"
-            if docker buildx imagetools inspect "${IMAGE}" > /dev/null 2>&1; then
-              FOUND_TAG="${tag}"
-              break
-            fi
-          done
+          if docker buildx imagetools inspect "${IMAGE}" > /dev/null 2>&1; then
+            FOUND_TAG="${TAG}"
+          fi
 
           if [ -n "${FOUND_TAG}" ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
@@ -100,11 +89,30 @@ jobs:
           docker buildx imagetools create --tag "${TARGET_IMAGE}" "${SOURCE_IMAGE}"
           echo "既存の ${SOURCE_IMAGE} を ${TARGET_IMAGE} としてタグ付けしました"
 
-      - name: Free Disk Space
+      - name: Restore compiler cache
         if: steps.check_scenario_image.outputs.exists != 'true'
-        uses: jlumbroso/free-disk-space@main
+        uses: actions/cache/restore@v4
         with:
-          tool-cache: false
+          path: cache-mount
+          key: docker-ccache-v3-${{ runner.os }}-${{ hashFiles('dependency_jazzy.repos', 'docker/Dockerfile') }}-${{ github.sha }}
+          restore-keys: |
+            docker-ccache-v3-${{ runner.os }}-${{ hashFiles('dependency_jazzy.repos', 'docker/Dockerfile') }}-
+            docker-ccache-v3-${{ runner.os }}-
+
+      - name: Inject compiler cache into BuildKit
+        if: steps.check_scenario_image.outputs.exists != 'true'
+        uses: reproducible-containers/buildkit-cache-dance@v3
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          # キーは actions/cache の path、id は Dockerfile の --mount の id と一致させる
+          cache-map: |
+            {
+              "cache-mount": {
+                "target": "/root/.ccache",
+                "id": "crane-ccache"
+              }
+            }
+          skip-extraction: true
 
       - name: Build crane image
         if: steps.check_scenario_image.outputs.exists != 'true'
@@ -118,11 +126,7 @@ jobs:
           cache-from: |
             type=registry,ref=ghcr.io/${{ github.repository }}:deps-jazzy
             type=registry,ref=ghcr.io/${{ github.repository }}:scenario-develop
-            type=gha,scope=match-develop
             type=gha,scope=scenario-develop
-            type=gha,scope=match
-            type=gha,scope=scenario
-          cache-to: type=gha,mode=min,scope=match-develop
 
   match_vs_tigers:
     needs: [build_crane_image]
