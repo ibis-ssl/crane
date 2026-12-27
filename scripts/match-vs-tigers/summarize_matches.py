@@ -53,7 +53,11 @@ class Match:
 
     @property
     def is_valid(self) -> bool:
-        return self.result is not None and self.result["completed"]
+        return (
+            self.result is not None
+            and self.result["completed"]
+            and not self.meta.get("stopped")
+        )
 
 
 @dataclass
@@ -90,12 +94,14 @@ def add_missing(matches: list[Match], planned: list[dict]) -> list[Match]:
 
 
 def group_by_condition(matches: list[Match]) -> list[Condition]:
-    """イメージ・設定・試合時間が同じ試合をまとめる（名前と実行の違いは無視する）。"""
+    """イメージ・設定・試合時間・対戦環境が同じ試合をまとめる（名前と実行の違いは無視する）。"""
     conditions: dict[str, Condition] = {}
     for match in matches:
         info = match.meta["condition"]
         identity = {k: v for k, v in info.items() if k not in ("key", "name", "sha")}
         identity["minutes"] = match.meta["minutes"]
+        # 結果が残らなかった試合は対戦環境が分からないので、同じ実行の条件に入れる
+        identity["harness"] = match.meta.get("harness", matches[0].meta.get("harness"))
         key = json.dumps(identity, sort_keys=True)
         conditions.setdefault(key, Condition(info)).matches.append(match)
     return list(conditions.values())
@@ -169,6 +175,8 @@ def match_row(match: Match) -> list[object]:
     else:
         score = f"{result['ours']['score']} - {result['theirs']['score']}"
         state = "完了" if result["completed"] else f"⚠ 未完了（{result['note']}）"
+    if match.meta.get("stopped"):
+        state += f"、⚠ 途中で停止: {', '.join(match.meta['stopped'])}"
     link = match.meta["id"]
     if "run_url" in match.meta:
         link = f"[{link}]({match.meta['run_url']})"
@@ -183,7 +191,10 @@ def render(conditions: list[Condition], matches: list[Match]) -> str:
     names = [c.info["name"] for c in conditions]
     invalid = sum(not m.is_valid for m in matches)
     if invalid:
-        lines += [f"⚠ 未完了・結果なしの {invalid} 試合は、集計から除きました。", ""]
+        lines += [
+            f"⚠ 未完了・途中停止・結果なしの {invalid} 試合は、集計から除きました。",
+            "",
+        ]
     for image, digests in find_changed_images(matches).items():
         lines += [
             f"⚠ `{image}` の中身が試合によって違います: {', '.join(digests)}",

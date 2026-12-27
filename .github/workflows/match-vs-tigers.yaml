@@ -204,11 +204,14 @@ jobs:
         if: always()
         run: |
           mkdir -p match-result
+          # 対戦環境（compose・設定・試合コントローラ）が違う試合を、集計で混ぜないための識別子
+          harness=$(git ls-tree -r HEAD docker/config docker/match-vs-tigers \
+            | grep -v '\.md$' | sha256sum | cut -c1-12)
           docker compose config --images | grep / | sort -u | while read -r image; do
             digest=$(docker image inspect --format '{{join .RepoDigests ","}}' "$image" 2> /dev/null) || continue
             [ -z "$digest" ] || jq -n --arg k "$image" --arg v "${digest##*@}" '{($k): $v}'
-          done | jq -s --argjson match "$MATCH" --arg url "$RUN_URL" \
-            '$match + {run_url: $url, images: (add // {})}' | tee match-result/match_meta.json
+          done | jq -s --argjson match "$MATCH" --arg url "$RUN_URL" --arg harness "$harness" \
+            '$match + {run_url: $url, harness: $harness, images: (add // {})}' | tee match-result/match_meta.json
         env:
           MATCH: ${{ toJSON(matrix.match) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -236,6 +239,18 @@ jobs:
       - name: Get service logs
         if: always()
         run: docker compose logs > match_logs.txt 2>&1
+
+      # 途中で落ちたものがあっても試合は進むので、最後まで動いていたかを記録する
+      - name: Record stopped services
+        if: always()
+        run: |
+          {
+            docker compose ps --all --status exited --services | grep -vx match-controller || true
+            grep -oP '\[\K[^\]]+(?=\]: process has died)' match_logs.txt || true
+          } | sort -u | jq -R . | jq -s '{stopped: .}' > stopped.json
+          jq -s add match-result/match_meta.json stopped.json > meta.json
+          mv meta.json match-result/match_meta.json
+          cat stopped.json
 
       - name: Clean up Docker Compose services
         if: always()
@@ -280,7 +295,9 @@ jobs:
 
       - name: Make crane rosbag readable
         if: always() && needs.plan.outputs.rosbag_retention_days != '0'
-        run: sudo chmod -R a+rX docker/match-vs-tigers/crane-rosbag/
+        run: |
+          mkdir -p docker/match-vs-tigers/crane-rosbag
+          sudo chmod -R a+rX docker/match-vs-tigers/crane-rosbag/
 
       - name: Upload crane rosbag
         if: always() && needs.plan.outputs.rosbag_retention_days != '0'
@@ -297,16 +314,18 @@ jobs:
       - name: Check match completion
         if: always()
         run: |
-          if jq -e .completed match-result/match_result.json > /dev/null; then
+          stopped=$(jq -r '.stopped // [] | join(", ")' match-result/match_meta.json)
+          if [ -z "$stopped" ] && jq -e .completed match-result/match_result.json > /dev/null; then
             echo "::notice::$(jq -r '"ibis \(.ours.score) - \(.theirs.score) TIGERs"' match-result/match_result.json)"
             exit 0
           fi
           note=$(jq -r .note match-result/match_result.json || echo "結果ファイルなし")
+          note="${note}${stopped:+ 途中で停止: ${stopped}}"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            echo "::error::試合が最後まで終わっていません（${note}）。失敗したジョブを再実行すると、この試合だけ補えます"
+            echo "::error::試合の結果を使えません（${note}）。失敗したジョブを再実行すると、この試合だけ補えます"
             exit 1
           fi
-          echo "::warning::試合が最後まで終わっていません（${note}）"
+          echo "::warning::試合の結果を使えません（${note}）"
 
   summary:
     name: 集計
