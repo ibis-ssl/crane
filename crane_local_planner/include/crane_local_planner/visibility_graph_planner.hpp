@@ -77,6 +77,14 @@ private:
     crane_msgs::msg::RobotCommand & command, const Point & current, const Vector2 & direction,
     double max_velocity) const -> void;
 
+  /// ペナルティエリアの手前で止まれる速度を、速度上限の 1 つとして指令に登録する
+  auto addPenaltyAreaApproachFactor(
+    crane_msgs::msg::RobotCommand & command, const Point & current) const -> void;
+
+  /// 避けるべきペナルティエリア（余白を含む）。避けなくてよい状況では空
+  [[nodiscard]] auto penaltyAreasToAvoid(const crane_msgs::msg::RobotCommand & command) const
+    -> std::vector<Box>;
+
   visibility_graph::VisibilityGraph visibility_graph_;
   std::array<RobotPathState, 20> path_states_;
 
@@ -99,6 +107,9 @@ private:
   double field_boundary_offset_ = 0.2;
   double penalty_area_offset_ = 0.1;
   double penalty_area_offset_stop_ = 0.4;
+  // 指令してから減速が始まるまでの遅れの見込み [s]。0 で接近速度の制限を無効にする。
+  // 8番機の制動の遅れの実測は 0.21〜0.27 s
+  double penalty_area_reaction_time_ = 0.3;
   visibility_graph::CrashAvoidanceConfig crash_avoidance_;
   double latency_compensation_time_ = 0.0;
   double lateral_acceleration_ = 1.3;

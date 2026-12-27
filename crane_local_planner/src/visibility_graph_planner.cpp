@@ -53,6 +53,7 @@ VisibilityGraphPlanner::VisibilityGraphPlanner(rclcpp::Node & node)
   crane::get_or_declare_parameter(node, "field_boundary_offset", field_boundary_offset_);
   crane::get_or_declare_parameter(node, "penalty_area_offset", penalty_area_offset_);
   crane::get_or_declare_parameter(node, "penalty_area_offset_stop", penalty_area_offset_stop_);
+  crane::get_or_declare_parameter(node, "penalty_area_reaction_time", penalty_area_reaction_time_);
 
   crane::get_or_declare_parameter(node, "crash_speed_limit", crash_avoidance_.speed_limit);
   crane::get_or_declare_parameter(node, "crash_safety_margin", crash_avoidance_.safety_margin);
@@ -128,25 +129,8 @@ auto VisibilityGraphPlanner::buildObstacles(
     }
   }
 
-  // ペナルティエリアの障害物設定
-  // 自陣側は STOP のときだけ余白を広げる。相手側は、ボールが動き出すまで 0.2 m 以上離れる
-  // 規則（SSL Rule 5.2.4）があるので、STOP に加えてセットプレー中も広げる。
-  if (
-    !command.local_planner_config.disable_goal_area_avoidance &&
-    world_model->getMsg().play_situation.command.value != crane_msgs::msg::PlaySituation::HALT) {
-    const bool stop = world_model->getMsg().play_situation.referee_raw.command.value ==
-                      robocup_ssl_msgs::msg::RefereeCommand::STOP;
-    const bool set_play =
-      needsExpandedPenaltyAreaOffset(world_model->getMsg().play_situation.command.value);
-    const double our_offset = stop ? penalty_area_offset_stop_ : penalty_area_offset_;
-    const double their_offset =
-      (stop || set_play) ? penalty_area_offset_stop_ : penalty_area_offset_;
-    obstacles.push_back(
-      visibility_graph::Obstacle::makeBox(expandedPenaltyAreaForAvoidance(
-        world_model->getOurPenaltyArea(), world_model->getOurGoalCenter(), our_offset)));
-    obstacles.push_back(
-      visibility_graph::Obstacle::makeBox(expandedPenaltyAreaForAvoidance(
-        world_model->getTheirPenaltyArea(), world_model->getTheirGoalCenter(), their_offset)));
+  for (const auto & area : penaltyAreasToAvoid(command)) {
+    obstacles.push_back(visibility_graph::Obstacle::makeBox(area));
   }
 
   // シチュエーションに応じたボールの障害物設定
@@ -316,6 +300,46 @@ auto VisibilityGraphPlanner::selectPath(
   return selected;
 }
 
+auto VisibilityGraphPlanner::penaltyAreasToAvoid(
+  const crane_msgs::msg::RobotCommand & command) const -> std::vector<Box>
+{
+  // 自陣側は STOP のときだけ余白を広げる。相手側は、ボールが動き出すまで 0.2 m 以上離れる
+  // 規則（SSL Rule 5.2.4）があるので、STOP に加えてセットプレー中も広げる。
+  if (
+    command.local_planner_config.disable_goal_area_avoidance ||
+    world_model->getMsg().play_situation.command.value == crane_msgs::msg::PlaySituation::HALT) {
+    return {};
+  }
+  const bool stop = world_model->getMsg().play_situation.referee_raw.command.value ==
+                    robocup_ssl_msgs::msg::RefereeCommand::STOP;
+  const bool set_play =
+    needsExpandedPenaltyAreaOffset(world_model->getMsg().play_situation.command.value);
+  const double our_offset = stop ? penalty_area_offset_stop_ : penalty_area_offset_;
+  const double their_offset = (stop || set_play) ? penalty_area_offset_stop_ : penalty_area_offset_;
+  return {
+    expandedPenaltyAreaForAvoidance(
+      world_model->getOurPenaltyArea(), world_model->getOurGoalCenter(), our_offset),
+    expandedPenaltyAreaForAvoidance(
+      world_model->getTheirPenaltyArea(), world_model->getTheirGoalCenter(), their_offset)};
+}
+
+auto VisibilityGraphPlanner::addPenaltyAreaApproachFactor(
+  crane_msgs::msg::RobotCommand & command, const Point & current) const -> void
+{
+  if (penalty_area_reaction_time_ <= 0.0) {
+    return;
+  }
+  const Vector2 velocity(command.current_velocity.x, command.current_velocity.y);
+  double limit = max_velocity_;
+  for (const auto & area : penaltyAreasToAvoid(command)) {
+    limit = visibility_graph::boxApproachSpeedLimit(
+      current, velocity, area, planning_deceleration, penalty_area_reaction_time_, limit);
+  }
+  if (limit < max_velocity_) {
+    addMaxVelocityFactor(command, "VisibilityGraphPlanner ペナルティエリアへの接近速度制限", limit);
+  }
+}
+
 auto VisibilityGraphPlanner::addCrashAvoidanceFactor(
   crane_msgs::msg::RobotCommand & command, const Point & current, const Vector2 & direction,
   double max_velocity) const -> void
@@ -448,6 +472,7 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
   // 接近の向きには、機体に実際に送るサブゴールの方向を使う
   addCrashAvoidanceFactor(
     result, current, subgoal - current, resolveMaxVelocityFactors(result, max_velocity_));
+  addPenaltyAreaApproachFactor(result, current);
   const double max_velocity = resolveMaxVelocityFactors(result, max_velocity_);
   const double max_acceleration = resolveMaxAccelerationFactors(result, planning_acceleration);
   const double deceleration =

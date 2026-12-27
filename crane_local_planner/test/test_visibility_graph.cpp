@@ -658,4 +658,35 @@ TEST(CrashAvoidanceTest, LimitIsContinuousAtOuterDistance)
   EXPECT_NEAR(limit, 5.0, 1e-4);
 }
 
+TEST(BoxApproachTest, RobotStopsBeforeTheBox)
+{
+  const Box box(Point(3.4, -1.1), Point(20.0, 1.1));
+  constexpr double DECELERATION = 4.0;
+  constexpr double LAG = 0.2;
+  const Point position(2.4, 0.2);
+  const Vector2 heading = Vector2(3.0, 0.5).normalized();
+  const double limit = boxApproachSpeedLimit(position, heading * 3.0, box, DECELERATION, LAG, 5.0);
+  EXPECT_LT(limit, 3.0);
+  // 遅れのあいだ進んでから減速しても、面までの 1.0 m に収まる
+  const double normal_speed = limit * heading.x();
+  EXPECT_NEAR(normal_speed * LAG + normal_speed * normal_speed / (2.0 * DECELERATION), 1.0, 1e-6);
+}
+
+TEST(BoxApproachTest, DoesNotLimitMotionThatMissesTheBox)
+{
+  const Box box(Point(3.4, -1.1), Point(20.0, 1.1));
+  // 面に沿う、離れる、横を通り過ぎる、止まっている、すでに中にいる
+  EXPECT_EQ(boxApproachSpeedLimit(Point(3.3, 0.0), Vector2(0.0, 2.0), box, 4.0, 0.2, 5.0), 5.0);
+  EXPECT_EQ(boxApproachSpeedLimit(Point(3.3, 0.0), Vector2(-2.0, 0.0), box, 4.0, 0.2, 5.0), 5.0);
+  EXPECT_EQ(boxApproachSpeedLimit(Point(2.0, 1.5), Vector2(2.0, 0.0), box, 4.0, 0.2, 5.0), 5.0);
+  EXPECT_EQ(boxApproachSpeedLimit(Point(3.3, 0.0), Vector2::Zero(), box, 4.0, 0.2, 5.0), 5.0);
+  EXPECT_EQ(boxApproachSpeedLimit(Point(4.0, 0.0), Vector2(1.0, 0.0), box, 4.0, 0.2, 5.0), 5.0);
+}
+
+TEST(BoxApproachTest, SmallDriftWhileFollowingTheFaceDoesNotStopTheRobot)
+{
+  const Box box(Point(3.4, -1.1), Point(20.0, 1.1));
+  EXPECT_GT(boxApproachSpeedLimit(Point(3.4, 0.0), Vector2(0.05, 2.0), box, 4.0, 0.2, 5.0), 2.0);
+}
+
 }  // namespace crane::visibility_graph
