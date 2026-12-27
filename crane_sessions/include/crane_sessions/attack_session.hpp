@@ -75,6 +75,9 @@ private:
   /// owner_id_ がボールを扱えず、パスを出せない理由。なければ空
   auto getBallLostReason() const -> std::string;
 
+  /// パスを探さない理由。なければ空
+  auto getPassBlockedReason() const -> std::string;
+
   void decide();
   void commit(const PassCandidate & candidate);
   void updateCommitted();
@@ -103,6 +106,7 @@ private:
   std::optional<rclcpp::Time> infeasible_since_;
   std::optional<rclcpp::Time> deflected_since_;
   std::optional<rclcpp::Time> pass_disabled_until_;
+  std::string last_no_pass_reason_;
 
   std::shared_ptr<skills::Attacker> attacker_;
   std::shared_ptr<skills::Receive> receiver_;

@@ -163,20 +163,46 @@ auto AttackSession::getBallLostReason() const -> std::string
   return "";
 }
 
+auto AttackSession::getPassBlockedReason() const -> std::string
+{
+  if (!isInplay()) {
+    return "NOT_INPLAY";
+  }
+  if (!world_model->ball().detected) {
+    return "BALL_NOT_DETECTED";
+  }
+  if (!isAvailable(owner_id_)) {
+    return "KICKER_UNAVAILABLE";
+  }
+  if (pass_disabled_until_ && now() < *pass_disabled_until_) {
+    return "DISABLED_AFTER_ABORT";
+  }
+  return getBallLostReason();
+}
+
 void AttackSession::decide()
 {
+  // パスにしなかった理由を残す。計画の探索はここでしか見えない
+  const auto log_no_pass = [&](const std::string & reason, double goal_angle_width) {
+    if (reason != last_no_pass_reason_) {
+      last_no_pass_reason_ = reason;
+      RCLCPP_INFO(
+        rclcpp::get_logger("AttackSession"), "パスなし: robot=%d %s ゴール可視角=%.1f°", owner_id_,
+        reason.c_str(), rad2deg(goal_angle_width));
+    }
+  };
+
   const auto & ball = world_model->ball();
   const double goal_angle_width =
     world_model->getLargestAttackGoalAngleRangeFromPoint(ball.pos).angle_width;
   if (skills::shouldShoot(goal_angle_width, action_.type)) {
+    log_no_pass("SHOOT", goal_angle_width);
     action_ = {.type = skills::AttackActionType::GOAL_KICK};
     return;
   }
 
-  const bool can_pass = isInplay() && ball.detected && isAvailable(owner_id_) &&
-                        getBallLostReason().empty() &&
-                        (!pass_disabled_until_ || now() >= *pass_disabled_until_);
-  if (can_pass) {
+  auto no_pass_reason = getPassBlockedReason();
+  if (no_pass_reason.empty()) {
     const auto can_receive = [&](int id) {
       return !usesCandidateRobots() || candidate_robots_.empty() ||
              std::ranges::find(candidate_robots_, id) != candidate_robots_.end();
@@ -184,10 +210,13 @@ void AttackSession::decide()
     if (
       const auto candidate =
         planPass(*world_model, ball.pos, owner_id_, can_receive, planner_config_)) {
+      last_no_pass_reason_.clear();
       commit(*candidate);
       return;
     }
+    no_pass_reason = "NO_CANDIDATE";
   }
+  log_no_pass(no_pass_reason, goal_angle_width);
 
   action_ = {
     .type = skills::chooseFallbackAction(
