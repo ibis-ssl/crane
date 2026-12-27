@@ -5,7 +5,7 @@
 // https://opensource.org/licenses/MIT.
 
 #include <algorithm>
-#include <crane_robot_skills/ball_approach.hpp>
+#include <crane_robot_skills/ball_approach_input.hpp>
 #include <crane_robot_skills/receive.hpp>
 #include <iomanip>
 #include <iostream>
@@ -189,37 +189,15 @@ Status Receive::update()
 Status Receive::updateWithApproach()
 {
   const auto & ball = world_model()->ball();
-  const auto & slack_config = world_model()->getSlackConfig();
-  const auto enemies = world_model()->theirs().robotsWhere().available().get();
-
-  BallApproachConfig config;
-  config.profile.max_acceleration = slack_config.robot_max_acceleration;
-  config.profile.max_velocity = slack_config.robot_max_velocity;
-  config.circling_radius = slack_config.circling_radius;
-
-  BallApproachInput input;
-  input.ball_position = [&](double t) { return ball.getPredictedPosition(t); };
-  input.ball_velocity = [&](double t) { return Vector2(ball.getPredictedVelocity(t)); };
-  input.ball_stop_time = ball.isMoving(slack_config.velocity_epsilon) ? ball.getStopTime() : 0.0;
-  input.robot_position = robot()->pose.pos;
-  input.robot_velocity = robot()->vel.linear;
+  auto input = makeBallApproachInput(world_model(), *robot());
   input.previous_contact = prev_contact_;
   const bool redirect = getParameter<bool>("enable_redirect");
   if (redirect) {
     input.redirect_target = getParameter<Point>("redirect_target");
     input.redirect_speed = getParameter<double>("redirect_kick_speed");
   }
-  input.is_allowed = [&](const Point & p) {
-    return world_model()->point_checker.isFieldInside(p) &&
-           !world_model()->point_checker.isPenaltyArea(p);
-  };
-  input.is_blocked = [&](const Point & p) {
-    constexpr double BLOCKING_DISTANCE = 0.2;
-    const auto nearest = world_model()->getNearestRobotWithDistanceFromPoint(p, enemies);
-    return nearest.has_value() && nearest->distance < BLOCKING_DISTANCE;
-  };
 
-  const auto plan = planBallTrap(input, config);
+  const auto plan = planBallTrap(input, makeBallApproachConfig(*world_model()));
   if (!plan) {
     prev_contact_ = std::nullopt;
     command->stopHere().lookAtBall().kickStraight(0.0).withDribble(0.0);
