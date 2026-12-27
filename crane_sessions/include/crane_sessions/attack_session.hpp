@@ -86,7 +86,7 @@ private:
 
   auto isPassKicked() const -> bool;
   /// 確定したパスをやめる理由。なければ空
-  auto getAbortReason(const PassEvaluation & evaluation) -> std::string;
+  auto getAbortReason() -> std::string;
 
   auto runAttacker() -> crane_msgs::msg::RobotCommand;
   auto runReceiver() -> crane_msgs::msg::RobotCommand;
@@ -100,6 +100,8 @@ private:
 
   rclcpp::Time phase_started_at_;
   Vector2 pass_direction_ = Vector2::Zero();  // 蹴ったときの、受領点への向き
+  /// 直近の再評価で、確定したパスが成立しているか
+  bool can_kick_pass_ = false;
   std::optional<rclcpp::Time> last_kick_command_at_;
   // 条件が続いているかを見るための、始まった時刻
   std::optional<rclcpp::Time> ball_lost_since_;

@@ -101,13 +101,35 @@ protected:
     return session->getPlan();
   }
 
-  /// 出し手を受領点に向けてキック指令を出させ、ボールを受領点へ飛ばす
-  void kick(const Plan & plan)
+  /// 出し手を、受領点へ蹴れる姿勢にする
+  void aim(const Plan & plan)
   {
     const Vector2 direction = getDirection(plan);
     msg.robot_info_ours[0].pose.x = -0.11 * direction.x();
     msg.robot_info_ours[0].pose.y = -0.11 * direction.y();
     msg.robot_info_ours[0].pose.theta = getAngle(direction);
+  }
+
+  void addEnemyOnPassLine(const Plan & plan)
+  {
+    crane_msgs::msg::RobotInfo enemy;
+    enemy.id = 1;
+    enemy.available_vision = true;
+    enemy.pose.x = plan.receive_point.x * 0.5;
+    enemy.pose.y = plan.receive_point.y * 0.5;
+    msg.robot_info_theirs.push_back(enemy);
+  }
+
+  static auto isKicking(const crane_msgs::msg::RobotCommand & command) -> bool
+  {
+    return command.kick_power > 0.0f || command.local_planner_config.kick_power_override;
+  }
+
+  /// 出し手を受領点に向けてキック指令を出させ、ボールを受領点へ飛ばす
+  void kick(const Plan & plan)
+  {
+    const Vector2 direction = getDirection(plan);
+    aim(plan);
     const auto commands = step();
     ASSERT_TRUE(commands.front().local_planner_config.kick_power_override);
     setBall(direction * 0.2, direction * 2.5);
@@ -252,12 +274,7 @@ TEST_F(AttackSessionTest, AbortsWhenBallLeavesKicker)
 TEST_F(AttackSessionTest, AbortsWhenPassIsBlocked)
 {
   const auto plan = commit();
-  crane_msgs::msg::RobotInfo enemy;
-  enemy.id = 1;
-  enemy.available_vision = true;
-  enemy.pose.x = plan.receive_point.x * 0.5;
-  enemy.pose.y = plan.receive_point.y * 0.5;
-  msg.robot_info_theirs.push_back(enemy);
+  addEnemyOnPassLine(plan);
   stepFor(0.2);
   EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
   stepFor(0.2);
@@ -337,15 +354,60 @@ TEST_F(AttackSessionTest, StopsReceivingWhenPassIsDeflected)
 TEST_F(AttackSessionTest, DoesNotKickBeforeReceiverIsAllocated)
 {
   const auto plan = commit();
-  const Vector2 direction = getDirection(plan);
-  msg.robot_info_ours[0].pose.x = -0.11 * direction.x();
-  msg.robot_info_ours[0].pose.y = -0.11 * direction.y();
-  msg.robot_info_ours[0].pose.theta = getAngle(direction);
+  aim(plan);
   session = std::make_unique<TestableAttackSession>(wm, *node);
   session->setAllocatedRobots({1});
   const auto commands = step();
   ASSERT_EQ(session->getPhase(), Phase::COMMITTED);
-  EXPECT_FALSE(commands.front().local_planner_config.kick_power_override);
+  EXPECT_FALSE(isKicking(commands.front()));
+}
+
+// 中断を待つ間も、成立しないパスは蹴らない。成立に戻れば蹴る
+TEST_F(AttackSessionTest, HoldsKickWhilePassIsBlocked)
+{
+  const auto plan = commit();
+  aim(plan);
+  ASSERT_TRUE(isKicking(step().front()));
+  addEnemyOnPassLine(plan);
+  EXPECT_FALSE(isKicking(step().front()));
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+  msg.robot_info_theirs.clear();
+  EXPECT_TRUE(isKicking(step().front()));
+  expectSamePass(plan);
+}
+
+TEST_F(AttackSessionTest, HoldsKickAndAbortsWhenBallIsNotDetected)
+{
+  const auto plan = commit();
+  aim(plan);
+  ASSERT_TRUE(isKicking(step().front()));
+  msg.ball_info.detected = false;
+  EXPECT_FALSE(isKicking(step().front()));
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+  stepFor(0.4);
+  EXPECT_EQ(getEndReason(), "BALL_NOT_DETECTED");
+}
+
+TEST_F(AttackSessionTest, IgnoresKickByAnotherFriend)
+{
+  const auto plan = commit();
+  crane_msgs::msg::Kick friend_kick;
+  friend_kick.is_kicker_friend = true;
+  friend_kick.kicker_id = plan.receiver_id == 2 ? 3 : 2;
+  msg.game_analysis.ongoing_kick.push_back(friend_kick);
+  kick(plan);
+  EXPECT_NE(session->getPhase(), Phase::KICKED);
+}
+
+TEST_F(AttackSessionTest, AcceptsKickObservedFromKicker)
+{
+  const auto plan = commit();
+  crane_msgs::msg::Kick own_kick;
+  own_kick.is_kicker_friend = true;
+  own_kick.kicker_id = plan.kicker_id;
+  msg.game_analysis.ongoing_kick.push_back(own_kick);
+  kick(plan);
+  EXPECT_EQ(session->getPhase(), Phase::KICKED);
 }
 
 TEST_F(AttackSessionTest, IgnoresKickByOpponent)

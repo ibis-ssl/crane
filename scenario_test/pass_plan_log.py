@@ -8,6 +8,7 @@ recorder と pytest は同じホストの同じ壁時計（time.time()）を使�
 """
 
 import json
+import math
 import os
 import signal
 import subprocess
@@ -18,6 +19,10 @@ import time
 # ここで落ちるのは「craneが起動していない」等の環境不良であり、
 # シナリオのassert失敗とは区別して報告したい（scenario_test/README.md の方針）。
 STARTUP_TIMEOUT = 30.0
+
+# セッションが蹴ったと判断してから、テスト側がキックを検出するまでの遅れの上限 [s]。
+# Tracker のキックでは実測で 0.1 s 以内。これより前に蹴って終わったパスは、別のキックのもの。
+KICK_DETECTION_DELAY_SEC = 0.5
 
 
 class PassPlanLog:
@@ -93,16 +98,24 @@ class PassPlanLog:
         in_effect = self.plan_at(kick_time - lookback)
         candidates = [in_effect] if in_effect else []
         candidates += self.between("plan", kick_time - lookback, kick_time)
-        # 蹴らずに中断した計画は、その後のキックの根拠ではない
         records = [r for r in self.records("plan") if r["t"] <= kick_time]
-        kicked = {r["plan_id"] for r in records if r["state_name"] == "KICKED"}
-        aborted = {r["plan_id"] for r in records if r["state_name"] == "ABORTED"}
-        usable = [
-            r
-            for r in candidates
-            if r["state_name"] in ("COMMITTED", "KICKED")
-            and r["plan_id"] not in aborted - kicked
-        ]
+        kicked_at = {
+            r["plan_id"]: r["t"] for r in records if r["state_name"] == "KICKED"
+        }
+        ended = {
+            r["plan_id"] for r in records if r["state_name"] in ("COMPLETED", "ABORTED")
+        }
+
+        def is_basis(plan: dict) -> bool:
+            if plan["state_name"] not in ("COMMITTED", "KICKED"):
+                return False
+            # 蹴らずに中断した計画と、別のキックで終わった計画は、このキックの根拠ではない
+            return plan["plan_id"] not in ended or (
+                kick_time - kicked_at.get(plan["plan_id"], -math.inf)
+                <= KICK_DETECTION_DELAY_SEC
+            )
+
+        usable = [r for r in candidates if is_basis(r)]
         return usable[-1] if usable else None
 
     def ball_peak_speed(self, start: float, end: float) -> float:

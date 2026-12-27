@@ -12,7 +12,7 @@
 
 - パスの候補は [`planPass`](https://github.com/ibis-ssl/crane/blob/develop/utility/crane_msg_wrappers/include/crane_msg_wrappers/pass_planner.hpp) が探します。状態を持たない関数で、揺れを抑える処理はここに足しません。
 - 確定後に変わるのは初速だけです。ボールを運ぶと受領点までの距離が変わるので、それに合わせます。シュートコースが開いても、よりよい受け手が現れても、パスを続けます。
-- 中断の条件は `AttackSession` の `COMMITTED` の処理にまとめています。ロボットが使えない・割り当てられない、ボールを失った、受領点が成立しない状態が続いた、時間切れ、INPLAY を抜けた、の 5 つです。成立の基準は、採用するときより緩くしています。
+- 中断の条件は `AttackSession` の `COMMITTED` の処理にまとめています。ロボットが使えない・割り当てられない、ボールを失った、受領点が成立しない状態が続いた、時間切れ、INPLAY を抜けた、の 5 つです。成立の基準は、採用するときより緩くしています。成立しない間とボールを見失っている間は、中断を待たずにキックだけを止めます。
 - 計画が不安定に見えるときは、保持や猶予の処理を足す前に、中断の理由を集計してください。理由は [`/pass_plan`](https://github.com/ibis-ssl/crane/blob/develop/crane_msgs/msg/PassPlan.msg) と `AttackSession` のログに出ます。`/pass_plan` は可視化・記録・検証のためのもので、ほかのノードの判断には使いません。
 
 フリーキックと GK の排出は、専用の判断経路です。`pass_target_id` / `pass_scores` は比較用の旧評価として残しています。

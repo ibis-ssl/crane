@@ -229,6 +229,7 @@ void AttackSession::commit(const PassCandidate & candidate)
 {
   phase_ = Phase::COMMITTED;
   phase_started_at_ = now();
+  can_kick_pass_ = true;
   last_kick_command_at_.reset();
   ball_lost_since_.reset();
   infeasible_since_.reset();
@@ -274,7 +275,9 @@ auto AttackSession::isPassKicked() const -> bool
     return false;
   }
   const auto & ongoing_kick = world_model->getMsg().game_analysis.ongoing_kick;
-  if (!ongoing_kick.empty() && !ongoing_kick.front().is_kicker_friend) {
+  if (
+    !ongoing_kick.empty() &&
+    (!ongoing_kick.front().is_kicker_friend || ongoing_kick.front().kicker_id != plan_.kicker_id)) {
     return false;
   }
   const auto & ball = world_model->ball();
@@ -284,17 +287,14 @@ auto AttackSession::isPassKicked() const -> bool
          std::abs(getAngleDiff(getAngle(ball.vel), getAngle(to_target))) < KICK_DIRECTION_ERROR;
 }
 
-auto AttackSession::getAbortReason(const PassEvaluation & evaluation) -> std::string
+auto AttackSession::getAbortReason() -> std::string
 {
   const auto ball_lost_reason = getBallLostReason();
   if (updateDuration(ball_lost_since_, !ball_lost_reason.empty(), now()) >= BALL_LOST_DURATION) {
     return ball_lost_reason;
   }
-  if (
-    updateDuration(
-      infeasible_since_, !evaluation.isAcceptable(planner_config_.min_score * KEEP_SCORE_RATIO),
-      now()) >= INFEASIBLE_DURATION) {
-    return "INFEASIBLE";
+  if (updateDuration(infeasible_since_, !can_kick_pass_, now()) >= INFEASIBLE_DURATION) {
+    return world_model->ball().detected ? "INFEASIBLE" : "BALL_NOT_DETECTED";
   }
   if ((now() - phase_started_at_).seconds() >= COMMIT_TIMEOUT) {
     return "TIMEOUT";
@@ -336,7 +336,10 @@ void AttackSession::updateCommitted()
   const auto evaluation = evaluatePass(
     *world_model, world_model->ball().pos, plan_.kicker_id, plan_.receiver_id, receive_point,
     config);
-  if (const auto reason = getAbortReason(evaluation); !reason.empty()) {
+  // 一瞬の外れ値ではパスをやめないが、成立しない間は蹴らせない
+  can_kick_pass_ = world_model->ball().detected &&
+                   evaluation.isAcceptable(planner_config_.min_score * KEEP_SCORE_RATIO);
+  if (const auto reason = getAbortReason(); !reason.empty()) {
     finish(Plan::STATE_ABORTED, reason);
     return;
   }
@@ -410,8 +413,8 @@ auto AttackSession::runAttacker() -> crane_msgs::msg::RobotCommand
   attacker_->action = action_;
   attacker_->run();
   auto command = attacker_->getRobotCommand();
-  if (phase_ == Phase::COMMITTED && !isAssigned(plan_.receiver_id)) {
-    // 受け手が割り当たるまでは蹴らない
+  if (phase_ == Phase::COMMITTED && (!can_kick_pass_ || !isAssigned(plan_.receiver_id))) {
+    // パスが成立しない間と、受け手が割り当たるまでは蹴らない
     command.kick_power = 0.0f;
     command.local_planner_config.kick_power_override = false;
   }
