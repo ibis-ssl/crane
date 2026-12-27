@@ -17,19 +17,11 @@ assert できる。`inject_feedback.py` / `dump_ibis_packets.py` と同じ「ROS
 
 何を記録するのか
 ----------------
-PassPlan の失敗は**沈黙する**。`isUsablePassPlan()` は独立した複数のゲートの AND で、
-どれで落ちてもログが出ない。役割割当の先行予約が発火しなかった場合も無言。
-そこで「計画そのもの」に加えて「各ゲートの個別結果」と「実際の役割割当」を残す。
+攻撃セッションが `/pass_plan` で配信する「確定したパス」と、その終わり方（中断の理由）、
+実際の役割割当を残す。
 
 時刻は `time.time()`（壁時計）で打つ。pytest 側のキック検出も同じ壁時計を使うので、
 キック時点の計画スナップショットをそのまま突き合わせられる。
-
-可用性ゲートについて
---------------------
-`isUsablePassPlan` が使う `available()` は
-`(available_vision || available_tracker) && available_hardware` という複合条件で、
-`available_hardware` は msg に出ない内部状態。Python で再現すると誤診断の元なので、
-**生の可用性フラグをそのまま記録**し、判定の再現は行わない。
 """
 
 import argparse
@@ -50,7 +42,6 @@ from robocup_ssl_msgs.msg import TrackedFrame
 
 from crane_msgs.msg import (
     PassPlan,
-    PlaySituation,
     RobotCommands,
     RobotSelectResults,
     WorldModel,
@@ -58,15 +49,14 @@ from crane_msgs.msg import (
 
 STATE_NAMES = {
     PassPlan.STATE_INACTIVE: "INACTIVE",
-    PassPlan.STATE_PLANNING: "PLANNING",
-    PassPlan.STATE_KICK_READY: "KICK_READY",
-    PassPlan.STATE_BALL_IN_FLIGHT: "BALL_IN_FLIGHT",
+    PassPlan.STATE_COMMITTED: "COMMITTED",
+    PassPlan.STATE_KICKED: "KICKED",
     PassPlan.STATE_COMPLETED: "COMPLETED",
     PassPlan.STATE_ABORTED: "ABORTED",
 }
 
 # 役割割当のうち、PassPlan の成立に直接関わるもの。
-WATCHED_SESSIONS = ("attacker_skill", "pass_receive")
+WATCHED_SESSIONS = ("attacker_skill",)
 # ボールを記録し始める速度 [m/s]。静止中は書かない（JSONL が膨れる）。
 BALL_LOG_MIN_SPEED = 0.3
 # slack を記録する間隔 [s]。/world_model は高レートなので間引く。
@@ -89,6 +79,7 @@ class PassPlanRecorder(Node):
         # ノードが生きている間ずっと書き続ける。destroy_node() で閉じる。
         self._out = open(out_path, "a", buffering=1, encoding="utf-8")  # noqa: SIM115
         self._last_plan_key = None
+        self._world_model_seen = False
         self._last_assign_key = None
 
         # /world_model は depth 1 で publish される（world_model_publisher.cpp）。
@@ -102,6 +93,7 @@ class PassPlanRecorder(Node):
         self.create_subscription(
             WorldModel, "/world_model", self._on_world_model, world_qos
         )
+        self.create_subscription(PassPlan, "/pass_plan", self._on_pass_plan, 10)
         self.create_subscription(
             RobotSelectResults, "/robot_select_results", self._on_select_results, 10
         )
@@ -130,13 +122,17 @@ class PassPlanRecorder(Node):
     # ─── /world_model ────────────────────────────────────────────────────────
 
     def _on_world_model(self, msg: WorldModel) -> None:
+        if not self._world_model_seen:
+            self._world_model_seen = True
+            self._emit({"kind": "meta", "event": "world_model_observed"})
         self._record_ball(msg)
         self._record_slack(msg)
-        plan = msg.game_analysis.pass_plan
-        point = plan.receive_point
 
-        # 変化したときだけ書く。/world_model は高レートなので毎フレーム書くと
-        # JSONL が膨れ、pytest 側の読み取りも重くなる。
+    # ─── /pass_plan ──────────────────────────────────────────────────────────
+
+    def _on_pass_plan(self, plan: PassPlan) -> None:
+        # 高レートで届くので、変化したときだけ書く
+        point = plan.receive_point
         key = (
             int(plan.plan_id),
             int(plan.state),
@@ -144,103 +140,29 @@ class PassPlanRecorder(Node):
             int(plan.receiver_id),
             round(float(point.x), 3),
             round(float(point.y), 3),
-            round(float(plan.kick_speed), 3),
-            int(msg.play_situation.command.value),
+            round(float(plan.kick_speed), 2),
         )
         if key == self._last_plan_key:
             return
         self._last_plan_key = key
-
         self._emit(
             {
                 "kind": "plan",
-                "ros_time": msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9,
                 "plan_id": int(plan.plan_id),
                 "state": int(plan.state),
                 "state_name": STATE_NAMES.get(
                     int(plan.state), f"UNKNOWN({plan.state})"
                 ),
+                "end_reason": plan.end_reason,
                 "kicker_id": int(plan.kicker_id),
                 "receiver_id": int(plan.receiver_id),
                 "receive_point": {"x": float(point.x), "y": float(point.y)},
                 "kick_speed": float(plan.kick_speed),
-                "is_chip": bool(plan.is_chip),
                 "score": float(plan.score),
                 "ball_travel_time": float(plan.ball_travel_time),
                 "receiver_travel_time": float(plan.receiver_travel_time),
-                "command": int(msg.play_situation.command.value),
-                "gates": self._gates(msg, plan),
-                "availability": self._availability(msg, plan),
             }
         )
-
-    def _gates(self, msg: WorldModel, plan: PassPlan) -> dict:
-        """isUsablePassPlan() のうち、msg だけで厳密に再現できるゲート。
-
-        可用性（available()）は内部状態を含むためここには入れない。
-        """
-        point = plan.receive_point
-        our_side_sign = 1.0 if msg.on_positive_half else -1.0
-
-        # ペナルティエリア（world_model_wrapper.cpp の構築と同じ）
-        goal_x = our_side_sign * msg.field_info.x * 0.5
-        pa_x, pa_half_y = msg.penalty_area_size.x, msg.penalty_area_size.y / 2.0
-        if msg.on_positive_half:
-            ours_pa = (goal_x - pa_x, -pa_half_y, goal_x, pa_half_y)
-        else:
-            ours_pa = (goal_x, -pa_half_y, goal_x + pa_x, pa_half_y)
-        theirs_pa = (-ours_pa[2], ours_pa[1], -ours_pa[0], ours_pa[3])
-
-        point_finite = _finite(point.x, point.y)
-        return {
-            "inplay": int(msg.play_situation.command.value) == PlaySituation.INPLAY,
-            "state_ok": int(plan.state)
-            in (PassPlan.STATE_PLANNING, PassPlan.STATE_BALL_IN_FLIGHT),
-            "ids_ok": plan.kicker_id >= 0
-            and plan.receiver_id >= 0
-            and plan.kicker_id != plan.receiver_id,
-            "not_chip": not plan.is_chip,
-            "kick_speed_ok": _finite(plan.kick_speed) and plan.kick_speed > 0.0,
-            "score_ok": _finite(plan.score) and plan.score > 0.0,
-            "point_finite": point_finite,
-            "attacking_half": point_finite and point.x * our_side_sign < 0.0,
-            "field_inside": point_finite
-            and _in_box(
-                point.x,
-                point.y,
-                (
-                    -msg.field_info.x / 2.0,
-                    -msg.field_info.y / 2.0,
-                    msg.field_info.x / 2.0,
-                    msg.field_info.y / 2.0,
-                ),
-            ),
-            "outside_penalty_area": point_finite
-            and not (
-                _in_box(point.x, point.y, ours_pa)
-                or _in_box(point.x, point.y, theirs_pa)
-            ),
-        }
-
-    def _availability(self, msg: WorldModel, plan: PassPlan) -> dict:
-        """出し手・受け手の生の可用性フラグ。available() の再現はしない。"""
-        by_id = {int(r.id): r for r in msg.robot_info_ours}
-        out = {"goalie_id": int(msg.our_goalie_id)}
-        for role, robot_id in (
-            ("kicker", plan.kicker_id),
-            ("receiver", plan.receiver_id),
-        ):
-            robot = by_id.get(int(robot_id))
-            out[role] = (
-                None
-                if robot is None
-                else {
-                    "vision": bool(robot.available_vision),
-                    "tracker": bool(robot.available_tracker),
-                    "feedback": bool(robot.available_feedback),
-                }
-            )
-        return out
 
     def _record_ball(self, msg: WorldModel) -> None:
         """動いている間のボール速度を記録する。キック初速の較正に使う。
@@ -366,7 +288,7 @@ class PassPlanRecorder(Node):
     # ─── /robot_select_results ───────────────────────────────────────────────
 
     def _on_select_results(self, msg: RobotSelectResults) -> None:
-        """役割割当。先行予約（robot_allocator.cpp）が効いたかを直接答える。"""
+        """役割割当。確定したパスの 2 台がそろったかを直接答える。"""
         sessions = {r.name: [int(i) for i in r.selected_robots] for r in msg.results}
         key = tuple(sorted((name, tuple(ids)) for name, ids in sessions.items()))
         if key == self._last_assign_key:

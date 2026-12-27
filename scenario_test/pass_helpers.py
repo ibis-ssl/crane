@@ -393,7 +393,7 @@ def setup_under_mark(field: Field) -> dict:
 # PassPlan 検証用の受け手深さ（ハーフ長さ比）。
 #
 # receiver_positions の 0.07（≒0.3m）では浅すぎる。実測では受け手が 1.38 m 自陣側へ動き、
-# isUsablePassPlan の `target.x() * getOurSideSign() < 0.0`（攻撃ハーフ厳密）を
+# planPass の `point.x() * getOurSideSign() < 0.0`（攻撃ハーフ厳密）を
 # 割って計画が消えた。
 #
 # 0.33（≒1.5m）は実測から決めた。0.22（≒1.0m）では受け手が遮蔽列の手前に
@@ -425,22 +425,14 @@ def setup_pass_plan_pair(field: Field) -> dict:
        defender(3) + second_threat_defender(1) + marker(2) = 6機を要求する
        （unified_session_config.yaml）。8機だと GK と attacker を除いた6機が
        すべて守備に吸われ、攻撃ハーフに誰も残らない。
-       実測（黄8機・3試行）では、受け手として置いた 2/3 が毎回
-       second_threat_defender と sub_attacker_skill に固定され、
-       pass_receive には自陣深くのロボットが回り、計画は最後まで
-       receiver_id=-1（候補ゼロ）のままだった。試行3では PLANNING に
-       一度も入らず、attacker も 0.3 秒ごとに入れ替わった。
        11機なら守備系6機を賄ってなお攻撃ハーフに実体が残る。
-       優先順位は goalie(1) → emplace(0) → attacker(1) → defender(3) →
-       pass_receive(1) → sub_attacker(1) → second_threat(1) → marker(2) →
-       forward の順なので、pass_receive には確実に1機回る。
 
     2. **受け手を攻撃ハーフの深い位置に置く。** 理由は
        PASS_PLAN_RECEIVER_DEPTH のコメントを参照。
 
     blue は setup_buildup_static と同じくシュートラインを塞ぐ壁を維持する。
-    Attacker は KICK 状態でシュート（ゴール可視角 3° 超）をパスより先に評価するため
-    （crane_robot_skills/src/attacker.cpp）、ゴールが開いていると計画を捨てて撃つ。
+    AttackSession はシュート（ゴール可視角 3° 超）をパスより先に選ぶため、
+    ゴールが開いているとパスを確定しない。
 
     配置した yellow の座標を {id: (x, y)} で返す。
     """

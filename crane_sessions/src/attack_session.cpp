@@ -1,0 +1,462 @@
+// Copyright (c) 2026 ibis-ssl
+//
+// Use of this source code is governed by an MIT-style
+// license that can be found in the LICENSE file or at
+// https://opensource.org/licenses/MIT.
+
+#include <algorithm>
+#include <crane_geometry/geometry_operations.hpp>
+#include <crane_sessions/attack_session.hpp>
+#include <format>
+
+namespace crane
+{
+namespace
+{
+using Plan = crane_msgs::msg::PassPlan;
+
+// ボールの中心がこの距離より近ければ、動いていても運んでいるとみなす [m]
+constexpr double CARRY_DISTANCE = 0.25;
+constexpr double MOVING_BALL_SPEED = 0.5;  // [m/s]
+
+// ほかの味方が、担当よりこれだけ近ければ、担当はボールを失ったとみなす [m]
+constexpr double FRIEND_CLOSER_MARGIN = 0.5;
+// 敵がこの距離より近く、担当が離れていれば、敵がボールを持ったとみなす [m]
+constexpr double ENEMY_HOLD_DISTANCE = 0.2;
+
+// 確定を取り消すまでに、条件が続くべき時間 [s]
+constexpr double BALL_LOST_DURATION = 0.15;
+constexpr double INFEASIBLE_DURATION = 0.3;
+// 確定後に使う、採用時より緩い基準
+constexpr double KEEP_SCORE_RATIO = 0.6;
+constexpr double KEEP_TIME_TOLERANCE = 0.3;  // [s]
+
+constexpr double COMMIT_TIMEOUT = 5.0;  // [s]
+// 蹴れない・割り当てられないパスを、すぐ選び直さないようにする時間 [s]
+constexpr double PASS_DISABLE_DURATION = 1.0;
+
+// 自分が出したキック指令から、この時間内にボールが離れれば、そのキックとみなす [s]
+constexpr double KICK_COMMAND_VALID_DURATION = 0.5;
+constexpr double KICKED_BALL_DISTANCE = 0.2;   // [m]
+constexpr double KICKED_BALL_SPEED = 1.0;      // [m/s]
+constexpr double KICK_DIRECTION_ERROR = 0.35;  // [rad]
+
+constexpr double RECEIVED_BALL_DISTANCE = 0.15;  // [m]
+constexpr double STOPPED_BALL_SPEED = 0.3;       // [m/s]
+constexpr double DEFLECTION_ANGLE = 0.8;         // [rad]
+constexpr double DEFLECTED_DURATION = 0.1;       // [s]
+constexpr double RECEIVE_TIMEOUT_MARGIN = 1.0;   // ボールの到達予定からの猶予 [s]
+
+// 割当のコスト。小さいほど優先される
+constexpr double KICKER_COST = -200.0;
+constexpr double RECEIVER_COST = -100.0;
+constexpr double HOLDER_COST = -10.0;
+// 割当の継続ボーナス（1.5 m）より大きくして、推薦された担当への切り替えを妨げない
+constexpr double NOT_RECOMMENDED_COST = 2.0;
+
+/// condition が続いた時間 [s] を返す
+auto updateDuration(std::optional<rclcpp::Time> & since, bool condition, const rclcpp::Time & now)
+  -> double
+{
+  if (!condition) {
+    since.reset();
+    return 0.0;
+  }
+  if (!since) {
+    since = now;
+  }
+  return (now - *since).seconds();
+}
+
+auto getReceivePoint(const Plan & plan) -> Point
+{
+  return Point(plan.receive_point.x, plan.receive_point.y);
+}
+}  // namespace
+
+AttackSession::AttackSession(
+  WorldModelWrapper::SharedPtr & world_model, rclcpp::Node & node, const std::string & name)
+: SessionBase(name, world_model),
+  clock_(node.get_clock()),
+  plan_pub_(node.create_publisher<Plan>("/pass_plan", 10))
+{
+  plan_.kicker_id = -1;
+  plan_.receiver_id = -1;
+}
+
+auto AttackSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robots)
+  -> std::pair<Status, std::vector<crane_msgs::msg::RobotCommand>>
+{
+  switch (phase_) {
+    case Phase::DECIDE:
+      break;
+    case Phase::COMMITTED:
+      updateCommitted();
+      break;
+    case Phase::KICKED:
+      updateKicked();
+      break;
+  }
+
+  if (phase_ == Phase::DECIDE && !robots.empty()) {
+    if (!isAssigned(owner_id_)) {
+      owner_id_ = robots.front().id;
+    }
+    decide();
+  }
+
+  std::vector<crane_msgs::msg::RobotCommand> commands;
+  for (const auto & robot : robots) {
+    if (phase_ != Phase::KICKED && robot.id == owner_id_) {
+      commands.push_back(runAttacker());
+    } else if (phase_ != Phase::DECIDE && robot.id == plan_.receiver_id) {
+      commands.push_back(runReceiver());
+    } else {
+      // 役目を終えたロボット。次の周期の割り当てで、ほかの役割へ移る
+      PositionCommandWrapper command("attack_released", robot.id, world_model);
+      command.stopHere();
+      commands.push_back(command.getMsg());
+    }
+  }
+
+  publishPlan();
+  visualizePlan();
+  return {Status::RUNNING, commands};
+}
+
+auto AttackSession::isAssigned(int robot_id) const -> bool
+{
+  return std::ranges::any_of(robots, [&](const auto & robot) { return robot.id == robot_id; });
+}
+
+auto AttackSession::isAvailable(int robot_id) const -> bool
+{
+  const auto ids = world_model->ours().robotsWhere().available().excludeGoalie().getIds();
+  return std::ranges::find(ids, robot_id) != ids.end();
+}
+
+auto AttackSession::isInplay() const -> bool
+{
+  return world_model->getMsg().play_situation.command.value ==
+         crane_msgs::msg::PlaySituation::INPLAY;
+}
+
+auto AttackSession::hasLostBall() const -> bool
+{
+  const auto & ball = world_model->ball();
+  const double distance = world_model->getOurRobot(owner_id_)->getDistance(ball.pos);
+  if (ball.isMoving(MOVING_BALL_SPEED) && distance > CARRY_DISTANCE) {
+    return true;
+  }
+  const auto friends = world_model->ours().robotsWhere().available().excludeGoalie().get();
+  if (std::ranges::any_of(friends, [&](const auto & robot) {
+        return robot->id != owner_id_ &&
+               robot->getDistance(ball.pos) + FRIEND_CLOSER_MARGIN < distance;
+      })) {
+    return true;
+  }
+  const auto enemies = world_model->theirs().robotsWhere().available().get();
+  return distance > CARRY_DISTANCE && std::ranges::any_of(enemies, [&](const auto & robot) {
+           return robot->getDistance(ball.pos) < ENEMY_HOLD_DISTANCE;
+         });
+}
+
+void AttackSession::decide()
+{
+  const auto & ball = world_model->ball();
+  const double goal_angle_width =
+    world_model->getLargestAttackGoalAngleRangeFromPoint(ball.pos).angle_width;
+  if (skills::shouldShoot(goal_angle_width, action_.type)) {
+    action_ = {.type = skills::AttackActionType::GOAL_KICK};
+    return;
+  }
+
+  const bool can_pass = isInplay() && ball.detected && isAvailable(owner_id_) && !hasLostBall() &&
+                        (!pass_disabled_until_ || now() >= *pass_disabled_until_);
+  if (can_pass) {
+    const auto can_receive = [&](int id) {
+      return !usesCandidateRobots() || candidate_robots_.empty() ||
+             std::ranges::find(candidate_robots_, id) != candidate_robots_.end();
+    };
+    if (
+      const auto candidate =
+        planPass(*world_model, ball.pos, owner_id_, can_receive, planner_config_)) {
+      commit(*candidate);
+      return;
+    }
+  }
+
+  action_ = {
+    .type = skills::chooseFallbackAction(
+      goal_angle_width, world_model->getOurRobot(owner_id_)->getDistance(ball.pos),
+      std::abs(world_model->getAttackGoalCenter().x() - ball.pos.x()),
+      world_model->fieldSize().x())};
+}
+
+void AttackSession::commit(const PassCandidate & candidate)
+{
+  phase_ = Phase::COMMITTED;
+  phase_started_at_ = now();
+  last_kick_command_at_.reset();
+  ball_lost_since_.reset();
+  infeasible_since_.reset();
+  deflected_since_.reset();
+
+  const auto & [feasible, flight, rating] = candidate.evaluation;
+  const auto plan_id = plan_.plan_id + 1;
+  plan_ = Plan();
+  plan_.plan_id = plan_id;
+  plan_.state = Plan::STATE_COMMITTED;
+  plan_.kicker_id = owner_id_;
+  plan_.receiver_id = candidate.receiver_id;
+  plan_.receive_point.x = candidate.receive_point.x();
+  plan_.receive_point.y = candidate.receive_point.y();
+  plan_.kick_speed = flight.kick_speed;
+  plan_.ball_travel_time = flight.ball_travel_time;
+  plan_.receiver_travel_time = flight.receiver_travel_time;
+  plan_.score = rating.score;
+  plan_.distance_factor = rating.distance_factor;
+  plan_.goal_angle_bonus = rating.goal_angle_bonus;
+  plan_.own_goal_penalty = rating.own_goal_penalty;
+  plan_.their_goal_factor = rating.their_goal_factor;
+  plan_.intercept_score = rating.intercept_score;
+  plan_.shadow_score = rating.shadow_score;
+
+  action_ = {
+    .type = skills::AttackActionType::STANDARD_PASS,
+    .pass_target = candidate.receive_point,
+    .pass_speed = flight.kick_speed};
+  RCLCPP_INFO(
+    rclcpp::get_logger("AttackSession"), "パス確定: id=%u %d -> %d 受領点(%.2f, %.2f) スコア%.2f",
+    plan_.plan_id, plan_.kicker_id, plan_.receiver_id, plan_.receive_point.x, plan_.receive_point.y,
+    plan_.score);
+}
+
+auto AttackSession::isPassKicked() const -> bool
+{
+  // ボールが飛んでいるかの推定は実機で安定しないので、自分が蹴ろうとしたことも条件にする
+  if (
+    !last_kick_command_at_ ||
+    (now() - *last_kick_command_at_).seconds() > KICK_COMMAND_VALID_DURATION) {
+    return false;
+  }
+  const auto & ball = world_model->ball();
+  const Vector2 to_target = getReceivePoint(plan_) - ball.pos;
+  return ball.isMoving(KICKED_BALL_SPEED) &&
+         world_model->getOurRobot(owner_id_)->getDistance(ball.pos) > KICKED_BALL_DISTANCE &&
+         std::abs(getAngleDiff(getAngle(ball.vel), getAngle(to_target))) < KICK_DIRECTION_ERROR;
+}
+
+auto AttackSession::getAbortReason(const PassEvaluation & evaluation) -> std::string
+{
+  if (!isInplay()) {
+    return "NOT_INPLAY";
+  }
+  if (updateDuration(ball_lost_since_, hasLostBall(), now()) >= BALL_LOST_DURATION) {
+    return "BALL_LOST";
+  }
+  if (
+    updateDuration(
+      infeasible_since_, !evaluation.isAcceptable(planner_config_.min_score * KEEP_SCORE_RATIO),
+      now()) >= INFEASIBLE_DURATION) {
+    return "INFEASIBLE";
+  }
+  if ((now() - phase_started_at_).seconds() >= COMMIT_TIMEOUT) {
+    return "TIMEOUT";
+  }
+  return "";
+}
+
+void AttackSession::updateCommitted()
+{
+  if (!isAvailable(plan_.kicker_id) || !isAvailable(plan_.receiver_id)) {
+    finish(Plan::STATE_ABORTED, "ROBOT_UNAVAILABLE");
+    return;
+  }
+  // 確定した次の周期までに割り当て直されている（needsReallocation）。
+  // それでも 2 台そろわないなら、優先度の高い役割か固定の割り当てに取られている
+  if (!isAssigned(plan_.kicker_id) || !isAssigned(plan_.receiver_id)) {
+    finish(Plan::STATE_ABORTED, "NOT_ALLOCATED");
+    return;
+  }
+
+  const Point receive_point = getReceivePoint(plan_);
+  if (isPassKicked()) {
+    phase_ = Phase::KICKED;
+    phase_started_at_ = now();
+    plan_.state = Plan::STATE_KICKED;
+    pass_direction_ = receive_point - world_model->ball().pos;
+    // 出し手の役目は終わり。受け手が次の担当になる
+    owner_id_ = plan_.receiver_id;
+    return;
+  }
+
+  auto config = planner_config_;
+  config.feasibility.margin -= KEEP_TIME_TOLERANCE;
+  config.friend_lead_time += KEEP_TIME_TOLERANCE;
+  const auto evaluation = evaluatePass(
+    *world_model, world_model->ball().pos, plan_.kicker_id, plan_.receiver_id, receive_point,
+    config);
+  if (const auto reason = getAbortReason(evaluation); !reason.empty()) {
+    finish(Plan::STATE_ABORTED, reason);
+    return;
+  }
+  // 受領点は変えず、ボールを運んで変わった距離に初速だけを合わせる
+  plan_.kick_speed = evaluation.flight.kick_speed;
+  plan_.ball_travel_time = evaluation.flight.ball_travel_time;
+  plan_.receiver_travel_time = evaluation.flight.receiver_travel_time;
+  action_.pass_speed = evaluation.flight.kick_speed;
+}
+
+void AttackSession::updateKicked()
+{
+  if (!isAvailable(plan_.receiver_id) || !isAssigned(plan_.receiver_id)) {
+    finish(Plan::STATE_ABORTED, "RECEIVER_UNAVAILABLE");
+    return;
+  }
+  const auto & ball = world_model->ball();
+  const double distance = world_model->getOurRobot(plan_.receiver_id)->getDistance(ball.pos);
+  const bool deflected =
+    ball.isMoving(MOVING_BALL_SPEED) &&
+    std::abs(getAngleDiff(getAngle(ball.vel), getAngle(pass_direction_))) > DEFLECTION_ANGLE;
+  if (distance < RECEIVED_BALL_DISTANCE && !ball.isMoving(MOVING_BALL_SPEED)) {
+    finish(Plan::STATE_COMPLETED, "");
+  } else if (!isInplay()) {
+    finish(Plan::STATE_ABORTED, "NOT_INPLAY");
+  } else if (updateDuration(deflected_since_, deflected, now()) >= DEFLECTED_DURATION) {
+    finish(Plan::STATE_ABORTED, "DEFLECTED");
+  } else if (ball.isStopped(STOPPED_BALL_SPEED)) {
+    finish(Plan::STATE_ABORTED, "STOPPED_SHORT");
+  } else if (
+    (now() - phase_started_at_).seconds() > plan_.ball_travel_time + RECEIVE_TIMEOUT_MARGIN) {
+    finish(Plan::STATE_ABORTED, "RECEIVE_TIMEOUT");
+  }
+}
+
+void AttackSession::finish(uint8_t state, const std::string & reason)
+{
+  plan_.state = state;
+  plan_.end_reason = reason;
+  last_result_ = plan_;
+  RCLCPP_INFO(
+    rclcpp::get_logger("AttackSession"), "パス終了: id=%u %d -> %d %s", plan_.plan_id,
+    plan_.kicker_id, plan_.receiver_id,
+    state == Plan::STATE_COMPLETED ? "成功" : ("中断 " + reason).c_str());
+  if (reason == "TIMEOUT" || reason == "NOT_ALLOCATED") {
+    pass_disabled_until_ = now() + rclcpp::Duration::from_seconds(PASS_DISABLE_DURATION);
+  }
+  phase_ = Phase::DECIDE;
+  action_ = {};
+}
+
+void AttackSession::onDeactivated(const crane_msgs::msg::PlaySituation &)
+{
+  if (phase_ != Phase::DECIDE) {
+    finish(Plan::STATE_ABORTED, "DEACTIVATED");
+    publishPlan();
+  }
+}
+
+auto AttackSession::runAttacker() -> crane_msgs::msg::RobotCommand
+{
+  if (!attacker_ || attacker_->getID() != owner_id_) {
+    attacker_ = std::make_shared<skills::Attacker>(owner_id_, world_model);
+  }
+  attacker_->action = action_;
+  attacker_->run();
+  const auto command = attacker_->getRobotCommand();
+  // 初速で指令するキックは kick_power に入らず、kick_power_override が立つ
+  if (phase_ == Phase::COMMITTED && command.local_planner_config.kick_power_override) {
+    last_kick_command_at_ = now();
+  }
+  return command;
+}
+
+auto AttackSession::runReceiver() -> crane_msgs::msg::RobotCommand
+{
+  if (!receiver_ || receiver_->getID() != plan_.receiver_id) {
+    receiver_ = std::make_shared<skills::Receive>("receiver", plan_.receiver_id, world_model);
+  }
+  if (phase_ == Phase::KICKED) {
+    receiver_->run();
+  } else {
+    auto & command = receiver_->commander();
+    command->beginCycle();
+    // ボールはまだ出し手の足元にある。向かう途中で触れないよう、ボールを避ける
+    command->lookAtBall().setDribblerTargetPosition(getReceivePoint(plan_)).kickStraight(0.0);
+  }
+  return receiver_->getRobotCommand();
+}
+
+auto AttackSession::getDesiredRobotNumber(int max_robots) const -> int
+{
+  return std::min(max_robots, phase_ == Phase::COMMITTED ? 2 : 1);
+}
+
+auto AttackSession::needsReallocation() const -> bool
+{
+  switch (phase_) {
+    case Phase::DECIDE:
+      return robots.size() > 1;
+    case Phase::COMMITTED:
+      return !isAssigned(plan_.kicker_id) || !isAssigned(plan_.receiver_id);
+    case Phase::KICKED:
+      return robots.size() > 1 || !isAssigned(plan_.receiver_id);
+  }
+  return false;
+}
+
+auto AttackSession::getRobotSuitabilityFunc() const
+  -> std::function<double(const std::shared_ptr<RobotInfo> &)>
+{
+  return [wm = world_model, phase = phase_, kicker_id = plan_.kicker_id,
+          receiver_id = plan_.receiver_id, owner_id = owner_id_,
+          recommended_id =
+            getGameAnalysis().recommended_attacker_id](const std::shared_ptr<RobotInfo> & robot) {
+    if (phase == Phase::COMMITTED && robot->id == kicker_id) {
+      return KICKER_COST;
+    }
+    if (phase != Phase::DECIDE && robot->id == receiver_id) {
+      return RECEIVER_COST;
+    }
+    const double distance = robot->getDistance(wm->ball().pos);
+    // ボールを持っている間は、推薦が揺れても担当を変えない
+    if (robot->id == owner_id && distance < CARRY_DISTANCE) {
+      return HOLDER_COST;
+    }
+    if (robot->id == recommended_id) {
+      return 0.0;
+    }
+    return distance + NOT_RECOMMENDED_COST;
+  };
+}
+
+void AttackSession::publishPlan()
+{
+  plan_pub_->publish(plan_);
+  // 終わった結果は 1 回だけ配信する
+  if (phase_ == Phase::DECIDE && plan_.state != Plan::STATE_INACTIVE) {
+    const auto plan_id = plan_.plan_id;
+    plan_ = Plan();
+    plan_.plan_id = plan_id;
+    plan_.kicker_id = -1;
+    plan_.receiver_id = -1;
+  }
+}
+
+void AttackSession::visualizePlan()
+{
+  if (phase_ == Phase::DECIDE) {
+    return;
+  }
+  const Point receive_point = getReceivePoint(plan_);
+  visualizer->drawLine(world_model->ball().pos, receive_point, "cyan", 30, 0.9);
+  visualizer->drawStyledCircle(receive_point, 0.15, "none", 1.0, "cyan", 1.0, 20);
+  visualizer->drawText(
+    receive_point + Point(0.15, 0.15),
+    std::format(
+      "{} {}->{} v{:.1f}", phase_ == Phase::COMMITTED ? "COMMITTED" : "KICKED", plan_.kicker_id,
+      plan_.receiver_id, plan_.kick_speed),
+    "cyan", 90);
+}
+}  // namespace crane

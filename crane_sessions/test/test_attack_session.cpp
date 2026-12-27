@@ -1,0 +1,339 @@
+// Copyright (c) 2026 ibis-ssl
+//
+// Use of this source code is governed by an MIT-style
+// license that can be found in the LICENSE file or at
+// https://opensource.org/licenses/MIT.
+
+// 確定したパスが、蹴るか中断の条件に当てはまるまで変わらないことを確かめる。
+
+#include <gtest/gtest.h>
+
+#include <crane_sessions/attack_session.hpp>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace crane
+{
+using Phase = AttackSession::Phase;
+using Plan = crane_msgs::msg::PassPlan;
+
+class TestableAttackSession : public AttackSession
+{
+public:
+  using AttackSession::AttackSession;
+  double time = 100.0;
+
+protected:
+  auto now() const -> rclcpp::Time override
+  {
+    return rclcpp::Time(static_cast<int64_t>(time * 1e9), RCL_ROS_TIME);
+  }
+};
+
+class AttackSessionTest : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    node = std::make_shared<rclcpp::Node>("test_attack_session");
+    wm = std::make_shared<WorldModelWrapper>(*node, false);
+    msg.field_info.x = 12;
+    msg.field_info.y = 9;
+    msg.penalty_area_size.x = 1.8;
+    msg.penalty_area_size.y = 3.6;
+    msg.goal_size.y = 0;  // ゴールを見えなくして、パスを選ばせる
+    msg.on_positive_half = false;
+    msg.play_situation.command.value = crane_msgs::msg::PlaySituation::INPLAY;
+    msg.ball_info.detected = true;
+    addRobot(1, -0.11, 0);
+    addRobot(2, 2.5, 1.5);
+    addRobot(3, 2.5, -2.5);
+    session = std::make_unique<TestableAttackSession>(wm, *node);
+  }
+
+  void addRobot(uint8_t id, double x, double y)
+  {
+    crane_msgs::msg::RobotInfo robot;
+    robot.id = id;
+    robot.available_vision = true;
+    robot.available_feedback = true;
+    robot.pose.x = x;
+    robot.pose.y = y;
+    msg.robot_info_ours.push_back(robot);
+  }
+
+  auto step(double dt = 0.02) -> std::vector<crane_msgs::msg::RobotCommand>
+  {
+    session->time += dt;
+    wm->update(msg);
+    if (allocate && session->needsReallocation()) {
+      const auto & plan = session->getPlan();
+      std::vector<uint8_t> ids;
+      if (session->getPhase() == Phase::COMMITTED) {
+        ids = {static_cast<uint8_t>(plan.kicker_id), static_cast<uint8_t>(plan.receiver_id)};
+      } else if (session->getPhase() == Phase::KICKED) {
+        ids = {static_cast<uint8_t>(plan.receiver_id)};
+      } else {
+        ids = {session->getRobots().front().id};
+      }
+      session->setAllocatedRobots(ids);
+    }
+    return session->getPositionCommands().robot_commands;
+  }
+
+  void stepFor(double duration)
+  {
+    for (double t = 0; t < duration; t += 0.02) {
+      step();
+    }
+  }
+
+  /// 1 がパスを確定し、受け手も割り当たった状態にする
+  auto commit() -> Plan
+  {
+    session->setAllocatedRobots({1});
+    step();
+    EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+    step();
+    EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+    EXPECT_EQ(session->getRobots().size(), 2u);
+    return session->getPlan();
+  }
+
+  /// 出し手を受領点に向けてキック指令を出させ、ボールを受領点へ飛ばす
+  void kick(const Plan & plan)
+  {
+    const Vector2 direction = getDirection(plan);
+    msg.robot_info_ours[0].pose.x = -0.11 * direction.x();
+    msg.robot_info_ours[0].pose.y = -0.11 * direction.y();
+    msg.robot_info_ours[0].pose.theta = getAngle(direction);
+    const auto commands = step();
+    ASSERT_TRUE(commands.front().local_planner_config.kick_power_override);
+    setBall(direction * 0.2, direction * 2.5);
+    step();
+  }
+
+  static auto getDirection(const Plan & plan) -> Vector2
+  {
+    return Vector2(plan.receive_point.x, plan.receive_point.y).normalized();
+  }
+
+  void setBall(const Point & position, const Vector2 & velocity)
+  {
+    msg.ball_info.position.x = position.x();
+    msg.ball_info.position.y = position.y();
+    msg.ball_info.velocity.x = velocity.x();
+    msg.ball_info.velocity.y = velocity.y();
+    msg.ball_info.state =
+      velocity.norm() > 0 ? crane_msgs::msg::BallInfo::ROLLING : crane_msgs::msg::BallInfo::STOPPED;
+  }
+
+  auto getEndReason() -> std::string { return session->getLastResult().end_reason; }
+
+  void expectSamePass(const Plan & expected)
+  {
+    const auto & plan = session->getPlan();
+    EXPECT_EQ(plan.plan_id, expected.plan_id);
+    EXPECT_EQ(plan.kicker_id, expected.kicker_id);
+    EXPECT_EQ(plan.receiver_id, expected.receiver_id);
+    EXPECT_EQ(plan.receive_point, expected.receive_point);
+  }
+
+  rclcpp::Node::SharedPtr node;
+  WorldModelWrapper::SharedPtr wm;
+  crane_msgs::msg::WorldModel msg;
+  std::unique_ptr<TestableAttackSession> session;
+  bool allocate = true;
+};
+
+TEST_F(AttackSessionTest, KicksAndWaitsAsPlanned)
+{
+  const auto plan = commit();
+  const auto commands = step();
+  ASSERT_EQ(commands.size(), 2u);
+  EXPECT_EQ(commands[1].robot_id, plan.receiver_id);
+  // ドリブラーの位置を合わせる分（約 0.1 m）だけずれる
+  EXPECT_NEAR(commands[1].position_target_mode.front().target_x, plan.receive_point.x, 0.2);
+  EXPECT_NEAR(commands[1].position_target_mode.front().target_y, plan.receive_point.y, 0.2);
+  EXPECT_FLOAT_EQ(commands[1].kick_power, 0.0f);
+}
+
+TEST_F(AttackSessionTest, KeepsPassWhenGoalOpens)
+{
+  const auto plan = commit();
+  msg.goal_size.y = 1.8;
+  stepFor(0.6);
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+  expectSamePass(plan);
+}
+
+// 受け手が動くと、選び直した場合の最良のパスは変わる。それでも確定したパスを続ける
+TEST_F(AttackSessionTest, KeepsPassWhenBestCandidateChanges)
+{
+  const auto plan = commit();
+  auto & receiver = msg.robot_info_ours[plan.receiver_id - 1];
+  const Vector2 step_to_target =
+    (Point(plan.receive_point.x, plan.receive_point.y) - Point(receiver.pose.x, receiver.pose.y)) /
+    40.0;
+  bool best_changed = false;
+  for (int i = 0; i < 40; ++i) {
+    receiver.pose.x += step_to_target.x();
+    receiver.pose.y += step_to_target.y();
+    step();
+    const auto best =
+      planPass(*wm, wm->ball().pos, plan.kicker_id, [](int) { return true; }, PassPlannerConfig{});
+    best_changed |=
+      !best || best->receiver_id != plan.receiver_id ||
+      (best->receive_point - Point(plan.receive_point.x, plan.receive_point.y)).norm() > 0.1;
+  }
+  EXPECT_TRUE(best_changed);
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+  expectSamePass(plan);
+}
+
+TEST_F(AttackSessionTest, KeepsRolesWhenRecommendationChanges)
+{
+  const auto plan = commit();
+  crane_msgs::msg::GameAnalysis analysis;
+  analysis.recommended_attacker_id = plan.receiver_id;
+  session->setGameAnalysis(analysis);
+  const auto cost = session->getRobotSuitabilityFunc();
+  const int other = plan.receiver_id == 2 ? 3 : 2;
+  EXPECT_LT(cost(wm->getOurRobot(plan.kicker_id)), cost(wm->getOurRobot(plan.receiver_id)));
+  EXPECT_LT(cost(wm->getOurRobot(plan.receiver_id)), cost(wm->getOurRobot(other)));
+}
+
+// 運んでいる間は、ボールが動いていてもパスを続け、距離に合わせて初速だけを変える
+TEST_F(AttackSessionTest, KeepsReceivePointWhileCarryingBall)
+{
+  const auto plan = commit();
+  setBall(Point(-0.3, -0.2), Vector2(-0.8, 0.0));
+  msg.robot_info_ours[0].pose.x = -0.41;
+  msg.robot_info_ours[0].pose.y = -0.2;
+  stepFor(0.4);
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+  expectSamePass(plan);
+}
+
+TEST_F(AttackSessionTest, AbortsWhenReceiverBecomesUnavailable)
+{
+  const auto plan = commit();
+  auto & robot = msg.robot_info_ours[plan.receiver_id - 1];
+  robot.available_vision = false;
+  robot.available_feedback = false;
+  step();
+  EXPECT_EQ(getEndReason(), "ROBOT_UNAVAILABLE");
+}
+
+TEST_F(AttackSessionTest, AbortsWhenReceiverIsNotAllocated)
+{
+  allocate = false;
+  session->setAllocatedRobots({1});
+  step();
+  ASSERT_EQ(session->getPhase(), Phase::COMMITTED);
+  step();
+  EXPECT_EQ(getEndReason(), "NOT_ALLOCATED");
+  // 割り当てられないパスを、すぐには選び直さない
+  stepFor(0.5);
+  EXPECT_EQ(session->getPhase(), Phase::DECIDE);
+}
+
+TEST_F(AttackSessionTest, AbortsWhenBallLeavesKicker)
+{
+  commit();
+  setBall(Point(-1.0, 0.0), Vector2(-1.5, 0.0));
+  step();
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);  // 一瞬の外れ値ではやめない
+  stepFor(0.3);
+  EXPECT_EQ(getEndReason(), "BALL_LOST");
+}
+
+TEST_F(AttackSessionTest, AbortsWhenPassIsBlocked)
+{
+  const auto plan = commit();
+  crane_msgs::msg::RobotInfo enemy;
+  enemy.id = 1;
+  enemy.available_vision = true;
+  enemy.pose.x = plan.receive_point.x * 0.5;
+  enemy.pose.y = plan.receive_point.y * 0.5;
+  msg.robot_info_theirs.push_back(enemy);
+  stepFor(0.2);
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+  stepFor(0.2);
+  EXPECT_EQ(getEndReason(), "INFEASIBLE");
+}
+
+TEST_F(AttackSessionTest, AbortsWhenKickTakesTooLong)
+{
+  commit();
+  stepFor(5.1);
+  EXPECT_EQ(getEndReason(), "TIMEOUT");
+}
+
+TEST_F(AttackSessionTest, AbortsOutsideInplay)
+{
+  commit();
+  msg.play_situation.command.value = crane_msgs::msg::PlaySituation::STOP;
+  step();
+  EXPECT_EQ(getEndReason(), "NOT_INPLAY");
+  EXPECT_EQ(session->getPhase(), Phase::DECIDE);
+}
+
+TEST_F(AttackSessionTest, ReceiverTakesOverAfterKick)
+{
+  const auto plan = commit();
+  kick(plan);
+  ASSERT_EQ(session->getPhase(), Phase::KICKED);
+  expectSamePass(plan);
+
+  // 出し手は手放し、受け手だけで受ける
+  const auto commands = step();
+  ASSERT_EQ(commands.size(), 1u);
+  EXPECT_EQ(commands.front().robot_id, plan.receiver_id);
+
+  const auto & receiver = msg.robot_info_ours[plan.receiver_id - 1];
+  setBall(Point(receiver.pose.x - 0.11, receiver.pose.y), Vector2::Zero());
+  step();
+  EXPECT_NE(session->getPhase(), Phase::KICKED);
+  EXPECT_EQ(session->getLastResult().state, Plan::STATE_COMPLETED);
+  ASSERT_EQ(session->getRobots().size(), 1u);
+  EXPECT_EQ(session->getRobots().front().id, plan.receiver_id);
+  // ボールを受けた受け手が、推薦が古いままでも次の担当に残る
+  crane_msgs::msg::GameAnalysis analysis;
+  analysis.recommended_attacker_id = plan.kicker_id;
+  session->setGameAnalysis(analysis);
+  const auto cost = session->getRobotSuitabilityFunc();
+  EXPECT_LT(cost(wm->getOurRobot(plan.receiver_id)), cost(wm->getOurRobot(plan.kicker_id)));
+}
+
+TEST_F(AttackSessionTest, StopsReceivingWhenPassIsDeflected)
+{
+  const auto plan = commit();
+  kick(plan);
+  ASSERT_EQ(session->getPhase(), Phase::KICKED);
+  setBall(getDirection(plan) * 1.0, -getDirection(plan) * 2.0);
+  stepFor(0.2);
+  EXPECT_EQ(getEndReason(), "DEFLECTED");
+}
+
+// 自分が蹴っていないのにボールが受領点の方へ動いても、キックとはみなさない
+TEST_F(AttackSessionTest, IgnoresBallMotionWithoutKickCommand)
+{
+  const auto plan = commit();
+  session->time += 1.0;
+  msg.robot_info_ours[0].pose.theta = M_PI;
+  setBall(getDirection(plan) * 0.3, getDirection(plan) * 2.5);
+  step();
+  EXPECT_NE(session->getPhase(), Phase::KICKED);
+}
+}  // namespace crane
+
+auto main(int argc, char ** argv) -> int
+{
+  rclcpp::init(argc, argv);
+  ::testing::InitGoogleTest(&argc, argv);
+  const int result = RUN_ALL_TESTS();
+  rclcpp::shutdown();
+  return result;
+}
