@@ -211,6 +211,10 @@ auto AttackSession::hasStartedFreeKick() const -> bool
 
 auto AttackSession::isBallTouchedByOtherRobot(int robot_id) const -> bool
 {
+  // 見失ったボールは最後の位置に残るので、そこを通っただけのロボットを触ったとみなさない
+  if (!world_model->ball().detected) {
+    return false;
+  }
   const Point ball_pos = world_model->ball().pos;
   const auto is_near = [&](const auto & robot) {
     return robot->getDistance(ball_pos) < RECEIVED_BALL_DISTANCE;

@@ -735,8 +735,14 @@ TEST_F(FreeKickTest, KickerDoesNotTouchBallAgainAfterShot)
     ASSERT_GT(getCost(1), std::max(getCost(2), getCost(3)));
   }
 
+  // 見失ったボールの最後の位置をほかのロボットが通っても、触ったことにはならない
   msg.robot_info_ours[1].pose.x = 0.41;
   msg.robot_info_ours[1].pose.y = 0.0;
+  msg.ball_info.detected = false;
+  step();
+  EXPECT_GT(getCost(1), getCost(3));
+
+  msg.ball_info.detected = true;
   step();
   EXPECT_LT(getCost(1), getCost(3));
   EXPECT_EQ(getHistory(1).success, 1);
