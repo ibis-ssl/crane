@@ -78,7 +78,6 @@ msg.reason_text    # 遷移理由の説明文
 # ===== GameAnalysis =====
 msg.recommended_attacker_id      # 推奨アタッカーID（-1=未選択）
 msg.attacker_suitability_score   # アタッカー適性スコア
-msg.recommended_pass_receiver_id
 msg.ongoing_kick                 # list型（キック中かどうか）
 msg.ball_threat, msg.our_slack, msg.their_slack
 msg.has_sub_attacker_position

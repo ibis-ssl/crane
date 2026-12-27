@@ -90,7 +90,6 @@ WorldModelPublisherComponent::WorldModelPublisherComponent(const rclcpp::NodeOpt
   data_provider_->setRobotIDsMask(parseStringToIntArray(robot_id_mask_str));
 
   latest_game_analysis_msg_.recommended_attacker_id = -1;
-  latest_game_analysis_msg_.recommended_pass_receiver_id = -1;
   sub_game_analysis_ = create_subscription<crane_msgs::msg::GameAnalysis>(
     "/game_analysis", 10, [this](const crane_msgs::msg::GameAnalysis::SharedPtr msg) {
       std::scoped_lock lock(latest_game_analysis_msg_mutex_);

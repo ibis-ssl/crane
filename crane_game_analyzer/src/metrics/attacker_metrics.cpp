@@ -27,7 +27,6 @@ auto AttackerCandidateMetric::compute(MetricContext & ctx) -> void
   if (available_robots.empty()) {
     ctx.analysis.recommended_attacker_id = -1;
     ctx.analysis.attacker_suitability_score = 0.0;
-    ctx.analysis.recommended_pass_receiver_id = -1;
     return;
   }
 
@@ -135,18 +134,6 @@ auto AttackerCandidateMetric::compute(MetricContext & ctx) -> void
 
   ctx.analysis.recommended_attacker_id = attacker_hysteresis_.currentId().value_or(-1);
   ctx.analysis.attacker_suitability_score = best_score;
-
-  // recommended_pass_receiver_id: Attacker以外で最もスコアの高いロボットを推薦
-  ctx.analysis.recommended_pass_receiver_id = -1;
-  {
-    int selected_attacker = ctx.analysis.recommended_attacker_id;
-    for (const auto & rs : robot_scores) {
-      if (static_cast<int>(rs.id) != selected_attacker) {
-        ctx.analysis.recommended_pass_receiver_id = rs.id;
-        break;
-      }
-    }
-  }
 }
 
 }  // namespace crane::metrics
