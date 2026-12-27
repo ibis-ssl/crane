@@ -164,6 +164,8 @@ limitations under the License.
   <!-- プランニング/制御系 -->
   <!-- ============================================================ -->
   <!-- local_planner: シミュレータ用設定 -->
+  <!-- キックの換算表は、シミュレータの機体モデル（docker compose と同じ環境変数）に合わせる -->
+  <let name="kicker_physics_file" value="$(eval '\'kicker_physics_legacy.yaml\' if \'$(env SIM_ROBOT_MODEL orion)\' == \'legacy\' else \'kicker_physics.yaml\'')"/>
   <group if="$(var sim)">
     <node pkg="crane_local_planner" exec="crane_local_planner_node" output="screen">
       <param name="visibility_graph.enable_path_packets" value="$(var enable_path_packets)"/>
@@ -174,7 +176,7 @@ limitations under the License.
       <param name="planning_acceleration" value="$(var planning_acceleration)"/>
       <param name="update_rate_hz" value="0.0"/>
       <!-- KickerModel統合：YAML設定ファイルから読み込み -->
-      <param name="kicker_physics_config" value="$(find-pkg-share crane_world_model_publisher)/config/kicker_physics.yaml"/>
+      <param name="kicker_physics_config" value="$(find-pkg-share crane_world_model_publisher)/config/$(var kicker_physics_file)"/>
     </node>
   </group>
 

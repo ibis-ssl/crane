@@ -11,13 +11,13 @@
 # 環境変数:
 #   NAME            実行の名前（同時に走らせるときは変える。既定 bench）
 #   WS              crane をビルドしたワークスペース（既定はこのスクリプトのあるワークスペース）
-#   SIM_ROBOT_MODEL legacy・orion・orion8（既定 legacy）。機体・Vision の設定をそろえ、crane にも渡す
-#   SIM_IMAGE       simulator-cli のイメージ（legacy 以外は --ibis-robot-model に対応した版が要る）
+#   SIM_ROBOT_MODEL legacy・orion・orion8（既定 orion）。機体・Vision の設定をそろえ、crane にも渡す
+#   SIM_IMAGE       simulator-cli のイメージ
 #   SIM_ARGS        simulator-cli の追加引数
 #   GEOMETRY        コートの形状（既定 2020B）
 #   REALISM         Vision の劣化の設定（既定は legacy なら None、それ以外は Orion）
 #   CM4_IMAGE       cm4-sim のイメージ
-#   CM4_ARGS        cm4-sim の追加引数
+#   CM4_ARGS        cm4-sim の追加引数（既定は legacy 以外なら compose と同じ経路追従の設定）
 #   IBIS_LOG_DIR    bag の保存先（既定 ~/ibis_logs/sim）
 #   BENCH_ENV       コンテナへ渡す環境変数の名前（空白区切り。例 "BENCH_CFG ACCEL_LIMIT"）
 set -eu
@@ -30,16 +30,19 @@ PREFIX="simbench-$NAME"
 LOG_DIR="${IBIS_LOG_DIR:-$HOME/ibis_logs/sim}"
 RCST_SITE="${RCST_SITE:-$REPO/scenario_test_env/lib/python3.12/site-packages}"
 BENCH_IMAGE="${BENCH_IMAGE:-crane-sim-bench:local}"
-SIM_IMAGE="${SIM_IMAGE:-ghcr.io/ibis-ssl/framework-simulatorcli:c7a7f7d}"
-CM4_IMAGE="${CM4_IMAGE:-ghcr.io/ibis-ssl/orion-cm4-sim:ce8fd5b5c3f1c3c265e970e8124ac549813a2c01}"
+SIM_IMAGE="${SIM_IMAGE:-ghcr.io/ibis-ssl/framework-simulatorcli:6b0f852}"
+CM4_IMAGE="${CM4_IMAGE:-ghcr.io/ibis-ssl/orion-cm4-sim:ff1c40aa6c5fb446231bb2e2e528780897889643}"
 
-export SIM_ROBOT_MODEL="${SIM_ROBOT_MODEL:-legacy}"
+export SIM_ROBOT_MODEL="${SIM_ROBOT_MODEL:-orion}"
 MODEL_ARGS=()
 if [ "$SIM_ROBOT_MODEL" = legacy ]; then
     REALISM="${REALISM:-None}"
 else
     REALISM="${REALISM:-Orion}"
     MODEL_ARGS=(--ibis-robot-model "$SIM_ROBOT_MODEL")
+    CM4_DEFAULT="--path-follow --path-brake-lag-ms 100"
+    if [ "$SIM_ROBOT_MODEL" = orion8 ]; then CM4_DEFAULT+=" --body-map 0.993,0.089,0.102,0.88"; fi
+    CM4_ARGS="${CM4_ARGS-$CM4_DEFAULT}"
 fi
 
 [ -d "$RCST_SITE/rcst" ] || {
