@@ -89,7 +89,9 @@ def load_matches(directories: list[Path]) -> list[Match]:
 def add_missing(matches: list[Match], planned: list[dict]) -> list[Match]:
     """ランナーごと落ちて何も残らなかった試合を、「結果なし」として加える。"""
     found = {m.meta["id"] for m in matches}
-    missing = [Match(p, None) for p in planned if p["id"] not in found]
+    # 対戦環境は同じ実行の中では同じなので、記録が残った試合から引き継ぐ
+    known = {k: m.meta[k] for m in matches for k in ("harness",) if k in m.meta}
+    missing = [Match({**known, **p}, None) for p in planned if p["id"] not in found]
     return sorted([*matches, *missing], key=lambda m: m.meta["id"])
 
 
@@ -100,8 +102,7 @@ def group_by_condition(matches: list[Match]) -> list[Condition]:
         info = match.meta["condition"]
         identity = {k: v for k, v in info.items() if k not in ("key", "name", "sha")}
         identity["minutes"] = match.meta["minutes"]
-        # 結果が残らなかった試合は対戦環境が分からないので、同じ実行の条件に入れる
-        identity["harness"] = match.meta.get("harness", matches[0].meta.get("harness"))
+        identity["harness"] = match.meta.get("harness")
         key = json.dumps(identity, sort_keys=True)
         conditions.setdefault(key, Condition(info)).matches.append(match)
     return list(conditions.values())
@@ -237,16 +238,17 @@ def main() -> int:
     )
     parser.add_argument("directories", nargs="+", type=Path)
     parser.add_argument(
-        "--planned",
-        type=json.loads,
-        help="予定した試合の一覧（plan_matches.py の matches）",
+        "--plan",
+        type=Path,
+        help="予定した試合の一覧（plan_matches.py の --output）",
     )
     parser.add_argument("--json", type=Path, help="試合ごとの値を書き出す先")
     args = parser.parse_args()
 
     matches = load_matches(args.directories)
-    if args.planned:
-        matches = add_missing(matches, args.planned)
+    if args.plan:
+        plan = json.loads(args.plan.read_text(encoding="utf-8"))
+        matches = add_missing(matches, plan["matches"])
     conditions = group_by_condition(matches)
     print(render(conditions, matches))
     if args.json:

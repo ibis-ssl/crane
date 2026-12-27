@@ -92,8 +92,10 @@ def test_no_valid_match_still_renders():
 
 def test_lost_match_is_reported():
     planned = [make_match(number=n).meta for n in (1, 2)]
-    del planned[1]["run_url"], planned[1]["images"]
-    matches = add_missing([make_match(1, 0)], planned)
+    del planned[0]["run_url"], planned[0]["images"]
+    found = make_match(1, 0, number=2)
+    found.meta["harness"] = "x"
+    matches = add_missing([found], planned)
     text = render(group_by_condition(matches), matches)
     assert "1 / 2" in text
     assert "⚠ 結果なし" in text
