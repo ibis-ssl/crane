@@ -19,7 +19,7 @@ gh workflow run match-vs-tigers.yaml --ref <ブランチ> -f matches=10 -f label
 
 - crane のビルドはコミットごとに 1 回です。作ってあるイメージは使い回します。
 - 入力の一覧と既定値は[ワークフロー](https://github.com/ibis-ssl/crane/blob/develop/.github/workflows/match-vs-tigers.yaml)の `workflow_dispatch` を参照してください。
-- 最後まで終わらなかった試合は集計から除き、そのジョブを失敗にします。「失敗したジョブを再実行」で、その試合だけ補えます（集計も更新されます）。
+- 最後まで終わらなかった試合と、途中でサービスや crane のノードが落ちた試合は集計から除き、そのジョブを失敗にします。「失敗したジョブを再実行」で、その試合だけ補えます（集計も更新されます）。
 - `max_parallel` は 1 回の起動の中での上限です。何回も起動すると合計は増え、PR の CI が待たされます。
 - rosbag は既定で 14 日で消えます。後で調べる試合は `rosbag_retention_days` を延ばすか、手元に落としてください。
 
@@ -41,7 +41,7 @@ gh workflow run match-vs-tigers.yaml --ref develop -f matches=10 \
 
 ### 別々に起動した結果をまとめる
 
-別々に起動した結果は、手元でまとめて集計できます。イメージ・設定・試合時間が同じ試合は、1 つの条件として扱います。
+別々に起動した結果は、手元でまとめて集計できます。イメージ・設定・試合時間・対戦環境（compose と試合コントローラ）が同じ試合は、1 つの条件として扱います
 
 ```bash
 gh run download <run-id> -p 'match-result-*' -D results/<run-id>

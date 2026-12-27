@@ -69,6 +69,20 @@ def test_groups_by_image_and_reports_changed_digest():
     assert find_changed_images(matches) == {"sumatra:latest": ["sha256:1", "sha256:2"]}
 
 
+def test_match_with_stopped_service_is_excluded():
+    matches = [make_match(1, 0), make_match(5, 0)]
+    matches[1].meta["stopped"] = ["cm4-sim"]
+    (condition,) = group_by_condition(matches)
+    assert collect_metrics([condition])["得点"] == [[1]]
+    assert "途中で停止: cm4-sim" in render([condition], matches)
+
+
+def test_different_harness_is_not_mixed():
+    matches = [make_match(), make_match()]
+    matches[0].meta["harness"], matches[1].meta["harness"] = "x", "y"
+    assert len(group_by_condition(matches)) == 2
+
+
 def test_different_duration_is_not_mixed():
     matches = [make_match(), make_match()]
     matches[1].meta["minutes"] = 5
@@ -130,3 +144,11 @@ def test_compares_against_baseline_condition():
     assert find_baseline(conditions, "y") is baseline
     text = render(conditions, matches, baseline)
     assert "| 得点 | 2.00 | 0.00 | +2.00（" in text
+    assert "参考値" not in text
+
+    matches[0].meta["images"] = {"sumatra:latest": "sha256:2"}
+    matches.append(make_match(9, 9, completed=False))
+    conditions = group_by_condition(matches)
+    text = render(conditions, matches, find_baseline(conditions, None))
+    assert "| 得点 | 2.00 | 0.00 | +2.00 |" in text
+    assert "参考値" in text

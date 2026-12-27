@@ -56,7 +56,11 @@ class Match:
 
     @property
     def is_valid(self) -> bool:
-        return self.result is not None and self.result["completed"]
+        return (
+            self.result is not None
+            and self.result["completed"]
+            and not self.meta.get("stopped")
+        )
 
 
 @dataclass
@@ -93,12 +97,14 @@ def add_missing(matches: list[Match], planned: list[dict]) -> list[Match]:
 
 
 def group_by_condition(matches: list[Match]) -> list[Condition]:
-    """イメージ・設定・試合時間が同じ試合をまとめる（名前と実行の違いは無視する）。"""
+    """イメージ・設定・試合時間・対戦環境が同じ試合をまとめる（名前と実行の違いは無視する）。"""
     conditions: dict[str, Condition] = {}
     for match in matches:
         info = match.meta["condition"]
         identity = {k: v for k, v in info.items() if k not in ("key", "name", "sha")}
         identity["minutes"] = match.meta["minutes"]
+        # 結果が残らなかった試合は対戦環境が分からないので、同じ実行の条件に入れる
+        identity["harness"] = match.meta.get("harness", matches[0].meta.get("harness"))
         key = json.dumps(identity, sort_keys=True)
         conditions.setdefault(key, Condition(info)).matches.append(match)
     return list(conditions.values())
@@ -147,6 +153,8 @@ def find_changed_images(matches: list[Match]) -> dict[str, list[str]]:
     digests: dict[str, set[str]] = {}
     for match in matches:
         for image, digest in match.meta.get("images", {}).items():
+            if "ssl-log-recorder" in image:  # 記録するだけで、試合には影響しない
+                continue
             digests.setdefault(image, set()).add(digest)
     return {k: sorted(v) for k, v in digests.items() if len(v) > 1}
 
@@ -169,12 +177,14 @@ def find_baseline(conditions: list[Condition], name: str | None) -> Condition | 
     return found[0] if len(found) == 1 and len(conditions) > 1 else None
 
 
-def difference(values: list[float], base: list[float]) -> str:
+def difference(
+    values: list[float], base: list[float], with_interval: bool = True
+) -> str:
     """平均の差と 95% 区間。区間を決められないときは差だけを返す。"""
     if not values or not base:
         return "–"
     diff = statistics.fmean(values) - statistics.fmean(base)
-    if min(len(values), len(base)) < 2:
+    if not with_interval or min(len(values), len(base)) < 2:
         return f"{diff:+.2f}"
     parts = [statistics.variance(v) / len(v) for v in (values, base)]
     if sum(parts) == 0:
@@ -210,6 +220,8 @@ def match_row(match: Match) -> list[object]:
     else:
         score = f"{result['ours']['score']} - {result['theirs']['score']}"
         state = "完了" if result["completed"] else f"⚠ 未完了（{result['note']}）"
+    if match.meta.get("stopped"):
+        state += f"、⚠ 途中で停止: {', '.join(match.meta['stopped'])}"
     link = match.meta["id"]
     if "run_url" in match.meta:
         link = f"[{link}]({match.meta['run_url']})"
@@ -226,7 +238,10 @@ def render(
     names = [c.info["name"] for c in conditions]
     invalid = sum(not m.is_valid for m in matches)
     if invalid:
-        lines += [f"⚠ 未完了・結果なしの {invalid} 試合は、集計から除きました。", ""]
+        lines += [
+            f"⚠ 未完了・途中停止・結果なしの {invalid} 試合は、集計から除きました。",
+            "",
+        ]
     for image, digests in find_changed_images(matches).items():
         lines += [
             f"⚠ `{image}` の中身が試合によって違います: {', '.join(digests)}",
@@ -244,13 +259,25 @@ def render(
     lines += ["", "### 1 試合あたりの平均", ""]
     header: list[object] = ["指標", *names]
     compared = []
+    harnesses = {m.meta["harness"] for m in matches if "harness" in m.meta}
+    is_same_environment = len(harnesses) <= 1 and not find_changed_images(matches)
     if baseline:
+        if invalid:
+            lines += [
+                "⚠ 使えた試合だけの差なので、参考値です。不調な試合ほど除かれやすいと、差が偏ります。",
+                "失敗したジョブを再実行して試合数を揃え、有効な試合の割合も比べてください。",
+                "",
+            ]
+        if not is_same_environment:
+            lines += ["⚠ 対戦環境が試合によって違うので、95% 区間は出しません。", ""]
         base = next(i for i, c in enumerate(conditions) if c is baseline)
         compared = [i for i in range(len(conditions)) if i != base]
         header += [f"{names[i]} の差（95% 区間）" for i in compared]
     rows = [header]
     for name, groups in collect_metrics(conditions).items():
-        diffs = [difference(groups[i], groups[base]) for i in compared]
+        diffs = [
+            difference(groups[i], groups[base], is_same_environment) for i in compared
+        ]
         rows.append([name, *(mean(values) for values in groups), *diffs])
     lines += table(rows)
     if baseline:
