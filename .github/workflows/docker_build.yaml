@@ -124,7 +124,7 @@ jobs:
     name: 対戦
     needs: [build]
     if: github.event_name == 'push'
-    uses: ./.github/workflows/match-vs-tigers.yaml
+    uses: ./.github/workflows/match.yaml
     with:
       crane_image_tag: scenario-${{ github.sha }}
       match_duration: '5'

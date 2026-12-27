@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # match-vs-tigers.yaml の集計と同じく、ランナーの python3 と最新の scipy で動かす
+      # match.yaml の集計と同じく、ランナーの python3 と最新の scipy で動かす
       - name: Install dependencies
         run: python3 -m pip install --quiet pytest scipy
 
