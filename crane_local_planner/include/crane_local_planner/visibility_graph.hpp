@@ -492,6 +492,24 @@ struct CrashAvoidanceConfig
   -> double;
 
 /**
+ * @brief 今の速度で進んでも、進入禁止の箱の手前で止まれる速度の上限を求める
+ *
+ * 経路は箱を避けていても、ほかの機体を避ける中間点が箱のすぐ手前にあると、
+ * 遅れのある機体は止まりきれずに入る。箱の面に垂直な速度だけを抑えるので、面に沿う移動は遅くしない。
+ *
+ * @param position 機体の位置
+ * @param velocity 機体の速度
+ * @param box 進入禁止の箱（余白を含む）
+ * @param deceleration 減速度 [m/s^2]
+ * @param reaction_time 減速が始まるまでの遅れ [s]
+ * @param max_velocity 制限前の速度上限 [m/s]
+ * @return 進行方向の速度上限 [m/s]。箱に向かっていないか、すでに中にいれば max_velocity
+ */
+[[nodiscard]] auto boxApproachSpeedLimit(
+  const Point & position, const Vector2 & velocity, const Box & box, double deceleration,
+  double reaction_time, double max_velocity) -> double;
+
+/**
  * @brief 点が、動かない障害物（ペナルティエリア・ボール・配置領域・場外）の内側にあるか
  *
  * 長さ 0 の経路は見通しの判定では常に通る。目標が現在位置と同じ機体を、

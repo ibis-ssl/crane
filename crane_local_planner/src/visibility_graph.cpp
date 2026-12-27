@@ -689,6 +689,50 @@ auto selectSubgoal(
   return choice;
 }
 
+auto boxApproachSpeedLimit(
+  const Point & position, const Vector2 & velocity, const Box & box, double deceleration,
+  double reaction_time, double max_velocity) -> double
+{
+  // 面に沿って走るときの速度の揺れで止まらないよう、面に垂直な速度はここまで許す [m/s]
+  constexpr double MIN_NORMAL_SPEED = 0.3;
+  const double speed = velocity.norm();
+  if (!position.allFinite() || !std::isfinite(speed) || speed < 1e-3 || deceleration <= 0.0) {
+    return max_velocity;
+  }
+  // 進行方向の半直線が最後にまたぐ面が、箱に入る面
+  double entry = 0.0;
+  double exit = std::numeric_limits<double>::infinity();
+  double normal_distance = 0.0;
+  double normal_ratio = 0.0;
+  const Point low(box.min_corner());
+  const Point high(box.max_corner());
+  for (int axis = 0; axis < 2; ++axis) {
+    const double v = velocity[axis];
+    if (std::abs(v) < 1e-9) {
+      if (position[axis] <= low[axis] || position[axis] >= high[axis]) {
+        return max_velocity;
+      }
+      continue;
+    }
+    const double near_face = v > 0.0 ? low[axis] : high[axis];
+    const double far_face = v > 0.0 ? high[axis] : low[axis];
+    const double time = (near_face - position[axis]) / v;
+    if (time >= entry) {
+      entry = time;
+      normal_distance = std::abs(near_face - position[axis]);
+      normal_ratio = std::abs(v) / speed;
+    }
+    exit = std::min(exit, (far_face - position[axis]) / v);
+  }
+  if (normal_ratio <= 0.0 || entry >= exit) {
+    return max_velocity;
+  }
+  const double lag_speed = deceleration * reaction_time;
+  const double normal_limit =
+    std::sqrt(lag_speed * lag_speed + 2.0 * deceleration * normal_distance) - lag_speed;
+  return std::min(max_velocity, std::max(normal_limit, MIN_NORMAL_SPEED) / normal_ratio);
+}
+
 auto computeCornerLimitedSpeed(
   const std::vector<Point> & path, double reference_arc_length, double planning_deceleration,
   double lateral_acceleration, double corner_tolerance, double max_velocity) -> double

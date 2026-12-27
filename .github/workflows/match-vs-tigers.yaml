@@ -1,4 +1,9 @@
 name: TIGERs対戦CI
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+  && format('TIGERs対戦: {0}{3}（{1}試合 × {2}分）', inputs.label || inputs.crane_image_tag || github.ref_name, inputs.matches, inputs.match_duration,
+  (inputs.baseline_ref || inputs.baseline_overrides) && format(' vs {0} {1}', inputs.baseline_ref, inputs.baseline_overrides) || '')
+  || 'TIGERs対戦CI' }}
 
 on:
   # develop への push では docker_build.yaml が、ビルドしたイメージを渡して呼び出す。
@@ -14,40 +19,117 @@ on:
         type: string
   workflow_dispatch:
     inputs:
-      crane_image_tag:
-        description: '既存のcraneイメージタグ（例: match-abc1234）。指定しない場合は現在のコミットからビルド'
-        required: false
-        default: ''
+      matches:
+        description: '試合数。比較するときは、それぞれこの数だけ走らせる'
+        default: '1'
       match_duration:
-        description: '試合時間（分）。前半・後半に半分ずつ分割されます（デフォルト: 10分）'
-        required: false
+        description: '試合時間（分）。前半・後半に半分ずつ分割されます'
         default: '10'
+      label:
+        description: '条件の名前。実行名と集計表に出ます（省略時はブランチ名）'
+        default: ''
+      crane_image_tag:
+        description: '既存のcraneイメージタグ（例: match-<sha>）。省略時は現在のコミットを使う'
+        default: ''
+      robot_model:
+        description: '機体モデル（docs/erforce_sim.md）'
+        type: choice
+        options: [orion, orion8, legacy]
+        default: orion
+      crane_launch_args:
+        description: 'crane の起動引数に足すもの（例: planning_deceleration:=3.0 max_vel:=4.0）'
+        default: ''
+      cm4_sim_args:
+        description: 'cm4-sim の引数に足すもの（例: --rx-loss-rate 0.05）'
+        default: ''
+      cm4_sim_tag:
+        description: 'cm4-sim のイメージタグ。省略時は compose の既定'
+        default: ''
+      simulator_cli_tag:
+        description: 'シミュレータのイメージタグ。省略時は compose の既定'
+        default: ''
+      baseline_ref:
+        description: '比較対象のブランチ・タグ・コミット。設定は変更側と同じにする'
+        default: ''
+      baseline_overrides:
+        description: '比較対象だけ変える設定。「キー=値」を ; で区切る。値が空なら既定に戻す（例: crane_launch_args=; robot_model=legacy）'
+        default: ''
+      max_parallel:
+        description: '同時に走らせる試合数。組織全体で同時に動くのは20ジョブまで'
+        default: '10'
+      rosbag_retention_days:
+        description: 'rosbag（1試合 約1.2GB）の保存日数。0 なら保存しない'
+        default: '14'
   schedule:
     # 毎週月曜日 9:00 (JST) に実行
     - cron: '0 0 * * 1'
-
-env:
-  PYTHON_VERSION: '3.12'
 
 permissions:
   contents: read
   packages: write
 
 jobs:
+  plan:
+    name: 試合の計画
+    runs-on: ubuntu-latest
+    outputs:
+      builds: ${{ steps.plan.outputs.builds }}
+      matches: ${{ steps.plan.outputs.matches }}
+      max_parallel: ${{ steps.plan.outputs.max_parallel }}
+      rosbag_retention_days: ${{ steps.plan.outputs.rosbag_retention_days }}
+      half_duration: ${{ steps.plan.outputs.half_duration }}
+      match_max_duration: ${{ steps.plan.outputs.match_max_duration }}
+    steps:
+      # baseline_ref を SHA に直すため、全ブランチの履歴を取る
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Plan matches
+        id: plan
+        run: python3 scripts/match-vs-tigers/plan_matches.py --output plan.json
+        env:
+          HEAD_SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+          MATCHES: ${{ inputs.matches }}
+          MATCH_DURATION: ${{ inputs.match_duration }}
+          LABEL: ${{ inputs.label }}
+          CRANE_IMAGE_TAG: ${{ inputs.crane_image_tag }}
+          ROBOT_MODEL: ${{ inputs.robot_model }}
+          CRANE_LAUNCH_ARGS: ${{ inputs.crane_launch_args }}
+          CM4_SIM_ARGS: ${{ inputs.cm4_sim_args }}
+          CM4_SIM_TAG: ${{ inputs.cm4_sim_tag }}
+          SIMULATOR_CLI_TAG: ${{ inputs.simulator_cli_tag }}
+          BASELINE_REF: ${{ inputs.baseline_ref }}
+          BASELINE_OVERRIDES: ${{ inputs.baseline_overrides }}
+          MAX_PARALLEL: ${{ inputs.max_parallel }}
+          ROSBAG_RETENTION_DAYS: ${{ inputs.rosbag_retention_days }}
+
+      # 試合が多いと環境変数の上限（128 KiB）を超えるので、集計へはファイルで渡す
+      - uses: actions/upload-artifact@v5
+        with:
+          name: match-plan
+          path: plan.json
+          overwrite: true
+
   build_crane_image:
     name: craneイメージのビルド
-    # crane_image_tag指定時はスキップ
-    if: inputs.crane_image_tag == ''
+    needs: [plan]
+    # 既存のイメージを使うときは、ビルドするものがない
+    if: needs.plan.outputs.builds != '[]'
     runs-on: ubuntu-latest
-    env:
-      DEBIAN_FRONTEND: noninteractive
     strategy:
       fail-fast: false
       matrix:
-        rosdistro: [jazzy]
+        sha: ${{ fromJSON(needs.plan.outputs.builds) }}
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+      SHA: ${{ matrix.sha }}
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ matrix.sha }}
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -62,45 +144,33 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Check if reusable scenario image exists
-        id: check_scenario_image
+      - name: Reuse existing image
+        id: existing
         run: |
-          TAG="scenario-${{ github.sha }}"
-          IMAGE="ghcr.io/${{ github.repository }}:${TAG}"
-          FOUND_TAG=""
-          if docker buildx imagetools inspect "${IMAGE}" > /dev/null 2>&1; then
-            FOUND_TAG="${TAG}"
-          fi
-
-          if [ -n "${FOUND_TAG}" ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "source_tag=${FOUND_TAG}" >> "$GITHUB_OUTPUT"
-            echo "既存の scenario イメージが見つかりました: ${FOUND_TAG}"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "既存の scenario イメージが見つかりません。新規ビルドを行います。"
-          fi
-
-      - name: Reuse scenario image as match image
-        if: steps.check_scenario_image.outputs.exists == 'true'
-        run: |
-          SOURCE_IMAGE="ghcr.io/${{ github.repository }}:${{ steps.check_scenario_image.outputs.source_tag }}"
-          TARGET_IMAGE="ghcr.io/${{ github.repository }}:match-${{ github.sha }}"
-          docker buildx imagetools create --tag "${TARGET_IMAGE}" "${SOURCE_IMAGE}"
-          echo "既存の ${SOURCE_IMAGE} を ${TARGET_IMAGE} としてタグ付けしました"
+          for tag in "match-${SHA}" "scenario-${SHA}"; do
+            if docker buildx imagetools inspect "${IMAGE}:${tag}" > /dev/null 2>&1; then
+              echo "既存のイメージを使います: ${tag}"
+              if [ "${tag}" != "match-${SHA}" ]; then
+                docker buildx imagetools create --tag "${IMAGE}:match-${SHA}" "${IMAGE}:${tag}"
+              fi
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "既存のイメージがないので、ビルドします"
 
       - name: Restore compiler cache
-        if: steps.check_scenario_image.outputs.exists != 'true'
+        if: steps.existing.outputs.exists != 'true'
         uses: actions/cache/restore@v4
         with:
           path: cache-mount
-          key: docker-ccache-v3-${{ runner.os }}-${{ hashFiles('dependency_jazzy.repos', 'docker/Dockerfile') }}-${{ github.sha }}
+          key: docker-ccache-v3-${{ runner.os }}-${{ hashFiles('dependency_jazzy.repos', 'docker/Dockerfile') }}-${{ matrix.sha }}
           restore-keys: |
             docker-ccache-v3-${{ runner.os }}-${{ hashFiles('dependency_jazzy.repos', 'docker/Dockerfile') }}-
             docker-ccache-v3-${{ runner.os }}-
 
       - name: Inject compiler cache into BuildKit
-        if: steps.check_scenario_image.outputs.exists != 'true'
+        if: steps.existing.outputs.exists != 'true'
         uses: reproducible-containers/buildkit-cache-dance@v3
         with:
           builder: ${{ steps.buildx.outputs.name }}
@@ -115,30 +185,44 @@ jobs:
           skip-extraction: true
 
       - name: Build crane image
-        if: steps.check_scenario_image.outputs.exists != 'true'
+        if: steps.existing.outputs.exists != 'true'
         uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/Dockerfile
           target: scenario
           push: true
-          tags: ghcr.io/${{ github.repository }}:match-${{ github.sha }}
+          tags: ghcr.io/${{ github.repository }}:match-${{ matrix.sha }}
           cache-from: |
             type=registry,ref=ghcr.io/${{ github.repository }}:deps-jazzy
             type=registry,ref=ghcr.io/${{ github.repository }}:scenario-develop
             type=gha,scope=scenario-develop
 
   match_vs_tigers:
-    needs: [build_crane_image]
+    name: 対戦 ${{ matrix.match.id }}
+    needs: [plan, build_crane_image]
     # ビルドが成功した場合、またはスキップされた場合（既存イメージ指定時）に実行
-    if: always() && (needs.build_crane_image.result == 'success' || needs.build_crane_image.result == 'skipped')
-    name: TIGERs Sumatra AIとの対戦
+    if: >-
+      !cancelled() && needs.plan.result == 'success'
+      && (needs.build_crane_image.result == 'success' || needs.build_crane_image.result == 'skipped')
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+      matrix:
+        match: ${{ fromJSON(needs.plan.outputs.matches) }}
+    env:
+      COMPOSE_FILE: docker/match-vs-tigers/docker-compose.yaml
+      CRANE_TAG: ${{ matrix.match.condition.crane_tag }}
+      SIM_ROBOT_MODEL: ${{ matrix.match.condition.robot_model }}
+      CRANE_LAUNCH_ARGS: ${{ matrix.match.condition.crane_launch_args }}
+      CM4_SIM_ARGS: ${{ matrix.match.condition.cm4_sim_args }}
+      CM4_SIM_TAG: ${{ matrix.match.condition.cm4_sim_tag }}
+      SIMULATOR_CLI_TAG: ${{ matrix.match.condition.simulator_cli_tag }}
+      HALF_DURATION: ${{ needs.plan.outputs.half_duration }}
+      MATCH_MAX_DURATION: ${{ needs.plan.outputs.match_max_duration }}
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
@@ -147,26 +231,20 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Determine crane image tag
+      # ros2 launch は知らない引数を黙って無視するので、書き間違いを試合の前に止める
+      - name: Check crane launch arguments
+        if: env.CRANE_LAUNCH_ARGS != ''
         run: |
-          if [ -n "${{ inputs.crane_image_tag }}" ]; then
-            echo "CRANE_TAG=${{ inputs.crane_image_tag }}" >> $GITHUB_ENV
-            echo "使用するイメージ: ${{ inputs.crane_image_tag }} (既存イメージ)"
-          else
-            echo "CRANE_TAG=match-${{ github.sha }}" >> $GITHUB_ENV
-            echo "使用するイメージ: match-${{ github.sha }} (新規ビルド)"
-          fi
-
-      - name: Calculate match duration settings
-        run: |
-          DURATION_MINUTES="${{ inputs.match_duration || 5 }}"
-          HALF_MINUTES=$(( DURATION_MINUTES / 2 ))
-          HALF_SECONDS=$(( (DURATION_MINUTES % 2) * 30 ))
-          echo "HALF_DURATION=${HALF_MINUTES}m${HALF_SECONDS}s" >> $GITHUB_ENV
-          # 試合は POST_GAME で終わる。これは進行が止まったときの上限（実時間）。
-          # 試合の時計は停止中とボール配置中に進まないので、公称より長くかかる。
-          echo "MATCH_MAX_DURATION=$(( DURATION_MINUTES * 60 * 25 / 10 ))" >> $GITHUB_ENV
-          echo "試合時間: ${DURATION_MINUTES}分（前半/後半: ${HALF_MINUTES}m${HALF_SECONDS}s）"
+          known=$(docker run --rm "ghcr.io/ibis-ssl/crane:${CRANE_TAG}" bash -c \
+            'source /root/ibis_ws/install/setup.bash && ros2 launch crane_bringup crane.launch.xml --show-args' \
+            | sed -n "s/^    '\(.*\)':\$/\1/p")
+          read -ra args <<< "$CRANE_LAUNCH_ARGS"
+          for arg in "${args[@]}"; do
+            if ! grep -qxF -- "${arg%%:=*}" <<< "$known"; then
+              echo "::error::${CRANE_TAG} の crane.launch.xml に、引数 ${arg%%:=*} がありません"
+              exit 1
+            fi
+          done
 
       - name: Start Docker Compose services
         run: |
@@ -176,20 +254,45 @@ jobs:
           chmod 777 docker/match-vs-tigers/crane-rosbag
           # レジストリの一時的なエラー (502 など) で対戦が失敗しないよう再試行する
           for i in 1 2 3; do
-            docker compose -f docker/match-vs-tigers/docker-compose.yaml up -d && exit 0
+            docker compose up -d && exit 0
             echo "::warning::起動に失敗しました ($i/3 回目)"
-            docker compose -f docker/match-vs-tigers/docker-compose.yaml down || true
+            docker compose down || true
             [ "$i" = 3 ] || sleep 10
           done
           exit 1
+
+      # sumatra などは latest なので、どの中身で戦ったかを残す（手元でビルドするイメージは除く）
+      - name: Record match conditions
+        if: always()
+        run: |
+          mkdir -p match-result
+          # 対戦環境（compose・設定・試合コントローラ）が違う試合を、集計で混ぜないための識別子
+          harness=$(git ls-tree -r HEAD docker/config docker/match-vs-tigers \
+            | grep -v '\.md$' | sha256sum | cut -c1-12)
+          docker compose config --images | grep / | sort -u | while read -r image; do
+            digest=$(docker image inspect --format '{{join .RepoDigests ","}}' "$image" 2> /dev/null) || continue
+            [ -z "$digest" ] || jq -n --arg k "$image" --arg v "${digest##*@}" '{($k): $v}'
+          done | jq -s --argjson match "$MATCH" --arg url "$RUN_URL" --arg harness "$harness" \
+            '$match + {run_url: $url, harness: $harness, images: (add // {})}' | tee match-result/match_meta.json
         env:
-          CRANE_TAG: ${{ env.CRANE_TAG }}
-          HALF_DURATION: ${{ env.HALF_DURATION }}
-          MATCH_MAX_DURATION: ${{ env.MATCH_MAX_DURATION }}
+          MATCH: ${{ toJSON(matrix.match) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      # cm4-sim などは、引数が誤っているとすぐに終了する。動かないまま戦わせない
+      - name: Check that services keep running
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          sleep 5
+          exited=$(docker compose ps --all --status exited --services)
+          if [ -n "$exited" ]; then
+            echo "::error::起動直後に終了したサービスがあります: ${exited//$'\n'/ }"
+            # shellcheck disable=SC2086 # サービス名の一覧
+            docker compose logs --tail 50 $exited
+            exit 1
+          fi
 
       - name: Wait for match to complete
         run: |
-          echo "試合の完了を待機中（最大 ${{ inputs.match_duration || 5 }} 分試合）..."
           # match-controllerコンテナが終了するまで待機
           # （結果の保存より先に打ち切らないよう、試合の上限に起動と保存の余裕を足す）
           LIMIT=$(( MATCH_MAX_DURATION + 300 ))
@@ -203,35 +306,30 @@ jobs:
           echo "試合が完了しました"
 
       - name: Get match result
-        id: result
+        if: always()
         run: |
-          # 結果ファイルを取得
-          docker cp match_controller:/app/results/match_result.txt ./match_result.txt || echo "結果ファイルの取得に失敗"
-
-          # 結果を表示
-          if [ -f match_result.txt ]; then
-            cat match_result.txt
-            echo "RESULT_EXISTS=true" >> $GITHUB_ENV
-
-            # GitHub Step Summaryに追加
-            echo "## TIGERs対戦結果" >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-            cat match_result.txt >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-          else
-            echo "結果ファイルが見つかりません"
-            echo "RESULT_EXISTS=false" >> $GITHUB_ENV
-          fi
+          docker cp match_controller:/app/results/. match-result/ || true
+          cat match-result/match_result.txt || echo "結果ファイルが見つかりません"
 
       - name: Get service logs
         if: always()
+        run: docker compose logs > match_logs.txt 2>&1
+
+      # 途中で落ちたものがあっても試合は進むので、最後まで動いていたかを記録する
+      - name: Record stopped services
+        if: always()
         run: |
-          echo "=== Docker Compose Logs ===" >> match_logs.txt
-          docker compose -f docker/match-vs-tigers/docker-compose.yaml logs >> match_logs.txt 2>&1
+          {
+            docker compose ps --all --status exited --services | grep -vx match-controller || true
+            grep -oP '\[\K[^\]]+(?=\]: process has died)' match_logs.txt || true
+          } | sort -u | jq -R . | jq -s '{stopped: .}' > stopped.json
+          jq -s add match-result/match_meta.json stopped.json > meta.json
+          mv meta.json match-result/match_meta.json
+          cat stopped.json
 
       - name: Clean up Docker Compose services
         if: always()
-        run: docker compose -f docker/match-vs-tigers/docker-compose.yaml down -v
+        run: docker compose down -v
 
       - name: Get SSL log file
         if: always()
@@ -244,55 +342,93 @@ jobs:
               -exec sudo install -m 0644 -t ssl-logs-artifact -- {} +
           fi
 
+      # 失敗したジョブを再実行したときに置き換えられるよう、どれも overwrite にする
       - name: Upload match result
-        if: env.RESULT_EXISTS == 'true'
+        if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: match-result-${{ github.sha }}
-          path: match_result.txt
+          name: match-result-${{ matrix.match.id }}
+          path: match-result/
+          overwrite: true
 
       - name: Upload match logs
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: match-logs-${{ github.sha }}
+          name: match-logs-${{ matrix.match.id }}
           path: match_logs.txt
+          overwrite: true
 
       - name: Upload SSL log
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: match-ssl-log-${{ github.sha }}
+          name: match-ssl-log-${{ matrix.match.id }}
           path: ssl-logs-artifact/
           if-no-files-found: warn
+          overwrite: true
 
-      - name: Get crane rosbag
-        if: always()
+      - name: Make crane rosbag readable
+        if: always() && needs.plan.outputs.rosbag_retention_days != '0'
         run: |
-          echo "crane-rosbagディレクトリの内容:"
-          ls -la docker/match-vs-tigers/crane-rosbag/ || echo "ディレクトリが見つかりません"
-          sudo chmod -R a+r docker/match-vs-tigers/crane-rosbag/ 2>/dev/null || true
-          mkdir -p crane-rosbag-artifact
-          cp -r docker/match-vs-tigers/crane-rosbag/* crane-rosbag-artifact/ 2>/dev/null || echo "rosbagファイルが見つかりません"
-          ls -la crane-rosbag-artifact/ || true
+          mkdir -p docker/match-vs-tigers/crane-rosbag
+          sudo chmod -R a+rX docker/match-vs-tigers/crane-rosbag/
 
       - name: Upload crane rosbag
-        if: always()
+        if: always() && needs.plan.outputs.rosbag_retention_days != '0'
         uses: actions/upload-artifact@v5
         with:
-          name: match-crane-rosbag-${{ github.sha }}
-          path: crane-rosbag-artifact/
+          name: match-crane-rosbag-${{ matrix.match.id }}
+          path: docker/match-vs-tigers/crane-rosbag/
+          retention-days: ${{ needs.plan.outputs.rosbag_retention_days }}
           if-no-files-found: warn
+          overwrite: true
 
-      - name: Show match result
-        if: env.RESULT_EXISTS == 'true'
+      # 手動の実験では、使えない試合だけを「失敗したジョブの再実行」で補えるように失敗にする。
+      # develop への push と定期実行では、警告にとどめる
+      - name: Check match completion
+        if: always()
         run: |
-          if grep -q "試合の完了: 未完了" match_result.txt; then
-            echo "::warning::試合が最後まで終わっていません。$(grep '試合の完了:' match_result.txt)"
-          elif grep -q "TIGERs WIN" match_result.txt; then
-            echo "::notice::craneが敗北しました"
-          elif grep -q "CRANE WIN" match_result.txt; then
-            echo "::notice::craneが勝利しました！"
-          else
-            echo "::notice::引き分けでした"
+          stopped=$(jq -r '.stopped // [] | join(", ")' match-result/match_meta.json)
+          if [ -z "$stopped" ] && jq -e .completed match-result/match_result.json > /dev/null; then
+            echo "::notice::$(jq -r '"ibis \(.ours.score) - \(.theirs.score) TIGERs"' match-result/match_result.json)"
+            exit 0
           fi
+          note=$(jq -r .note match-result/match_result.json || echo "結果ファイルなし")
+          note="${note}${stopped:+ 途中で停止: ${stopped}}"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "::error::試合の結果を使えません（${note}）。失敗したジョブを再実行すると、この試合だけ補えます"
+            exit 1
+          fi
+          echo "::warning::試合の結果を使えません（${note}）"
+
+  summary:
+    name: 集計
+    needs: [plan, match_vs_tigers]
+    if: always() && needs.plan.result == 'success' && needs.match_vs_tigers.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: match-result-*
+          path: results
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: match-plan
+
+      - name: Summarize matches
+        run: |
+          mkdir -p results summary
+          python3 -m pip install --quiet scipy
+          python3 scripts/match-vs-tigers/summarize_matches.py results \
+            --plan plan.json --json summary/summary.json > summary/summary.md
+          cat summary/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: match-summary
+          path: summary/
+          overwrite: true
