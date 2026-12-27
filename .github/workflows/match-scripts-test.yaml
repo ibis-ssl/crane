@@ -4,7 +4,8 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - scripts/match-vs-tigers/**
+      - scripts/match/**
+      - docker/match/opponents/**
       - .github/workflows/match-scripts-test.yaml
   merge_group:
 
@@ -23,9 +24,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # match-vs-tigers.yaml の集計と同じく、ランナーの python3 と最新の scipy で動かす
+      # match.yaml の集計と同じく、ランナーの python3 と最新の scipy で動かす
       - name: Install dependencies
         run: python3 -m pip install --quiet pytest scipy
 
       - name: Run pytest
-        run: python3 -m pytest scripts/match-vs-tigers
+        run: python3 -m pytest scripts/match

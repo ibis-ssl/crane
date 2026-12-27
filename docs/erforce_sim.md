@@ -8,7 +8,7 @@ Craneと組み合わせる際は、送信形式・フィールド形状・Vision
 
 ## 機体モデルの切り替え
 
-`docker/dev`・`docker/scenario`・`docker/match-vs-tigers` の compose は、環境変数 `SIM_ROBOT_MODEL` で、機体の応答・Vision の劣化・cm4-sim の引数・キックの換算表をまとめて切り替えます。
+`docker/dev`・`docker/scenario`・`docker/match` の compose は、環境変数 `SIM_ROBOT_MODEL` で、機体の応答・Vision の劣化・cm4-sim の引数・キックの換算表をまとめて切り替えます。
 
 | 値 | 動き |
 |---|---|

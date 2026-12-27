@@ -1,9 +1,10 @@
 #!/bin/bash
 
-# TIGERs対戦ローカル実行スクリプト
+# 対戦ローカル実行スクリプト
 #
 # 使用方法:
-#   ./scripts/match-vs-tigers/run_local.sh
+#   [OPPONENT=tigers] ./scripts/match/run_local.sh
+#   OPPONENT は docker/match/opponents/ のディレクトリ名
 #
 # 注意:
 #   - 各サービスはnetwork_mode: hostで動作し、SSL Vision/Refereeマルチキャストを
@@ -15,12 +16,21 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-COMPOSE_DIR="${PROJECT_ROOT}/docker/match-vs-tigers"
+COMPOSE_DIR="${PROJECT_ROOT}/docker/match"
 
 echo "========================================="
-echo "  TIGERs対戦ローカル実行"
+echo "  対戦ローカル実行"
 echo "========================================="
 echo ""
+
+OPPONENT="${OPPONENT:-tigers}"
+if [[ $OPPONENT == */* || ! -f "${COMPOSE_DIR}/opponents/${OPPONENT}/compose.yaml" ]]; then
+    echo "✗ 対戦相手がありません: ${OPPONENT}" >&2
+    echo "  選べる相手: $(cd "${COMPOSE_DIR}/opponents" && echo *)" >&2
+    exit 1
+fi
+export COMPOSE_FILE="${COMPOSE_DIR}/docker-compose.yaml:${COMPOSE_DIR}/opponents/${OPPONENT}/compose.yaml"
+echo "対戦相手: ${OPPONENT}"
 
 # craneイメージのタグを確認
 CRANE_TAG="${CRANE_TAG:-latest}"
@@ -30,9 +40,9 @@ echo ""
 cd "${COMPOSE_DIR}"
 export CRANE_TAG
 
-# 既存のコンテナをクリーンアップ
+# 既存のコンテナをクリーンアップ（前回が別の相手でも残さない）
 echo "既存のコンテナをクリーンアップ中..."
-docker compose down -v 2>/dev/null || true
+docker compose down -v --remove-orphans 2>/dev/null || true
 echo "✓ クリーンアップ完了"
 echo ""
 
@@ -101,7 +111,7 @@ if [[ ! $REPLY =~ ^[Nn]$ ]]; then
     echo "✓ クリーンアップ完了"
 else
     echo "コンテナを維持します"
-    echo "手動でクリーンアップする場合: cd ${COMPOSE_DIR} && docker compose down -v"
+    echo "手動でクリーンアップする場合: COMPOSE_FILE=${COMPOSE_FILE} docker compose down -v"
 fi
 
 echo ""

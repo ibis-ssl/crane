@@ -2,7 +2,7 @@
 """対戦CIの結果をまとめて、Markdown と JSON に出す。
 
 使用方法:
-  ./scripts/match-vs-tigers/summarize_matches.py <結果のディレクトリ>...
+  ./scripts/match/summarize_matches.py <結果のディレクトリ>...
 
 ディレクトリの下から match_meta.json を探し、同じ場所の match_result.json と組にする。
 別々の実行の結果も `gh run download <run-id> -p 'match-result-*' -D <dir>` で落として並べれば、
@@ -78,9 +78,12 @@ def load_matches(directories: list[Path]) -> list[Match]:
     for directory in directories:
         for path in sorted(directory.rglob("match_meta.json")):
             result_path = path.with_name("match_result.json")
+            meta = json.loads(path.read_text(encoding="utf-8"))
+            # 相手を選べるようになる前の結果は、すべて TIGERs との対戦
+            meta["condition"].setdefault("opponent", "tigers")
             matches.append(
                 Match(
-                    json.loads(path.read_text(encoding="utf-8")),
+                    meta,
                     json.loads(result_path.read_text(encoding="utf-8"))
                     if result_path.exists()
                     else None,
@@ -99,7 +102,7 @@ def add_missing(matches: list[Match], planned: list[dict]) -> list[Match]:
 
 
 def group_by_condition(matches: list[Match]) -> list[Condition]:
-    """イメージ・設定・試合時間・対戦環境が同じ試合をまとめる（名前と実行の違いは無視する）。"""
+    """イメージ・相手・設定・試合時間・対戦環境が同じ試合をまとめる（名前と実行の違いは無視する）。"""
     conditions: dict[str, Condition] = {}
     for match in matches:
         info = match.meta["condition"]
@@ -232,7 +235,8 @@ def match_row(match: Match) -> list[object]:
 def render(
     conditions: list[Condition], matches: list[Match], baseline: Condition | None = None
 ) -> str:
-    lines = ["## TIGERs対戦の集計", ""]
+    opponents = sorted({c.info["opponent"] for c in conditions})
+    lines = [f"## 対戦の集計（相手: {', '.join(opponents) or '–'}）", ""]
     if not matches:
         return "\n".join([*lines, "⚠ 試合の結果が 1 つもありません。", ""])
 
@@ -272,7 +276,12 @@ def render(
         if not is_same_environment:
             lines += ["⚠ 対戦環境が試合によって違うので、95% 区間は出しません。", ""]
         base = next(i for i, c in enumerate(conditions) if c is baseline)
-        compared = [i for i in range(len(conditions)) if i != base]
+        # 相手が違う条件との差は、相手の強さの差が混ざるので出さない
+        compared = [
+            i
+            for i, c in enumerate(conditions)
+            if i != base and c.info["opponent"] == baseline.info["opponent"]
+        ]
         header += [f"{names[i]} の差（95% 区間）" for i in compared]
     rows = [header]
     for name, groups in collect_metrics(conditions).items():

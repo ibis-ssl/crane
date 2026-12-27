@@ -4,7 +4,7 @@ name: cache cleanup
 # キャッシュ (pip など) は refs/pull/<N>/merge にスコープされ、
 # PRがクローズ/マージされた後は二度と読まれないのに残り続ける。放置すると上限に
 # 張り付き、新規ビルドが「error writing layer blob: failed to reserve cache」で
-# 失敗する (2026-09-17, match-vs-tigers.yaml で発生実績あり。実測: クローズ済み
+# 失敗する (2026-09-17, 対戦CIで発生実績あり。実測: クローズ済み
 # PR 13件だけで 5.17GiB を占有していた)。
 #
 # refs/heads/develop 向けキャッシュは、全PRの cache-from から毎回読み直されている

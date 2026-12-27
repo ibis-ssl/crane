@@ -120,11 +120,11 @@ jobs:
         if: always()
         run: df -h /
 
-  match_vs_tigers:
-    name: TIGERs対戦
+  match:
+    name: 対戦
     needs: [build]
     if: github.event_name == 'push'
-    uses: ./.github/workflows/match-vs-tigers.yaml
+    uses: ./.github/workflows/match.yaml
     with:
       crane_image_tag: scenario-${{ github.sha }}
       match_duration: '5'

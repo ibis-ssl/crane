@@ -1,9 +1,9 @@
-name: TIGERs対戦CI
+name: 対戦CI
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch'
-  && format('TIGERs対戦: {0}{3}（{1}試合 × {2}分）', inputs.label || inputs.crane_image_tag || github.ref_name, inputs.matches, inputs.match_duration,
-  (inputs.baseline_ref || inputs.baseline_overrides) && format(' vs {0} {1}', inputs.baseline_ref, inputs.baseline_overrides) || '')
-  || 'TIGERs対戦CI' }}
+  && format('{4} 対戦: {0}{3}（{1}試合 × {2}分）', inputs.label || inputs.crane_image_tag || github.ref_name, inputs.matches, inputs.match_duration,
+  (inputs.baseline_ref || inputs.baseline_overrides) && format(' vs {0} {1}', inputs.baseline_ref, inputs.baseline_overrides) || '', inputs.opponent)
+  || '対戦CI' }}
 
 on:
   # develop への push では docker_build.yaml が、ビルドしたイメージを渡して呼び出す。
@@ -17,8 +17,17 @@ on:
         description: '試合時間（分）'
         required: true
         type: string
+      opponent:
+        description: '対戦相手。省略時は tigers'
+        default: ''
+        type: string
   workflow_dispatch:
     inputs:
+      opponent:
+        description: '対戦相手（docker/match/opponents/ のディレクトリ名）'
+        type: choice
+        options: [tigers]
+        default: tigers
       matches:
         description: '試合数。比較するときは、それぞれこの数だけ走らせる'
         default: '1'
@@ -88,10 +97,11 @@ jobs:
 
       - name: Plan matches
         id: plan
-        run: python3 scripts/match-vs-tigers/plan_matches.py --output plan.json
+        run: python3 scripts/match/plan_matches.py --output plan.json
         env:
           HEAD_SHA: ${{ github.sha }}
           REF_NAME: ${{ github.ref_name }}
+          OPPONENT: ${{ inputs.opponent }}
           MATCHES: ${{ inputs.matches }}
           MATCH_DURATION: ${{ inputs.match_duration }}
           LABEL: ${{ inputs.label }}
@@ -198,7 +208,7 @@ jobs:
             type=registry,ref=ghcr.io/${{ github.repository }}:scenario-develop
             type=gha,scope=scenario-develop
 
-  match_vs_tigers:
+  match:
     name: 対戦 ${{ matrix.match.id }}
     needs: [plan, build_crane_image]
     # ビルドが成功した場合、またはスキップされた場合（既存イメージ指定時）に実行
@@ -212,7 +222,7 @@ jobs:
       matrix:
         match: ${{ fromJSON(needs.plan.outputs.matches) }}
     env:
-      COMPOSE_FILE: docker/match-vs-tigers/docker-compose.yaml
+      COMPOSE_FILE: docker/match/docker-compose.yaml:docker/match/opponents/${{ matrix.match.condition.opponent }}/compose.yaml
       CRANE_TAG: ${{ matrix.match.condition.crane_tag }}
       SIM_ROBOT_MODEL: ${{ matrix.match.condition.robot_model }}
       CRANE_LAUNCH_ARGS: ${{ matrix.match.condition.crane_launch_args }}
@@ -248,10 +258,10 @@ jobs:
 
       - name: Start Docker Compose services
         run: |
-          mkdir -p docker/match-vs-tigers/ssl-logs
-          chmod 777 docker/match-vs-tigers/ssl-logs
-          mkdir -p docker/match-vs-tigers/crane-rosbag
-          chmod 777 docker/match-vs-tigers/crane-rosbag
+          mkdir -p docker/match/ssl-logs
+          chmod 777 docker/match/ssl-logs
+          mkdir -p docker/match/crane-rosbag
+          chmod 777 docker/match/crane-rosbag
           # レジストリの一時的なエラー (502 など) で対戦が失敗しないよう再試行する
           for i in 1 2 3; do
             docker compose up -d && exit 0
@@ -267,8 +277,10 @@ jobs:
         run: |
           mkdir -p match-result
           # 対戦環境（compose・設定・試合コントローラ）が違う試合を、集計で混ぜないための識別子
-          harness=$(git ls-tree -r HEAD docker/config docker/match-vs-tigers \
-            | grep -v '\.md$' | sha256sum | cut -c1-12)
+          # 選んでいない相手の設定は含めない（相手を足しても、ほかの相手との結果を分けない）
+          harness=$(git ls-tree -r HEAD docker/config docker/match \
+            | awk -F'\t' -v own="docker/match/opponents/${OPPONENT}/" \
+              '$2 !~ /\.md$/ && (index($2, "docker/match/opponents/") != 1 || index($2, own) == 1)' | sha256sum | cut -c1-12)
           docker compose config --images | grep / | sort -u | while read -r image; do
             digest=$(docker image inspect --format '{{join .RepoDigests ","}}' "$image" 2> /dev/null) || continue
             [ -z "$digest" ] || jq -n --arg k "$image" --arg v "${digest##*@}" '{($k): $v}'
@@ -276,6 +288,7 @@ jobs:
             '$match + {run_url: $url, harness: $harness, images: (add // {})}' | tee match-result/match_meta.json
         env:
           MATCH: ${{ toJSON(matrix.match) }}
+          OPPONENT: ${{ matrix.match.condition.opponent }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
       # cm4-sim などは、引数が誤っているとすぐに終了する。動かないまま戦わせない
@@ -336,7 +349,7 @@ jobs:
         run: |
           # 元のアクセス権は変えず、完成した公式ログだけを配布用にコピーする。
           mkdir -p ssl-logs-artifact
-          src=docker/match-vs-tigers/ssl-logs
+          src=docker/match/ssl-logs
           if [[ -d $src ]]; then
             find "$src" -maxdepth 1 -type f \( -name '*.log' -o -name '*.log.gz' \) \
               -exec sudo install -m 0644 -t ssl-logs-artifact -- {} +
@@ -371,15 +384,15 @@ jobs:
       - name: Make crane rosbag readable
         if: always() && needs.plan.outputs.rosbag_retention_days != '0'
         run: |
-          mkdir -p docker/match-vs-tigers/crane-rosbag
-          sudo chmod -R a+rX docker/match-vs-tigers/crane-rosbag/
+          mkdir -p docker/match/crane-rosbag
+          sudo chmod -R a+rX docker/match/crane-rosbag/
 
       - name: Upload crane rosbag
         if: always() && needs.plan.outputs.rosbag_retention_days != '0'
         uses: actions/upload-artifact@v5
         with:
           name: match-crane-rosbag-${{ matrix.match.id }}
-          path: docker/match-vs-tigers/crane-rosbag/
+          path: docker/match/crane-rosbag/
           retention-days: ${{ needs.plan.outputs.rosbag_retention_days }}
           if-no-files-found: warn
           overwrite: true
@@ -391,7 +404,7 @@ jobs:
         run: |
           stopped=$(jq -r '.stopped // [] | join(", ")' match-result/match_meta.json)
           if [ -z "$stopped" ] && jq -e .completed match-result/match_result.json > /dev/null; then
-            echo "::notice::$(jq -r '"ibis \(.ours.score) - \(.theirs.score) TIGERs"' match-result/match_result.json)"
+            echo "::notice::$(jq -r '"ibis \(.ours.score) - \(.theirs.score) \(.theirs.name)"' match-result/match_result.json)"
             exit 0
           fi
           note=$(jq -r .note match-result/match_result.json || echo "結果ファイルなし")
@@ -404,8 +417,8 @@ jobs:
 
   summary:
     name: 集計
-    needs: [plan, match_vs_tigers]
-    if: always() && needs.plan.result == 'success' && needs.match_vs_tigers.result != 'skipped'
+    needs: [plan, match]
+    if: always() && needs.plan.result == 'success' && needs.match.result != 'skipped'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -423,7 +436,7 @@ jobs:
         run: |
           mkdir -p results summary
           python3 -m pip install --quiet scipy
-          python3 scripts/match-vs-tigers/summarize_matches.py results \
+          python3 scripts/match/summarize_matches.py results \
             --plan plan.json --json summary/summary.json > summary/summary.md
           cat summary/summary.md >> "$GITHUB_STEP_SUMMARY"
 
