@@ -14,10 +14,14 @@ import subprocess
 import tempfile
 import time
 
-# recorder が起動して最初の計画を観測するまでの待ち上限 [s]。
+# recorder が起動して/world_model を観測するまでの待ち上限 [s]。
 # ここで落ちるのは「craneが起動していない」等の環境不良であり、
 # シナリオのassert失敗とは区別して報告したい（scenario_test/README.md の方針）。
 STARTUP_TIMEOUT = 30.0
+
+# セッションが蹴ったと判断してから、テスト側がキックを検出するまでの遅れの上限 [s]。
+# Tracker のキックでは実測で 0.1 s 以内。これより前に蹴って終わったパスは、別のキックのもの。
+KICK_DETECTION_DELAY_SEC = 0.5
 
 
 class PassPlanLog:
@@ -82,22 +86,39 @@ class PassPlanLog:
     def plan_acted_on(self, kick_time: float, lookback: float = 1.0) -> dict | None:
         """キックの根拠になった計画を返す。無ければ None。
 
-        `plan_at(kick_time)` では遅すぎる。キックでボールが動き出すと
-        PassPlanMetric は計画を解除する（ボール移動中は writeInactivePlan）。
-        一方 pytest 側のキック検出はボール速度が KICK_DETECT_SPEED を超えてからで、
-        vision の速度推定窓のぶんさらに遅れる。その結果、実際には計画どおりに
-        蹴っていても、検出時点では INACTIVE しか観測できない。
+        確定したパスは、蹴ると KICKED になり、受け取るか失敗すると終わる。キックの検出は
+        ボールが速くなるのを待つぶん遅れるので、短いパスでは検出時にもう終わっている
+        ことがある。そこで検出時刻から `lookback` 秒さかのぼり、その区間で最後に
+        有効だった計画（COMMITTED / KICKED）を採用する。
 
-        そこで検出時刻から `lookback` 秒だけさかのぼり、その区間で最後に
-        有効だった計画（PLANNING / BALL_IN_FLIGHT）を採用する。
+        記録は変化したときだけ書かれるので、区間の始まりで有効だった計画も候補に入れる。
+        区間内の記録だけを見ると、長く安定した計画ほど「計画なし」と誤判定する。
         """
-        usable = [
-            r
-            for r in self.records("plan")
-            if kick_time - lookback <= r["t"] <= kick_time
-            and r["state_name"] in ("PLANNING", "BALL_IN_FLIGHT")
-        ]
-        return usable[-1] if usable else None
+        in_effect = self.plan_at(kick_time - lookback)
+        candidates = [in_effect] if in_effect else []
+        candidates += self.between("plan", kick_time - lookback, kick_time)
+        records = [r for r in self.records("plan") if r["t"] <= kick_time]
+        kicked_at = {
+            r["plan_id"]: r["t"] for r in records if r["state_name"] == "KICKED"
+        }
+        ended = {
+            r["plan_id"] for r in records if r["state_name"] in ("COMPLETED", "ABORTED")
+        }
+
+        def is_basis(plan: dict) -> bool:
+            if plan["state_name"] not in ("COMMITTED", "KICKED"):
+                return False
+            # 前のキックで蹴ったパスと、蹴らずに中断したパスは、このキックの根拠ではない
+            if plan["plan_id"] in kicked_at:
+                return (
+                    kick_time - kicked_at[plan["plan_id"]] <= KICK_DETECTION_DELAY_SEC
+                )
+            return plan["plan_id"] not in ended
+
+        usable = [r for r in candidates if is_basis(r)]
+        # 蹴ったパスが検出より先に終わり、次のパスが確定していることがある
+        kicked = [r for r in usable if r["state_name"] == "KICKED"]
+        return (kicked or usable or [None])[-1]
 
     def ball_peak_speed(self, start: float, end: float) -> float:
         """区間内で観測されたボール速度の最大値 [m/s]。無ければ NaN。
@@ -133,22 +154,38 @@ class PassPlanLog:
 
     @staticmethod
     def kick_time(kick: dict) -> float:
-        """Tracker のキック時刻 [unix 秒]。
+        """キックの時刻 [unix 秒]。
 
-        start_timestamp は Tracker がキックが起きたと判断した時刻そのもので、
-        受信時刻（t）より正確なので、あればそちらを使う。
+        start_timestamp は、シミュレータではシミュレーション内の時刻が入り、
+        壁時計と比べられない。そのため受信時刻を使う。
         """
-        stamp = float(kick.get("start_timestamp") or 0.0)
-        return stamp if stamp > 0.0 else float(kick["t"])
+        return float(kick["t"])
 
     def assign_at(self, when: float) -> dict | None:
         return self.latest_before("assign", when)
 
     # ─── 診断 ────────────────────────────────────────────────────────────────
 
-    def failing_gates(self, plan: dict) -> list[str]:
-        """その計画で false になっているゲート名。空なら msg 由来のゲートは全通過。"""
-        return sorted(name for name, ok in plan.get("gates", {}).items() if not ok)
+    def pass_endings(self, start: float, end: float) -> list[str]:
+        """区間内に終わったパスの結果。中断なら理由、受け取れたら COMPLETED。"""
+        return [
+            r["end_reason"] or r["state_name"]
+            for r in self.between("plan", start, end)
+            if r["state_name"] in ("COMPLETED", "ABORTED")
+        ]
+
+    def committed_changes(self, start: float, end: float) -> int:
+        """確定中に、出し手・受け手・受領点が変わった回数。0 でなければ不具合。"""
+        committed: dict[int, tuple] = {}
+        changes = 0
+        for r in self.between("plan", start, end):
+            if r["state_name"] not in ("COMMITTED", "KICKED"):
+                continue
+            point = r["receive_point"]
+            terms = (r["kicker_id"], r["receiver_id"], point["x"], point["y"])
+            changes += committed.get(r["plan_id"], terms) != terms
+            committed[r["plan_id"]] = terms
+        return changes
 
     def describe(self, when: float) -> str:
         """`when` 時点の計画と割当を1行で。失敗時のログ用。"""
@@ -156,14 +193,13 @@ class PassPlanLog:
         assign = self.assign_at(when)
         if plan is None:
             return "PassPlan: (未観測)"
-        gates = self.failing_gates(plan)
         point = plan["receive_point"]
         return (
             f"PassPlan: {plan['state_name']} id={plan['plan_id']} "
             f"kicker={plan['kicker_id']} receiver={plan['receiver_id']} "
             f"point=({point['x']:.2f},{point['y']:.2f}) "
             f"speed={plan['kick_speed']:.2f} score={plan['score']:.2f} "
-            f"NGゲート={gates or 'なし'} "
+            f"終了理由={plan['end_reason'] or 'なし'} "
             f"割当={assign['watched'] if assign else '(未観測)'}"
         )
 
@@ -212,10 +248,10 @@ class _RecorderProcess:
         )
 
     def wait_until_observing(self, log: PassPlanLog) -> None:
-        """最初の計画レコードが出るまで待つ。出なければ環境不良として落とす。"""
+        """最初の /world_model を観測するまで待つ。出なければ環境不良として落とす。"""
         deadline = time.time() + STARTUP_TIMEOUT
         while time.time() < deadline:
-            if log.records("plan"):
+            if any(r["event"] == "world_model_observed" for r in log.records("meta")):
                 return
             if self._proc.poll() is not None:
                 raise RuntimeError(

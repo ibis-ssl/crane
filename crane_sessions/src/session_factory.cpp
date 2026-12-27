@@ -10,8 +10,8 @@
 #include <unordered_map>
 
 // 全プランナーのインクルード（.cppファイルでのみ必要）
+#include <crane_sessions/attack_session.hpp>
 #include <crane_sessions/attacker_heat_rotation_session.hpp>
-#include <crane_sessions/attacker_skill_session.hpp>
 #include <crane_sessions/ball_near_by_positioner_skill_session.hpp>
 #include <crane_sessions/ball_placement_skill_session.hpp>
 #include <crane_sessions/center_stop_kick_session.hpp>
@@ -54,7 +54,7 @@ auto getSessionFactoryMap() -> const std::unordered_map<std::string, SessionFact
 {
   static const std::unordered_map<std::string, SessionFactory> factory_map{
     PLANNER_ENTRY("attacker_heat_rotation", AttackerHeatRotationSession),
-    PLANNER_ENTRY("attacker_skill", AttackerSkillSession),
+    PLANNER_ENTRY("attacker_skill", AttackSession),
     PLANNER_ENTRY("ball_nearby_positioner_skill", BallNearByPositionerSkillSession),
     PLANNER_ENTRY(
       "placement_target_nearby_positioner_skill", PlacementTargetNearByPositionerSkillSession),

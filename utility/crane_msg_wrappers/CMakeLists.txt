@@ -53,6 +53,9 @@ if(BUILD_TESTING)
   ament_auto_add_gtest(test_pass_rating
     test/test_pass_rating.cpp
   )
+  ament_auto_add_gtest(test_pass_planner
+    test/test_pass_planner.cpp
+  )
   ament_auto_add_gtest(test_world_model_physics_config
     test/test_world_model_physics_config.cpp
   )
