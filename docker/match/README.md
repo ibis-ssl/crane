@@ -57,7 +57,7 @@ gh run download <run-id> -p 'match-result-*' -D results/<run-id>
 
 - 相手は青です。青の機体だけに指令を送らせます。黄にも送ると、crane の指令を打ち消します。
 - Vision は `224.5.23.2:10020`、Referee は `224.5.23.1:11003` から受けます。
-- `ssl-game-controller` の環境変数 `OPPONENT_NAME` に、Game Controller に登録するチーム名を書きます。結果の表示にもこの名前を使います。`/` と `&` は使えません。
+- `ssl-game-controller` の環境変数 `OPPONENT_NAME` に、Game Controller に登録するチーム名を書きます。結果の表示にもこの名前を使います。`/`・`&`・`\`・`"` は使えません。
 - 相対パスの基準は、相手のディレクトリではなく `docker/match/` です。
 - 共通のサービスの設定を変えたいときは、同じサービス名で上書きします。
 

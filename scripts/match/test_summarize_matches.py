@@ -97,6 +97,17 @@ def test_different_opponent_is_not_mixed():
     assert "相手: other, tigers" in render(conditions, matches)
 
 
+def test_no_difference_between_opponents():
+    matches = [make_match(tag=t, number=i) for i, t in enumerate("xyz")]
+    for match in matches:
+        match.meta["condition"]["name"] = match.meta["condition"]["crane_tag"]
+    matches[2].meta["condition"]["opponent"] = "other"
+    conditions = group_by_condition(matches)
+    text = render(conditions, matches, find_baseline(conditions, "x"))
+    assert "y の差" in text
+    assert "z の差" not in text
+
+
 def test_old_result_without_opponent_is_against_tigers(tmp_path):
     meta = make_match().meta
     del meta["condition"]["opponent"]

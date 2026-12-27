@@ -276,7 +276,12 @@ def render(
         if not is_same_environment:
             lines += ["⚠ 対戦環境が試合によって違うので、95% 区間は出しません。", ""]
         base = next(i for i, c in enumerate(conditions) if c is baseline)
-        compared = [i for i in range(len(conditions)) if i != base]
+        # 相手が違う条件との差は、相手の強さの差が混ざるので出さない
+        compared = [
+            i
+            for i, c in enumerate(conditions)
+            if i != base and c.info["opponent"] == baseline.info["opponent"]
+        ]
         header += [f"{names[i]} の差（95% 区間）" for i in compared]
     rows = [header]
     for name, groups in collect_metrics(conditions).items():
