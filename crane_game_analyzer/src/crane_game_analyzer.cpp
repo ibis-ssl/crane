@@ -14,7 +14,6 @@
 #include "crane_game_analyzer/metrics/attacker_metrics.hpp"
 #include "crane_game_analyzer/metrics/ball_horizon_metric.hpp"
 #include "crane_game_analyzer/metrics/ongoing_kick_metric.hpp"
-#include "crane_game_analyzer/metrics/pass_target_metrics.hpp"
 #include "crane_game_analyzer/metrics/slack_metrics.hpp"
 #include "crane_game_analyzer/metrics/sub_attacker_metrics.hpp"
 #include "crane_game_analyzer/metrics/threat_metrics.hpp"
@@ -111,14 +110,6 @@ GameAnalyzerComponent::GameAnalyzerComponent(const rclcpp::NodeOptions & options
   auto sub_attacker_position_metric = std::make_shared<metrics::SubAttackerPositionMetric>();
   metric_engine_->registerMetric(sub_attacker_position_metric);
 
-  // パスターゲット選定メトリクス
-  auto pass_target_metric = std::make_shared<metrics::PassTargetMetric>();
-  double min_hold = crane::get_or_declare_parameter(this, "pass_target.min_hold_duration_sec", 0.5);
-  double min_improve =
-    crane::get_or_declare_parameter(this, "pass_target.min_improvement_margin", 0.2);
-  pass_target_metric->setHysteresisParams(min_hold, min_improve);
-  metric_engine_->registerMetric(pass_target_metric);
-
   // メトリクスエンジン初期化（トポロジカルソート・循環依存検出）
   if (!metric_engine_->initialize()) {
     RCLCPP_FATAL(get_logger(), "Failed to initialize metric engine!");
@@ -135,17 +126,9 @@ GameAnalyzerComponent::GameAnalyzerComponent(const rclcpp::NodeOptions & options
         robot_collision_info->relative_velocity);
     }
 
-    crane_msgs::msg::BallInfo ball_info_msg;
-    world_model->ball().toMsg(ball_info_msg);
-    ball_history_.push_front(ball_info_msg);
-    if (ball_history_.size() > 100) {
-      ball_history_.pop_back();
-    }
-
     crane_msgs::msg::GameAnalysis analysis;
     metrics::MetricContext ctx{
       .world_model = world_model.get(),
-      .ball_history = &ball_history_,
       .clock = get_clock(),
       .kick_event_detector = kick_event_detector_.get(),
       .analysis = analysis};
