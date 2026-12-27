@@ -9,11 +9,32 @@ CRANE_TAG=<利用可能なタグ> ./scripts/match-vs-tigers/run_local.sh
 
 このスクリプトは開始時に既存コンテナ・ボリュームを停止・削除し、`docker/match-vs-tigers/results/` を消去する。前回の結果が必要なら先に退避する。
 
+## CI でまとめて対戦させる
+
+[TIGERs対戦CI](https://github.com/ibis-ssl/crane/actions/workflows/match-vs-tigers.yaml) を手動で起動すると、同じ条件の試合を何本でも並べて走らせ、集計を実行のサマリーに出します。
+
+```bash
+gh workflow run match-vs-tigers.yaml --ref <ブランチ> -f matches=10 -f label=<条件の名前>
+```
+
+- crane のビルドはコミットごとに 1 回です。作ってあるイメージは使い回します。
+- 入力の一覧と既定値は[ワークフロー](https://github.com/ibis-ssl/crane/blob/develop/.github/workflows/match-vs-tigers.yaml)の `workflow_dispatch` を参照してください。
+- 最後まで終わらなかった試合は集計から除き、そのジョブを失敗にします。「失敗したジョブを再実行」で、その試合だけ補えます（集計も更新されます）。
+- `max_parallel` は 1 回の起動の中での上限です。何回も起動すると合計は増え、PR の CI が待たされます。
+- rosbag は既定で 14 日で消えます。後で調べる試合は `rosbag_retention_days` を延ばすか、手元に落としてください。
+
+別々に起動した結果は、手元でまとめて集計できます。イメージと試合時間が同じ試合は、1 つの条件として扱います。
+
+```bash
+gh run download <run-id> -p 'match-result-*' -D results/<run-id>
+./scripts/match-vs-tigers/summarize_matches.py results
+```
+
 ## ネットワークと結果
 
 - 各サービスはhost networkを使う。起動時のマルチキャスト隔離確認を省略しない。ループバックへのルーティングと物理インターフェースへの遮断が必要。[Docker運用](../../docs/docker.md)を参照し、実機運用前には隔離を解除する。
 - SSLレコーダーは[開発環境と同じイメージ・設定](../dev/README.md#sslログレコーダーと機体帰還の録画)を使います。イメージは `up` のたびに取得します。cm4-simの帰還を自動録画します。対戦CIのSSLログ成果物に含めるのは完成した公式ログだけです。保存先 `docker/match-vs-tigers/ssl-logs/` はレコーダーの UID 1000 が書き込めるようにします。
-- 試合結果は `docker/match-vs-tigers/results/match_result.txt`。通信ログとrosbagは同対戦ディレクトリ配下の `ssl-logs/` と `crane-rosbag/` に保存する。
+- 試合結果は `docker/match-vs-tigers/results/match_result.txt`（集計用は `match_result.json`）。通信ログとrosbagは同対戦ディレクトリ配下の `ssl-logs/` と `crane-rosbag/` に保存する。
 - 試合は後半の終了（`POST_GAME`）で終わる。実時間の上限で打ち切ったときは、結果に「試合の完了: 未完了」と残り時間が出る。その試合のスコアは強さの比較に使わない。
 - 結果ファイルがない場合はコントローラと各サービスのログを確認する。スクリプト終了だけで試合成立を判断しない。
 - 中断時・コンテナ維持を選んだ場合は、ログ取得後に明示的に停止する。

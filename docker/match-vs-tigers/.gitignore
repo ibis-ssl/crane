@@ -2,7 +2,7 @@
 proto/*_pb2.py
 
 # Match results output
-results/*.txt
+results/
 
 # SSL log recorder output
 ssl-logs/
