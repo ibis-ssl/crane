@@ -23,11 +23,29 @@ gh workflow run match-vs-tigers.yaml --ref <ブランチ> -f matches=10 -f label
 - `max_parallel` は 1 回の起動の中での上限です。何回も起動すると合計は増え、PR の CI が待たされます。
 - rosbag は既定で 14 日で消えます。後で調べる試合は `rosbag_retention_days` を延ばすか、手元に落としてください。
 
-別々に起動した結果は、手元でまとめて集計できます。イメージと試合時間が同じ試合は、1 つの条件として扱います。
+### 変更前と比べる
+
+比較対象を指定すると、両方を同じ数だけ交互に走らせ、差と 95% 区間（試合単位）を出します。
+
+```bash
+# develop と比べる
+gh workflow run match-vs-tigers.yaml --ref <ブランチ> -f matches=10 -f baseline_ref=develop
+# コードは同じで、起動引数だけを変えて比べる
+gh workflow run match-vs-tigers.yaml --ref develop -f matches=10 \
+  -f crane_launch_args='planning_deceleration:=3.0' -f baseline_overrides='crane_launch_args='
+```
+
+- 比較対象は、変更側の設定をすべて引き継ぎます。`baseline_overrides` に書いた項目だけが変わり、値を空にすると既定に戻ります。
+- **比べられるのは、crane のイメージと、入力で指定した設定だけです。** compose と試合コントローラは、両方とも起動したブランチのものを使います。ブランチで compose を変えても、その効果は差に出ません。
+- `crane_launch_args` と `cm4_sim_args` の値に、空白は使えません。存在しない引数を書くと、試合の前に失敗します。
+
+### 別々に起動した結果をまとめる
+
+別々に起動した結果は、手元でまとめて集計できます。イメージ・設定・試合時間が同じ試合は、1 つの条件として扱います。
 
 ```bash
 gh run download <run-id> -p 'match-result-*' -D results/<run-id>
-./scripts/match-vs-tigers/summarize_matches.py results
+./scripts/match-vs-tigers/summarize_matches.py results --baseline <比較対象の名前かイメージタグ>
 ```
 
 ## ネットワークと結果

@@ -7,12 +7,15 @@
 ディレクトリの下から match_meta.json を探し、同じ場所の match_result.json と組にする。
 別々の実行の結果も `gh run download <run-id> -p 'match-result-*' -D <dir>` で落として並べれば、
 同じイメージ・同じ設定の試合を 1 つの条件としてまとめる。
+
+比較対象があれば、差と 95% 区間（試合を 1 標本とした Welch の t 検定の区間）も出す。scipy が要る。
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 import sys
 from collections import Counter
@@ -148,6 +151,44 @@ def find_changed_images(matches: list[Match]) -> dict[str, list[str]]:
     return {k: sorted(v) for k, v in digests.items() if len(v) > 1}
 
 
+def find_baseline(conditions: list[Condition], name: str | None) -> Condition | None:
+    """比較対象。指定がなければ、対戦CIで比較対象として走らせた条件にする。"""
+    if name:
+        found = [c for c in conditions if name in (c.info["name"], c.info["crane_tag"])]
+        if len(found) != 1:
+            names = ", ".join(c.info["name"] for c in conditions)
+            sys.exit(
+                f"--baseline に合う条件が 1 つに決まりません: {name}（条件: {names}）"
+            )
+        return found[0]
+    found = [
+        c
+        for c in conditions
+        if any(m.meta["condition"]["key"] == "b" for m in c.matches)
+    ]
+    return found[0] if len(found) == 1 and len(conditions) > 1 else None
+
+
+def difference(values: list[float], base: list[float]) -> str:
+    """平均の差と 95% 区間。区間を決められないときは差だけを返す。"""
+    if not values or not base:
+        return "–"
+    diff = statistics.fmean(values) - statistics.fmean(base)
+    if min(len(values), len(base)) < 2:
+        return f"{diff:+.2f}"
+    parts = [statistics.variance(v) / len(v) for v in (values, base)]
+    if sum(parts) == 0:
+        return f"{diff:+.2f}"
+
+    from scipy.stats import t
+
+    dof = sum(parts) ** 2 / sum(
+        p**2 / (len(v) - 1) for p, v in zip(parts, (values, base), strict=True)
+    )
+    half = t.ppf(0.975, dof) * math.sqrt(sum(parts))
+    return f"{diff:+.2f}（{diff - half:+.2f}〜{diff + half:+.2f}）"
+
+
 def cell(text: object) -> str:
     return str(text).replace("|", "\\|").replace("\n", " ")
 
@@ -175,7 +216,9 @@ def match_row(match: Match) -> list[object]:
     return [match.meta["condition"]["name"], link, score, state]
 
 
-def render(conditions: list[Condition], matches: list[Match]) -> str:
+def render(
+    conditions: list[Condition], matches: list[Match], baseline: Condition | None = None
+) -> str:
     lines = ["## TIGERs対戦の集計", ""]
     if not matches:
         return "\n".join([*lines, "⚠ 試合の結果が 1 つもありません。", ""])
@@ -199,15 +242,26 @@ def render(conditions: list[Condition], matches: list[Match]) -> str:
         ]
     )
     lines += ["", "### 1 試合あたりの平均", ""]
-    lines += table(
-        [
-            ["指標", *names],
-            *(
-                [name, *(mean(values) for values in groups)]
-                for name, groups in collect_metrics(conditions).items()
+    header: list[object] = ["指標", *names]
+    compared = []
+    if baseline:
+        base = next(i for i, c in enumerate(conditions) if c is baseline)
+        compared = [i for i in range(len(conditions)) if i != base]
+        header += [f"{names[i]} の差（95% 区間）" for i in compared]
+    rows = [header]
+    for name, groups in collect_metrics(conditions).items():
+        diffs = [difference(groups[i], groups[base]) for i in compared]
+        rows.append([name, *(mean(values) for values in groups), *diffs])
+    lines += table(rows)
+    if baseline:
+        lines += [
+            "",
+            (
+                f"差は「{baseline.info['name']}」を引いた値。区間が 0 をまたぐ指標は、差があるとは言えません。"
+                "指標が多いので、差がなくても 20 個に 1 個ほどは区間が 0 を外れます。"
+                "見る指標は、対戦の前に決めてください。"
             ),
         ]
-    )
     lines += ["", "<details><summary>試合ごとの結果</summary>", ""]
     lines += table(
         [["条件", "試合", "ibis - 相手", "状態"], *(match_row(m) for m in matches)]
@@ -230,6 +284,9 @@ def main() -> int:
         type=json.loads,
         help="予定した試合の一覧（plan_matches.py の matches）",
     )
+    parser.add_argument(
+        "--baseline", help="比較対象の条件の名前か、crane のイメージタグ"
+    )
     parser.add_argument("--json", type=Path, help="試合ごとの値を書き出す先")
     args = parser.parse_args()
 
@@ -237,7 +294,8 @@ def main() -> int:
     if args.planned:
         matches = add_missing(matches, args.planned)
     conditions = group_by_condition(matches)
-    print(render(conditions, matches))
+    baseline = find_baseline(conditions, args.baseline)
+    print(render(conditions, matches, baseline))
     if args.json:
         data = [{"meta": m.meta, "result": m.result} for m in matches]
         args.json.write_text(

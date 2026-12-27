@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
 
+import pytest
+from scipy import stats
 from summarize_matches import (
     Match,
     add_missing,
     collect_metrics,
+    difference,
+    find_baseline,
     find_changed_images,
     group_by_condition,
     load_matches,
@@ -92,3 +97,36 @@ def test_loads_result_next_to_meta(tmp_path):
         (tmp_path / name / "match_meta.json").write_text(json.dumps(match.meta))
     (tmp_path / "x" / "match_result.json").write_text(json.dumps(match.result))
     assert [m.is_valid for m in load_matches([tmp_path])] == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("a", "b"), [([1, 2, 4, 2, 0, 3], [0, 1, 0, 2, 1, 0]), ([5, 5], [1, 2, 9])]
+)
+def test_interval_matches_scipy(a, b):
+    ci = stats.ttest_ind(a, b, equal_var=False).confidence_interval(0.95)
+    low, high = re.search(r"（(.+)〜(.+)）", difference(a, b)).groups()
+    assert float(low) == pytest.approx(ci.low, abs=0.006)
+    assert float(high) == pytest.approx(ci.high, abs=0.006)
+
+
+def test_no_interval_without_enough_information():
+    assert difference([2], [1, 3]) == "+0.00"
+    assert difference([2, 2], [1, 1]) == "+1.00"
+    assert difference([], [1]) == "–"
+
+
+def test_compares_against_baseline_condition():
+    matches = [
+        make_match(3, 0),
+        make_match(1, 0),
+        make_match(tag="y"),
+        make_match(tag="y"),
+    ]
+    for m in matches[2:]:
+        m.meta["condition"].update(key="b", name="変更前")
+    conditions = group_by_condition(matches)
+    baseline = find_baseline(conditions, None)
+    assert baseline.info["name"] == "変更前"
+    assert find_baseline(conditions, "y") is baseline
+    text = render(conditions, matches, baseline)
+    assert "| 得点 | 2.00 | 0.00 | +2.00（" in text

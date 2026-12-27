@@ -1,7 +1,8 @@
 name: TIGERs対戦CI
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch'
-  && format('TIGERs対戦: {0}（{1}試合 × {2}分）', inputs.label || inputs.crane_image_tag || github.ref_name, inputs.matches, inputs.match_duration)
+  && format('TIGERs対戦: {0}{3}（{1}試合 × {2}分）', inputs.label || inputs.crane_image_tag || github.ref_name, inputs.matches, inputs.match_duration,
+  (inputs.baseline_ref || inputs.baseline_overrides) && format(' vs {0} {1}', inputs.baseline_ref, inputs.baseline_overrides) || '')
   || 'TIGERs対戦CI' }}
 
 on:
@@ -19,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       matches:
-        description: '試合数'
+        description: '試合数。比較するときは、それぞれこの数だけ走らせる'
         default: '1'
       match_duration:
         description: '試合時間（分）。前半・後半に半分ずつ分割されます'
@@ -29,6 +30,29 @@ on:
         default: ''
       crane_image_tag:
         description: '既存のcraneイメージタグ（例: match-<sha>）。省略時は現在のコミットを使う'
+        default: ''
+      robot_model:
+        description: '機体モデル（docs/erforce_sim.md）'
+        type: choice
+        options: [orion, orion8, legacy]
+        default: orion
+      crane_launch_args:
+        description: 'crane の起動引数に足すもの（例: planning_deceleration:=3.0 max_vel:=4.0）'
+        default: ''
+      cm4_sim_args:
+        description: 'cm4-sim の引数に足すもの（例: --rx-loss-rate 0.05）'
+        default: ''
+      cm4_sim_tag:
+        description: 'cm4-sim のイメージタグ。省略時は compose の既定'
+        default: ''
+      simulator_cli_tag:
+        description: 'シミュレータのイメージタグ。省略時は compose の既定'
+        default: ''
+      baseline_ref:
+        description: '比較対象のブランチ・タグ・コミット。設定は変更側と同じにする'
+        default: ''
+      baseline_overrides:
+        description: '比較対象だけ変える設定。「キー=値」を ; で区切る。値が空なら既定に戻す（例: crane_launch_args=; robot_model=legacy）'
         default: ''
       max_parallel:
         description: '同時に走らせる試合数。組織全体で同時に動くのは20ジョブまで'
@@ -56,7 +80,11 @@ jobs:
       half_duration: ${{ steps.plan.outputs.half_duration }}
       match_max_duration: ${{ steps.plan.outputs.match_max_duration }}
     steps:
+      # baseline_ref を SHA に直すため、全ブランチの履歴を取る
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Plan matches
         id: plan
@@ -68,6 +96,13 @@ jobs:
           MATCH_DURATION: ${{ inputs.match_duration }}
           LABEL: ${{ inputs.label }}
           CRANE_IMAGE_TAG: ${{ inputs.crane_image_tag }}
+          ROBOT_MODEL: ${{ inputs.robot_model }}
+          CRANE_LAUNCH_ARGS: ${{ inputs.crane_launch_args }}
+          CM4_SIM_ARGS: ${{ inputs.cm4_sim_args }}
+          CM4_SIM_TAG: ${{ inputs.cm4_sim_tag }}
+          SIMULATOR_CLI_TAG: ${{ inputs.simulator_cli_tag }}
+          BASELINE_REF: ${{ inputs.baseline_ref }}
+          BASELINE_OVERRIDES: ${{ inputs.baseline_overrides }}
           MAX_PARALLEL: ${{ inputs.max_parallel }}
           ROSBAG_RETENTION_DAYS: ${{ inputs.rosbag_retention_days }}
 
@@ -172,6 +207,11 @@ jobs:
     env:
       COMPOSE_FILE: docker/match-vs-tigers/docker-compose.yaml
       CRANE_TAG: ${{ matrix.match.condition.crane_tag }}
+      SIM_ROBOT_MODEL: ${{ matrix.match.condition.robot_model }}
+      CRANE_LAUNCH_ARGS: ${{ matrix.match.condition.crane_launch_args }}
+      CM4_SIM_ARGS: ${{ matrix.match.condition.cm4_sim_args }}
+      CM4_SIM_TAG: ${{ matrix.match.condition.cm4_sim_tag }}
+      SIMULATOR_CLI_TAG: ${{ matrix.match.condition.simulator_cli_tag }}
       HALF_DURATION: ${{ needs.plan.outputs.half_duration }}
       MATCH_MAX_DURATION: ${{ needs.plan.outputs.match_max_duration }}
     steps:
@@ -183,6 +223,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # ros2 launch は知らない引数を黙って無視するので、書き間違いを試合の前に止める
+      - name: Check crane launch arguments
+        if: env.CRANE_LAUNCH_ARGS != ''
+        run: |
+          known=$(docker run --rm "ghcr.io/ibis-ssl/crane:${CRANE_TAG}" bash -c \
+            'source /root/ibis_ws/install/setup.bash && ros2 launch crane_bringup crane.launch.xml --show-args' \
+            | sed -n "s/^    '\(.*\)':\$/\1/p")
+          read -ra args <<< "$CRANE_LAUNCH_ARGS"
+          for arg in "${args[@]}"; do
+            if ! grep -qxF -- "${arg%%:=*}" <<< "$known"; then
+              echo "::error::${CRANE_TAG} の crane.launch.xml に、引数 ${arg%%:=*} がありません"
+              exit 1
+            fi
+          done
 
       - name: Start Docker Compose services
         run: |
@@ -212,6 +267,19 @@ jobs:
         env:
           MATCH: ${{ toJSON(matrix.match) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      # cm4-sim などは、引数が誤っているとすぐに終了する。動かないまま戦わせない
+      - name: Check that services keep running
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          sleep 5
+          exited=$(docker compose ps --all --status exited --services)
+          if [ -n "$exited" ]; then
+            echo "::error::起動直後に終了したサービスがあります: ${exited//$'\n'/ }"
+            # shellcheck disable=SC2086 # サービス名の一覧
+            docker compose logs --tail 50 $exited
+            exit 1
+          fi
 
       - name: Wait for match to complete
         run: |
@@ -324,6 +392,7 @@ jobs:
       - name: Summarize matches
         run: |
           mkdir -p results summary
+          python3 -m pip install --quiet scipy
           python3 scripts/match-vs-tigers/summarize_matches.py results \
             --planned "$PLANNED" --json summary/summary.json \
             | tee summary/summary.md >> "$GITHUB_STEP_SUMMARY"
