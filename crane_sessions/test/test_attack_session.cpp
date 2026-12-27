@@ -246,7 +246,7 @@ TEST_F(AttackSessionTest, AbortsWhenBallLeavesKicker)
   step();
   EXPECT_EQ(session->getPhase(), Phase::COMMITTED);  // 一瞬の外れ値ではやめない
   stepFor(0.3);
-  EXPECT_EQ(getEndReason(), "BALL_LOST");
+  EXPECT_EQ(getEndReason(), "BALL_ROLLED_AWAY");
 }
 
 TEST_F(AttackSessionTest, AbortsWhenPassIsBlocked)

@@ -86,13 +86,14 @@ class PassPlanLog:
         ボールが速くなるのを待つぶん遅れるので、短いパスでは検出時にもう終わっている
         ことがある。そこで検出時刻から `lookback` 秒さかのぼり、その区間で最後に
         有効だった計画（COMMITTED / KICKED）を採用する。
+
+        記録は変化したときだけ書かれるので、区間の始まりで有効だった計画も候補に入れる。
+        区間内の記録だけを見ると、長く安定した計画ほど「計画なし」と誤判定する。
         """
-        usable = [
-            r
-            for r in self.records("plan")
-            if kick_time - lookback <= r["t"] <= kick_time
-            and r["state_name"] in ("COMMITTED", "KICKED")
-        ]
+        in_effect = self.plan_at(kick_time - lookback)
+        candidates = [in_effect] if in_effect else []
+        candidates += self.between("plan", kick_time - lookback, kick_time)
+        usable = [r for r in candidates if r["state_name"] in ("COMMITTED", "KICKED")]
         return usable[-1] if usable else None
 
     def ball_peak_speed(self, start: float, end: float) -> float:
@@ -129,13 +130,12 @@ class PassPlanLog:
 
     @staticmethod
     def kick_time(kick: dict) -> float:
-        """Tracker のキック時刻 [unix 秒]。
+        """キックの時刻 [unix 秒]。
 
-        start_timestamp は Tracker がキックが起きたと判断した時刻そのもので、
-        受信時刻（t）より正確なので、あればそちらを使う。
+        start_timestamp は、シミュレータではシミュレーション内の時刻が入り、
+        壁時計と比べられない。そのため受信時刻を使う。
         """
-        stamp = float(kick.get("start_timestamp") or 0.0)
-        return stamp if stamp > 0.0 else float(kick["t"])
+        return float(kick["t"])
 
     def assign_at(self, when: float) -> dict | None:
         return self.latest_before("assign", when)

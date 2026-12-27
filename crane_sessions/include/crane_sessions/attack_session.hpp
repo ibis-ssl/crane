@@ -72,8 +72,8 @@ private:
   auto isAvailable(int robot_id) const -> bool;
   auto isInplay() const -> bool;
 
-  /// owner_id_ がボールを扱える状態になく、パスを出せないか
-  auto hasLostBall() const -> bool;
+  /// owner_id_ がボールを扱えず、パスを出せない理由。なければ空
+  auto getBallLostReason() const -> std::string;
 
   void decide();
   void commit(const PassCandidate & candidate);

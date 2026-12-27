@@ -104,15 +104,23 @@ def test_plan_acted_on_takes_last_usable_within_lookback(tmp_path):
     _write(
         path,
         [
-            _plan(8.0, "COMMITTED", plan_id=1),  # lookback の外
+            _plan(8.0, "COMMITTED", plan_id=1),
             _plan(9.6, "COMMITTED", plan_id=2),  # これが採られる
             _plan(9.9, "INACTIVE", plan_id=3),  # もう終わっている
         ],
     )
     log = PassPlanLog(str(path))
     assert log.plan_acted_on(10.0, 1.0)["plan_id"] == 2
-    # lookback を縮めれば 9.6 も外れる。
-    assert log.plan_acted_on(10.0, 0.2) is None
+    # 区間の始まり（9.8）で有効だった計画も数える
+    assert log.plan_acted_on(10.0, 0.2)["plan_id"] == 2
+
+
+def test_plan_acted_on_finds_plan_stable_longer_than_lookback(tmp_path):
+    """記録は変化時だけなので、長く安定した計画は区間内に行がない。"""
+    path = tmp_path / "log.jsonl"
+    _write(path, [_plan(5.0, "COMMITTED", plan_id=1)])
+    log = PassPlanLog(str(path))
+    assert log.plan_acted_on(10.0, 1.0)["plan_id"] == 1
 
 
 def test_committed_changes_counts_only_within_same_plan(tmp_path):
@@ -165,15 +173,14 @@ def test_tracker_kick_is_taken_from_before_the_detection(tmp_path):
     assert kick["robot_id"] == 1
 
 
-def test_tracker_kick_prefers_start_timestamp_over_arrival(tmp_path):
-    """キック時刻は受信時刻ではなく start_timestamp を使う。"""
+def test_tracker_kick_uses_arrival_time(tmp_path):
+    """start_timestamp はシミュレーション内の時刻のことがあり、壁時計と比べられない。"""
     path = tmp_path / "log.jsonl"
-    _write(path, [_tracker_kick(10.4, start=9.8)])
+    _write(path, [_tracker_kick(9.9, start=146.4)])
     log = PassPlanLog(str(path))
-    # 受信は 10.4（窓の外）だが、キックは 9.8 なので拾える。
     kick = log.tracker_kick_near(10.0, window=0.5)
     assert kick is not None
-    assert math.isclose(PassPlanLog.kick_time(kick), 9.8)
+    assert math.isclose(PassPlanLog.kick_time(kick), 9.9)
 
 
 def test_tracker_kick_absent_is_not_an_error(tmp_path):

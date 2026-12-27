@@ -140,24 +140,27 @@ auto AttackSession::isInplay() const -> bool
          crane_msgs::msg::PlaySituation::INPLAY;
 }
 
-auto AttackSession::hasLostBall() const -> bool
+auto AttackSession::getBallLostReason() const -> std::string
 {
   const auto & ball = world_model->ball();
   const double distance = world_model->getOurRobot(owner_id_)->getDistance(ball.pos);
   if (ball.isMoving(MOVING_BALL_SPEED) && distance > CARRY_DISTANCE) {
-    return true;
+    return "BALL_ROLLED_AWAY";
   }
   const auto friends = world_model->ours().robotsWhere().available().excludeGoalie().get();
   if (std::ranges::any_of(friends, [&](const auto & robot) {
         return robot->id != owner_id_ &&
                robot->getDistance(ball.pos) + FRIEND_CLOSER_MARGIN < distance;
       })) {
-    return true;
+    return "FRIEND_CLOSER";
   }
   const auto enemies = world_model->theirs().robotsWhere().available().get();
-  return distance > CARRY_DISTANCE && std::ranges::any_of(enemies, [&](const auto & robot) {
-           return robot->getDistance(ball.pos) < ENEMY_HOLD_DISTANCE;
-         });
+  if (distance > CARRY_DISTANCE && std::ranges::any_of(enemies, [&](const auto & robot) {
+        return robot->getDistance(ball.pos) < ENEMY_HOLD_DISTANCE;
+      })) {
+    return "ENEMY_HAS_BALL";
+  }
+  return "";
 }
 
 void AttackSession::decide()
@@ -170,7 +173,8 @@ void AttackSession::decide()
     return;
   }
 
-  const bool can_pass = isInplay() && ball.detected && isAvailable(owner_id_) && !hasLostBall() &&
+  const bool can_pass = isInplay() && ball.detected && isAvailable(owner_id_) &&
+                        getBallLostReason().empty() &&
                         (!pass_disabled_until_ || now() >= *pass_disabled_until_);
   if (can_pass) {
     const auto can_receive = [&](int id) {
@@ -202,9 +206,10 @@ void AttackSession::commit(const PassCandidate & candidate)
   deflected_since_.reset();
 
   const auto & [feasible, flight, rating] = candidate.evaluation;
-  const auto plan_id = plan_.plan_id + 1;
+  // セッションが作り直されても番号が重ならないようにする
+  static uint32_t last_plan_id = 0;
   plan_ = Plan();
-  plan_.plan_id = plan_id;
+  plan_.plan_id = ++last_plan_id;
   plan_.state = Plan::STATE_COMMITTED;
   plan_.kicker_id = owner_id_;
   plan_.receiver_id = candidate.receiver_id;
@@ -252,8 +257,9 @@ auto AttackSession::isPassKicked() const -> bool
 
 auto AttackSession::getAbortReason(const PassEvaluation & evaluation) -> std::string
 {
-  if (updateDuration(ball_lost_since_, hasLostBall(), now()) >= BALL_LOST_DURATION) {
-    return "BALL_LOST";
+  const auto ball_lost_reason = getBallLostReason();
+  if (updateDuration(ball_lost_since_, !ball_lost_reason.empty(), now()) >= BALL_LOST_DURATION) {
+    return ball_lost_reason;
   }
   if (
     updateDuration(
