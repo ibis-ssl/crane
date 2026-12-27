@@ -26,15 +26,19 @@ services:
     image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-ff1c40aa6c5fb446231bb2e2e528780897889643}
     container_name: match_cm4_sim
     network_mode: host
+    environment:
+      CM4_SIM_ARGS: ${CM4_SIM_ARGS:-}
     entrypoint: ["tini", "--", "sh", "-c"]
+    # CM4_SIM_ARGS は空白で区切るだけで、シェルとしては解釈しない。同じ引数は後のものが優先される
     command:
       - |
+        set -f
         case "${SIM_ROBOT_MODEL:-orion}" in
           legacy) set -- ;;
           orion8) set -- --path-follow --path-brake-lag-ms 100 --body-map 0.993,0.089,0.102,0.88 ;;
           *) set -- --path-follow --path-brake-lag-ms 100 ;;
         esac
-        exec cm4_sim "$$@" \
+        exec cm4_sim "$$@" $$CM4_SIM_ARGS \
           --in-port-base 12400 \
           --out-addr 127.0.0.1 \
           --out-port 12346 \
@@ -93,6 +97,8 @@ services:
       SIM_ROBOT_MODEL: ${SIM_ROBOT_MODEL:-orion}
       # rosbag は /root/crane-rosbag/<日付>/rosbag/ に作られる（CI が crane-rosbag を丸ごと回収する）
       IBIS_LOG_DIR: /root/crane-rosbag
+      # 追加の起動引数（例: planning_deceleration:=3.0）。空白で区切るだけで、シェルとしては解釈しない
+      CRANE_LAUNCH_ARGS: ${CRANE_LAUNCH_ARGS:-}
     network_mode: host
     volumes:
       - ./crane-rosbag:/root/crane-rosbag
@@ -100,7 +106,8 @@ services:
       bash -c "
       cd /root/crane-rosbag &&
       source /root/ibis_ws/install/setup.bash &&
-      ros2 launch crane_bringup crane.launch.xml sim:=true speak:=false team:=ibis
+      set -f &&
+      ros2 launch crane_bringup crane.launch.xml sim:=true speak:=false team:=ibis $$CRANE_LAUNCH_ARGS
       "
     tty: true
     stdin_open: true
