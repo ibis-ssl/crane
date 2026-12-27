@@ -46,6 +46,8 @@ HALT_RECOVERY_TIMEOUT = 1
 STOP_CONTINUE_TIMEOUT = 3
 # 継続アクションでも動かなかった場合にFORCE_STARTを送信するまでの秒数
 STOP_RECOVERY_TIMEOUT = 15
+# 審判メッセージがこの秒数届かなければ、審判ソフトが落ちたとみなして試合を打ち切る
+REFEREE_LOST_TIMEOUT = 60
 
 # 代行する継続アクションの優先順位（この一覧に無いものは絶対に送らない）。
 # ステージ送りを最優先にするのは、GCが通常ステージでこれを出すのが時間切れの後
@@ -102,12 +104,12 @@ class MatchController:
 
         self.yellow_score = 0
         self.blue_score = 0
-        self.events: list[tuple[float, str]] = []
         self.start_time: float | None = None
         self.match_duration = 0.0
         # 最後に受信したステージと残り時間 [秒]（試合を最後まで行えたかの判定に使う）
         self.last_stage = ""
         self.stage_time_left = 0.0
+        self.referee_lost = False
 
         # ファウル・カード追跡
         self.yellow_cards = {"YELLOW": 0, "BLUE": 0}
@@ -481,6 +483,7 @@ class MatchController:
             return False
 
         self.start_time = time.time()
+        last_received = self.start_time
         last_print_time = time.time()
         print_interval = 10.0
         stop_since: float | None = None
@@ -495,6 +498,7 @@ class MatchController:
             while True:
                 try:
                     data, _ = sock.recvfrom(65536)
+                    last_received = time.time()
                     referee_msg = referee_pb2.Referee()
                     referee_msg.ParseFromString(data)
 
@@ -664,8 +668,15 @@ class MatchController:
 
                 except TimeoutError:
                     # パケットなしの場合もタイムアウト確認
-                    if self.start_time and time.time() - self.start_time > max_duration:
-                        self.match_duration = time.time() - self.start_time
+                    now = time.time()
+                    self.referee_lost = now - last_received > REFEREE_LOST_TIMEOUT
+                    if self.referee_lost:
+                        print(
+                            f"✗ 審判メッセージが{REFEREE_LOST_TIMEOUT}秒届かないため、試合を打ち切ります",
+                            file=sys.stderr,
+                        )
+                    if self.referee_lost or now - self.start_time > max_duration:
+                        self.match_duration = now - self.start_time
                         break
                     continue
 
@@ -676,6 +687,34 @@ class MatchController:
 
         return True
 
+    def build_result(self, completed: bool, note: str) -> dict:
+        """集計（summarize_matches.py）が読む形の試合結果"""
+
+        def team(key: str, name: str, score: int) -> dict:
+            return {
+                "name": name,
+                "score": score,
+                "yellow_cards": self.yellow_cards[key],
+                "foul_counter": self.foul_counters[key],
+                "events": self.foul_event_counts[key],
+            }
+
+        return {
+            "completed": completed,
+            "note": note,
+            "duration_sec": round(self.match_duration, 1),
+            "ours": team("YELLOW", self.yellow_name, self.yellow_score),
+            "theirs": team("BLUE", self.blue_name, self.blue_score),
+            "timeline": [
+                {
+                    "t": round(t, 1),
+                    "team": "ours" if key == "YELLOW" else "theirs",
+                    "event": event,
+                }
+                for t, key, event in self.foul_event_log
+            ],
+        }
+
     def save_results(self, filename: str = "match_result.txt") -> None:
         """試合結果をファイルに保存（CIワークフローが認識できる勝敗文字列を含む）"""
         if self.yellow_score > self.blue_score:
@@ -684,12 +723,17 @@ class MatchController:
             result_str = "TIGERs WIN"
         else:
             result_str = "DRAW"
-        if self.last_stage == "POST_GAME":
-            completion = "完了"
-        else:
-            completion = f"未完了（{self.last_stage or '審判メッセージなし'}、残り{self.stage_time_left:.0f}秒）"
+        completed = self.last_stage == "POST_GAME"
+        note = ""
+        if not completed:
+            note = f"{self.last_stage or '審判メッセージなし'}、残り{self.stage_time_left:.0f}秒"
+            if self.referee_lost:
+                note += "、審判メッセージが途絶"
+        completion = "完了" if completed else f"未完了（{note}）"
 
         try:
+            with open("/app/results/match_result.json", "w", encoding="utf-8") as f:
+                json.dump(self.build_result(completed, note), f, ensure_ascii=False)
             with open(f"/app/results/{filename}", "w", encoding="utf-8") as f:
                 f.write("=== TIGERs対戦試合結果 ===\n\n")
                 f.write(f"試合時間: {self.match_duration:.1f}秒\n")
@@ -698,14 +742,6 @@ class MatchController:
                 )
                 f.write(f"結果: {result_str}\n")
                 f.write(f"試合の完了: {completion}\n")
-                f.write(f"イベント数: {len(self.events)}\n")
-
-                if self.events:
-                    f.write("\n=== イベント履歴 ===\n")
-                    f.writelines(
-                        f"[{timestamp:6.1f}s] {event_desc}\n"
-                        for timestamp, event_desc in self.events
-                    )
 
                 # ファウル・カード詳細
                 f.write("\n=== ファウル・カード詳細 ===\n")
