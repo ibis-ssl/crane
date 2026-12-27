@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-TIGERs対戦試合制御スクリプト (Protocol Buffers版)
+対戦試合制御スクリプト (Protocol Buffers版)
 
 ssl-game-controllerのProtocol Buffersメッセージを使用して試合を制御・監視します。
 """
@@ -100,7 +100,8 @@ class MatchController:
         self.gc_ws_url = f"ws://{self.gc_host}:{self.gc_port}/api/control"
 
         self.yellow_name = "ibis"
-        self.blue_name = "TIGERs Mannheim"
+        # 相手の名前は GC が持つ。審判メッセージを受け取ったら置き換える
+        self.blue_name = "相手"
 
         self.yellow_score = 0
         self.blue_score = 0
@@ -502,6 +503,8 @@ class MatchController:
                     referee_msg = referee_pb2.Referee()
                     referee_msg.ParseFromString(data)
 
+                    self.blue_name = referee_msg.blue.name or self.blue_name
+
                     # スコア更新
                     self.yellow_score = referee_msg.yellow.score
                     self.blue_score = referee_msg.blue.score
@@ -720,7 +723,7 @@ class MatchController:
         if self.yellow_score > self.blue_score:
             result_str = "CRANE WIN"
         elif self.blue_score > self.yellow_score:
-            result_str = "TIGERs WIN"
+            result_str = f"{self.blue_name} WIN"
         else:
             result_str = "DRAW"
         completed = self.last_stage == "POST_GAME"
@@ -735,7 +738,7 @@ class MatchController:
             with open("/app/results/match_result.json", "w", encoding="utf-8") as f:
                 json.dump(self.build_result(completed, note), f, ensure_ascii=False)
             with open(f"/app/results/{filename}", "w", encoding="utf-8") as f:
-                f.write("=== TIGERs対戦試合結果 ===\n\n")
+                f.write("=== 対戦試合結果 ===\n\n")
                 f.write(f"試合時間: {self.match_duration:.1f}秒\n")
                 f.write(
                     f"最終スコア: {self.yellow_name} {self.yellow_score} - {self.blue_score} {self.blue_name}\n\n"
@@ -781,7 +784,7 @@ class MatchController:
 
     def run(self) -> int:
         """メイン実行フロー"""
-        print("=== TIGERs対戦試合制御スクリプト (Protocol Buffers版) ===\n")
+        print("=== 対戦試合制御スクリプト (Protocol Buffers版) ===\n")
 
         # Game Controller WebSocket準備待機
         if not self.wait_for_gc_ready():

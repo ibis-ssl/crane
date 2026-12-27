@@ -17,6 +17,9 @@ from pathlib import Path
 
 # GitHub Actions の matrix は 256 ジョブまで
 MAX_MATRIX_JOBS = 256
+# 対戦相手は、このディレクトリに compose.yaml を置いたもの
+OPPONENTS_DIR = Path(__file__).resolve().parents[2] / "docker/match/opponents"
+DEFAULT_OPPONENT = "tigers"
 ROBOT_MODELS = ("orion", "orion8", "legacy")
 # compose に渡す設定。空なら compose の既定値になる
 SETTINGS = (
@@ -50,6 +53,15 @@ def read_int(
 def check_tag(name: str, tag: str) -> None:
     if tag and not IMAGE_TAG_PATTERN.fullmatch(tag):
         raise PlanError(f"{name} はイメージのタグだけを指定してください: {tag!r}")
+
+
+def read_opponent(env: Mapping[str, str]) -> str:
+    """相手の名前はファイルパスに入るので、登録済みのものだけを通す。"""
+    name = env.get("OPPONENT", "").strip() or DEFAULT_OPPONENT
+    known = sorted(p.parent.name for p in OPPONENTS_DIR.glob("*/compose.yaml"))
+    if name not in known:
+        raise PlanError(f"opponent は {' / '.join(known)} から選んでください: {name!r}")
+    return name
 
 
 def parse_overrides(text: str) -> dict[str, str]:
@@ -104,6 +116,8 @@ def make_conditions(env: Mapping[str, str], resolve: Callable[[str], str]) -> li
     image_tag = read("crane_image_tag")
     settings = {name: " ".join(read(name).split()) for name in SETTINGS}
     settings["robot_model"] = settings["robot_model"] or ROBOT_MODELS[0]
+    # 相手が違うと差を crane の効果として読めないので、baseline_overrides では変えさせない
+    settings["opponent"] = read_opponent(env)
     name = read("label") or image_tag or read("ref_name") or head_sha[:9]
     candidate = make_condition("a", name, head_sha, image_tag, settings)
 

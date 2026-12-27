@@ -11,4 +11,4 @@
 
 ポートや送信形式は [launch設定](https://github.com/ibis-ssl/crane/blob/develop/crane_bringup/launch/crane.launch.xml)と当日の大会設定を照合してください。実機への移行時は物理パラメータ・遅延補償・衝突回避も確認します。
 
-自動対戦の手順は [TIGERs対戦テスト](https://github.com/ibis-ssl/crane/blob/develop/docker/match-vs-tigers/README.md)を参照してください。
+自動対戦の手順は [対戦テスト](https://github.com/ibis-ssl/crane/blob/develop/docker/match/README.md)を参照してください。

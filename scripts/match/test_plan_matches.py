@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import plan_matches
 import pytest
 from plan_matches import PlanError, make_plan
 
@@ -44,11 +45,14 @@ def test_builds_once_for_many_matches():
         ("ROSBAG_RETENTION_DAYS", "91"),
         ("CRANE_IMAGE_TAG", "ghcr.io/ibis-ssl/crane:x"),
         ("CRANE_IMAGE_TAG", "x\ny=1"),
+        ("OPPONENT", "unknown"),
+        ("OPPONENT", "../opponents/tigers"),
         ("ROBOT_MODEL", "orion9"),
         ("CM4_SIM_TAG", "a b"),
         ("CRANE_LAUNCH_ARGS", "planner=x"),
         ("CRANE_LAUNCH_ARGS", "sim:=false"),
         ("BASELINE_OVERRIDES", "typo=1"),
+        ("BASELINE_OVERRIDES", "opponent=tigers"),
         ("BASELINE_OVERRIDES", "robot_model"),
         ("BASELINE_OVERRIDES", "robot_model=legacy;robot_model=orion8"),
         # 変更側と同じ条件になる
@@ -75,6 +79,17 @@ def test_compares_with_ref_and_alternates_conditions():
     candidate, baseline, *_ = conditions_of(plan)
     assert baseline["crane_tag"] == "match-" + "b" * 40
     assert baseline["cm4_sim_args"] == candidate["cm4_sim_args"] == "--seed 1"
+
+
+def test_both_conditions_play_same_opponent(tmp_path, monkeypatch):
+    for name in ("tigers", "other"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "compose.yaml").touch()
+    monkeypatch.setattr(plan_matches, "OPPONENTS_DIR", tmp_path)
+    env = {**BASE, "BASELINE_OVERRIDES": "robot_model=legacy"}
+    for value, expected in (("", "tigers"), ("other", "other")):
+        plan = make_plan({**env, "OPPONENT": value})
+        assert [c["opponent"] for c in conditions_of(plan)] == [expected] * 2
 
 
 def test_overrides_only_change_listed_settings():

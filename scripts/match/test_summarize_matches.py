@@ -26,7 +26,13 @@ def make_match(ours=0, theirs=0, *, completed=True, tag="match-x", number=1, **e
         "id": f"a-{number}",
         "minutes": 10,
         "run_url": "https://example.com/1",
-        "condition": {"key": "a", "name": "名前", "sha": "", "crane_tag": tag},
+        "condition": {
+            "key": "a",
+            "name": "名前",
+            "sha": "",
+            "crane_tag": tag,
+            "opponent": "tigers",
+        },
         "images": {"sumatra:latest": "sha256:1"},
     }
     team = {"yellow_cards": 0, "events": {}}
@@ -81,6 +87,21 @@ def test_different_harness_is_not_mixed():
     matches = [make_match(), make_match()]
     matches[0].meta["harness"], matches[1].meta["harness"] = "x", "y"
     assert len(group_by_condition(matches)) == 2
+
+
+def test_different_opponent_is_not_mixed():
+    matches = [make_match(number=1), make_match(number=2)]
+    matches[1].meta["condition"]["opponent"] = "other"
+    conditions = group_by_condition(matches)
+    assert len(conditions) == 2
+    assert "相手: other, tigers" in render(conditions, matches)
+
+
+def test_old_result_without_opponent_is_against_tigers(tmp_path):
+    meta = make_match().meta
+    del meta["condition"]["opponent"]
+    (tmp_path / "match_meta.json").write_text(json.dumps(meta))
+    assert load_matches([tmp_path])[0].meta["condition"]["opponent"] == "tigers"
 
 
 def test_different_duration_is_not_mixed():

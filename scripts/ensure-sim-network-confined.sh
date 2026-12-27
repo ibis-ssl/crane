@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# シミュレータ系Docker Compose起動スクリプト(scenario_test, match-vs-tigers等)から
+# シミュレータ系Docker Compose起動スクリプト(scenario_test, match等)から
 # 共通で呼び出す、マルチキャスト隔離(scripts/setup-multicast.sh)の適用ラッパー。
 #
 # docker-dev.sh --minimal 使用時に、Vision/Refereeマルチキャストが実際にWi-Fi経由で
