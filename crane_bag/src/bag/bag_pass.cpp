@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <optional>
 #include <sstream>
 
 namespace crane::bag
@@ -29,6 +30,8 @@ constexpr double kKickConfirmSpeed = 1.2;
 constexpr double kKickProximity = 0.35;
 /// ongoing_kick を探す先読み時間 [s]（検出器の遅延吸収）
 constexpr double kOngoingKickLookahead = 0.25;
+/// キックの検出と、計画が KICKED になる時刻のずれの上限 [s]（前後どちらにもずれる）
+constexpr double kPlanKickedTolerance = 0.25;
 /// キック直後に接触・停止判定を無効化する時間 [s]（キッカー自身の接触除外）
 constexpr double kSettleTime = 0.15;
 /// 接触とみなすロボット中心-ボール距離 [m]（ロボット半径0.09+ボール半径0.02+マージン）
@@ -107,6 +110,36 @@ bool receiver_on_kick_ray(const WorldModel & wm, const Point2D & kick_pos, int32
   return false;
 }
 
+/// kick_ns のキックの根拠になった計画の受け手。無ければ -1
+int32_t planned_receiver(
+  const std::vector<TimestampedMsg<PassPlan>> & plans, int64_t kick_ns, int32_t kicker_id)
+{
+  constexpr auto kToleranceNs = static_cast<int64_t>(kPlanKickedTolerance * 1e9);
+  const PassPlan * at_kick = nullptr;
+  std::optional<uint32_t> last_kicked_id;
+  for (const auto & [stamp_ns, plan] : plans) {
+    if (stamp_ns > kick_ns + kToleranceNs) {
+      break;
+    }
+    if (stamp_ns <= kick_ns) {
+      at_kick = &plan;
+    }
+    // KICKED はボールが飛んでいる間続くので、変わった時点だけを見る。
+    // 前のキックの計画を、同じロボットの次のキックに結び付けないため
+    if (plan.state == PassPlan::STATE_KICKED && last_kicked_id != plan.plan_id) {
+      last_kicked_id = plan.plan_id;
+      if (plan.kicker_id == kicker_id && stamp_ns >= kick_ns - kToleranceNs) {
+        return plan.receiver_id;
+      }
+    }
+  }
+  // KICKED にならずに終わった計画でも、キックの時点で確定していればパスを蹴っている
+  if (at_kick && at_kick->state == PassPlan::STATE_COMMITTED && at_kick->kicker_id == kicker_id) {
+    return at_kick->receiver_id;
+  }
+  return -1;
+}
+
 struct ContactHit
 {
   int32_t id = -1;
@@ -150,6 +183,7 @@ std::vector<PassEvent> detect_pass_events(const BagData & data)
     return events;
   }
 
+  const bool has_plans = data.records_pass_plan();
   bool prev_above = ball_speed(wms.front().msg.ball_info) >= kKickDetectSpeed;
 
   for (size_t i = 1; i < wms.size(); ++i) {
@@ -213,16 +247,25 @@ std::vector<PassEvent> detect_pass_events(const BagData & data)
       continue;
     }
 
-    // ─ パス意図: キック判断時点（直前フレーム）の pass_target_id ─
-    int32_t intended = prev_wm.pass_target_id >= 0 ? prev_wm.pass_target_id : wm.pass_target_id;
+    // ─ パス意図: 確定した計画。古い bag ではキック判断時点（直前フレーム）の pass_target_id ─
+    int32_t intended = -1;
+    int32_t reserved = -1;
+    if (has_plans) {
+      intended = planned_receiver(data.pass_plans, wms[i].timestamp_ns, kicker_id);
+    } else {
+      intended = prev_wm.pass_target_id >= 0 ? prev_wm.pass_target_id : wm.pass_target_id;
+      reserved = prev_wm.recommended_pass_receiver_id;
+    }
     if (intended < 0 || intended == kicker_id) {
       continue;  // パス意図なし（シュート・クリア等）
     }
-    const int32_t reserved = prev_wm.recommended_pass_receiver_id;
 
     // ─ シュート除外: キック方向がゴールマウスを向いている ─
+    // pass_target_id はシュート中も有効なので、方向で見分ける。
     // ただし意図受け手が射線上にいる場合はパスとして扱う
-    if (is_shot_direction(wm, kick_pos) && !receiver_on_kick_ray(wm, kick_pos, intended)) {
+    if (
+      !has_plans && is_shot_direction(wm, kick_pos) &&
+      !receiver_on_kick_ray(wm, kick_pos, intended)) {
       continue;
     }
 
