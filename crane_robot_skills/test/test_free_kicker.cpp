@@ -6,61 +6,113 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
-#include <crane_geometry/geometry_operations.hpp>
 #include <crane_robot_skills/free_kicker.hpp>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
+#include <thread>
 
 namespace crane
 {
-// 敵が、空いている範囲の片方の端にいるとき、範囲の中心でなく、
-// 反対の端から 3 度内側を狙う。
-TEST(FreeKickerTest, AimsAwayFromBlockingEnemy)
+using State = skills::FreeKickerState;
+
+class FreeKickerTest : public ::testing::Test
 {
-  auto node = std::make_shared<rclcpp::Node>("test_free_kicker");
-  auto wm = std::make_shared<WorldModelWrapper>(*node, false);
+protected:
+  void SetUp() override
+  {
+    node = std::make_shared<rclcpp::Node>("test_free_kicker");
+    wm = std::make_shared<WorldModelWrapper>(*node, false);
+    msg.field_info.x = 12;
+    msg.field_info.y = 9;
+    msg.penalty_area_size.x = 1.8;
+    msg.penalty_area_size.y = 3.6;
+    msg.ball_info.detected = true;
+    // ボールは原点。ロボットは、+x へ蹴るときに回り込む位置にいる
+    crane_msgs::msg::RobotInfo robot;
+    robot.id = 0;
+    robot.available_vision = true;
+    robot.pose.x = -0.15;
+    msg.robot_info_ours.push_back(robot);
+    wm->update(msg);
+    skill = std::make_shared<skills::FreeKicker>(0, wm);
+    skill->action = {.target = Point(3.0, 0.0), .speed = 3.2};
+  }
+
+  auto isKicking() const -> bool
+  {
+    return skill->getRobotCommand().local_planner_config.kick_power_override;
+  }
+
+  void runUntil(State state)
+  {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (skill->getCurrentState() != state && std::chrono::steady_clock::now() < deadline) {
+      skill->run();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ASSERT_EQ(skill->getCurrentState(), state);
+  }
+
+  rclcpp::Node::SharedPtr node;
+  WorldModelWrapper::SharedPtr wm;
   crane_msgs::msg::WorldModel msg;
-  msg.field_info.x = 12;
-  msg.field_info.y = 9;
-  msg.penalty_area_size.x = 1.8;
-  msg.penalty_area_size.y = 3.6;
-  msg.goal_size.x = 0.18;
-  msg.goal_size.y = 1.8;
-  msg.ball_info.detected = true;
-  crane_msgs::msg::RobotInfo robot;
-  robot.id = 0;
-  robot.available_vision = true;
-  msg.robot_info_ours.push_back(robot);
-  wm->update(msg);
+  std::shared_ptr<skills::FreeKicker> skill;
+};
 
-  // ボールは攻める側のゴールの正面 4 m。敵はボールから 2 m 先の、少し上側
-  const Point goal = wm->getAttackGoalCenter();
-  const double side = std::copysign(1.0, goal.x());
-  const Point ball(goal.x() - 4.0 * side, 0.0);
-  msg.ball_info.position.x = ball.x();
-  msg.robot_info_ours.front().pose.x = ball.x() - 1.0 * side;
-  const auto add_enemy = [&](uint8_t id, double distance, double y) {
-    crane_msgs::msg::RobotInfo enemy;
-    enemy.id = id;
-    enemy.available_vision = true;
-    enemy.pose.x = ball.x() + distance * side;
-    enemy.pose.y = y;
-    msg.robot_info_theirs.push_back(enemy);
-  };
-  add_enemy(0, 2.0, 0.2);
-  wm->update(msg);
+TEST_F(FreeKickerTest, KicksStraightAsRequested)
+{
+  runUntil(State::KICK);
+  const auto command = skill->getRobotCommand();
+  EXPECT_TRUE(command.local_planner_config.kick_power_override);
+  EXPECT_FALSE(command.chip_enable);
+  EXPECT_FLOAT_EQ(command.local_planner_config.target_kick_ball_speed, 3.2f);
+}
 
-  const auto open = wm->getLargestAttackGoalAngleRangeFromPoint(ball);
-  ASSERT_GT(open.angle_width, deg2rad(6.0));
+TEST_F(FreeKickerTest, ChipsWithRequestedDistance)
+{
+  skill->action.chip_distance = 4.0;
+  runUntil(State::KICK);
+  const auto command = skill->getRobotCommand();
+  EXPECT_TRUE(command.chip_enable);
+  EXPECT_FLOAT_EQ(command.local_planner_config.target_chip_distance, 4.0f);
+}
 
-  skills::FreeKicker skill(0, wm);
-  skill.run();
-  const double aimed = skill.getRobotCommand().target_theta;
-  EXPECT_NEAR(
-    std::abs(getAngleDiff(aimed, open.center_angle)), open.angle_width * 0.5 - deg2rad(3.0), 1e-3);
-  // 敵（y > 0）と反対の側を向く
-  EXPECT_LT(getNormVec(aimed).y(), getNormVec(open.center_angle).y());
+// 蹴ってはいけない間は、ボールへ進まずに待つ
+TEST_F(FreeKickerTest, WaitsBehindBallUntilKickIsAllowed)
+{
+  skill->can_kick = false;
+  runUntil(State::ALIGN);
+  const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(1200);
+  while (std::chrono::steady_clock::now() < end) {
+    skill->run();
+    ASSERT_EQ(skill->getCurrentState(), State::ALIGN);
+    ASSERT_FALSE(isKicking());
+    ASSERT_NEAR(skill->getRobotCommand().position_target_mode.front().target_x, -0.15, 0.01);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  skill->can_kick = true;
+  skill->run();
+  EXPECT_TRUE(isKicking());
+}
+
+TEST_F(FreeKickerTest, ApproachesAgainWhenTargetChangesBeforeKick)
+{
+  runUntil(State::ALIGN);
+  skill->action.target = Point(0.0, 3.0);
+  skill->run();
+  EXPECT_EQ(skill->getCurrentState(), State::APPROACH);
+  EXPECT_NEAR(skill->getRobotCommand().target_theta, M_PI_2, 1e-3);
+}
+
+TEST_F(FreeKickerTest, KeepsTargetAfterKickStarts)
+{
+  runUntil(State::KICK);
+  skill->action.target = Point(0.0, 3.0);
+  skill->run();
+  EXPECT_EQ(skill->getCurrentState(), State::KICK);
+  EXPECT_NEAR(skill->getRobotCommand().target_theta, 0.0, 1e-3);
 }
 }  // namespace crane
 

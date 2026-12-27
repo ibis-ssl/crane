@@ -7,10 +7,17 @@
 // 確定したパスが、蹴るか中断の条件に当てはまるまで変わらないことを確かめる。
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
+#include <chrono>
 #include <crane_sessions/attack_session.hpp>
+#include <crane_sessions/skill_assignment_history.hpp>
+#include <filesystem>
 #include <memory>
+#include <robocup_ssl_msgs/msg/game_event_type.hpp>
+#include <robocup_ssl_msgs/msg/team.hpp>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace crane
@@ -481,6 +488,334 @@ TEST_F(AttackSessionTest, IgnoresBallMotionWithoutKickCommand)
   setBall(getDirection(plan) * 0.3, getDirection(plan) * 2.5);
   step();
   EXPECT_NE(session->getPhase(), Phase::KICKED);
+}
+class FreeKickTest : public AttackSessionTest
+{
+protected:
+  using PlaySituation = crane_msgs::msg::PlaySituation;
+
+  void SetUp() override
+  {
+    AttackSessionTest::SetUp();
+    // 出し手は、近い順（同じ条件なら 1）に選ばれる
+    msg.robot_info_ours[0].pose.x = -0.5;
+    msg.play_situation.command.value = PlaySituation::OUR_DIRECT_FREE;
+    history_path = std::filesystem::temp_directory_path() /
+                   ("test_free_kick_history_" + std::to_string(::getpid()) + ".yaml");
+    std::filesystem::remove(history_path);
+    session->setSessionParameters({{"history_file_path", history_path.string()}});
+    session->setAllocatedRobots({1});
+  }
+
+  void TearDown() override { std::filesystem::remove(history_path); }
+
+  auto getHistory(uint8_t id) const -> SkillAssignmentHistory::Entry
+  {
+    return SkillAssignmentHistory(history_path).get(id);
+  }
+
+  auto findCommand(const std::vector<crane_msgs::msg::RobotCommand> & commands, uint8_t id) const
+    -> std::optional<crane_msgs::msg::RobotCommand>
+  {
+    for (const auto & command : commands) {
+      if (command.robot_id == id) {
+        return command;
+      }
+    }
+    return std::nullopt;
+  }
+
+  static auto isRunningFreeKicker(const crane_msgs::msg::RobotCommand & command) -> bool
+  {
+    return std::ranges::any_of(
+      command.planning_factors, [](const auto & factor) { return factor.name == "free_kicker"; });
+  }
+
+  /// 1 を direction へ蹴る位置に置き、FreeKicker が蹴り始めるまで進める
+  void startKick(const Vector2 & direction)
+  {
+    auto & kicker = msg.robot_info_ours[0].pose;
+    kicker.x = msg.ball_info.position.x - 0.15 * direction.x();
+    kicker.y = msg.ball_info.position.y - 0.15 * direction.y();
+    kicker.theta = getAngle(direction);
+    // FreeKicker が蹴る前に止まる時間（1 秒）は実時間で測られる
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (std::chrono::steady_clock::now() < deadline) {
+      const auto command = findCommand(step(0.005), 1);
+      ASSERT_TRUE(command);
+      if (isKicking(*command)) {
+        return;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    FAIL() << "キックが始まらない";
+  }
+
+  auto getCost(uint8_t id) const -> double
+  {
+    return session->getRobotSuitabilityFunc()(wm->getOurRobot(id));
+  }
+
+  std::filesystem::path history_path;
+};
+
+TEST_F(FreeKickTest, PassContinuesIntoInplay)
+{
+  const auto plan = commit();
+  EXPECT_EQ(plan.kicker_id, 1);
+  startKick(getDirection(plan));
+  ASSERT_EQ(session->getPhase(), Phase::COMMITTED);
+
+  // ボールが少し動いて INPLAY になっても、Attacker に替えずに蹴り終える
+  msg.play_situation.command.value = PlaySituation::INPLAY;
+  const auto command = findCommand(step(), 1);
+  ASSERT_TRUE(command);
+  EXPECT_TRUE(isRunningFreeKicker(*command));
+  EXPECT_TRUE(isKicking(*command));
+  expectSamePass(plan);
+
+  setBall(getDirection(plan) * 0.2, getDirection(plan) * 2.5);
+  step();
+  ASSERT_EQ(session->getPhase(), Phase::KICKED);
+  // 受け手が触るまでは、成否を決めない
+  EXPECT_EQ(getHistory(1).success, 0);
+  const auto & receiver = msg.robot_info_ours[plan.receiver_id - 1].pose;
+  setBall(Point(receiver.x - 0.11, receiver.y), Vector2::Zero());
+  step();
+  EXPECT_EQ(session->getLastResult().state, Plan::STATE_COMPLETED);
+  EXPECT_EQ(getHistory(1).success, 1);
+  EXPECT_LT(getCost(plan.receiver_id), getCost(1));
+}
+
+// 蹴り始めたら、成立しなくなっても止めない。止めるとボールを押してしまう
+TEST_F(FreeKickTest, FinishesKickEvenWhenPassIsBlocked)
+{
+  const auto plan = commit();
+  startKick(getDirection(plan));
+  addEnemyOnPassLine(plan);
+  for (int i = 0; i < 30; ++i) {
+    const auto command = findCommand(step(), 1);
+    ASSERT_TRUE(command);
+    ASSERT_TRUE(isKicking(*command));
+  }
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+  expectSamePass(plan);
+}
+
+// 蹴れなかったら、止まったままにならず、別のロボットでやり直す
+TEST_F(FreeKickTest, AnotherRobotRetriesWhenKickFails)
+{
+  const auto plan = commit();
+  startKick(getDirection(plan));
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (getEndReason().empty() && std::chrono::steady_clock::now() < deadline) {
+    step();
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(getEndReason(), "KICK_FAILED");
+  EXPECT_EQ(getHistory(1).failure, 1);
+  EXPECT_LT(std::min(getCost(2), getCost(3)), -100.0);
+  EXPECT_GT(getCost(1), -100.0);
+}
+
+// 近くに味方がいるだけでは、選ばれた出し手のパスをやめない
+TEST_F(FreeKickTest, FarKickerKeepsPassNextToCloserFriend)
+{
+  SkillAssignmentHistory(history_path).recordFailure(1);
+  SkillAssignmentHistory(history_path).recordFailure(2);
+  msg.robot_info_ours[0].pose.x = -1.5;
+  msg.robot_info_ours[2].pose.x = -2.0;
+  msg.robot_info_ours[2].pose.y = -2.5;
+  step();
+  // 選んだ出し手を割り当てるよう求める
+  EXPECT_TRUE(session->needsReallocation());
+  EXPECT_LT(getCost(3), getCost(1));
+  session->setAllocatedRobots({3});
+  step();
+  ASSERT_EQ(session->getPhase(), Phase::COMMITTED);
+  const auto plan = session->getPlan();
+  EXPECT_EQ(plan.kicker_id, 3);
+  stepFor(1.0);
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+  expectSamePass(plan);
+}
+
+TEST_F(FreeKickTest, AllowsTimeToApproachBeforeTimeout)
+{
+  commit();
+  stepFor(7.5);
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+  stepFor(0.6);
+  EXPECT_EQ(getEndReason(), "TIMEOUT");
+}
+
+TEST_F(FreeKickTest, StopAbortsPassAndRecordsFailure)
+{
+  commit();
+  msg.play_situation.command.value = PlaySituation::STOP;
+  step();
+  EXPECT_EQ(getEndReason(), "NOT_INPLAY");
+  EXPECT_EQ(getHistory(1).failure, 1);
+}
+
+// 蹴り始める前に INPLAY になり、敵にボールを取られたら、通常プレーに戻る
+TEST_F(FreeKickTest, ReturnsToNormalPlayWhenEnemyTakesBallBeforeKick)
+{
+  commit();
+  msg.play_situation.command.value = PlaySituation::INPLAY;
+  crane_msgs::msg::RobotInfo enemy;
+  enemy.id = 1;
+  enemy.available_vision = true;
+  enemy.pose.x = 0.11;
+  msg.robot_info_theirs.push_back(enemy);
+  stepFor(0.3);
+  ASSERT_EQ(session->getPhase(), Phase::DECIDE);
+  const auto command = findCommand(step(), 1);
+  ASSERT_TRUE(command);
+  EXPECT_FALSE(isRunningFreeKicker(*command));
+}
+
+// 敵が隙間の片方の端にいるとき、隙間の中心でなく、反対の端から 3 度内側を狙う
+TEST_F(FreeKickTest, ShotAimsAwayFromBlockingEnemyAndDoesNotFollowGap)
+{
+  msg.goal_size.y = 1.8;
+  setBall(Point(2.0, 0.0), Vector2::Zero());
+  msg.robot_info_ours[0].pose.x = 1.0;
+  crane_msgs::msg::RobotInfo enemy;
+  enemy.id = 1;
+  enemy.available_vision = true;
+  enemy.pose.x = 4.0;
+  enemy.pose.y = 0.2;
+  msg.robot_info_theirs.push_back(enemy);
+  const auto theta = step().front().target_theta;
+  const auto open = wm->getLargestAttackGoalAngleRangeFromPoint(wm->ball().pos);
+  ASSERT_GT(open.angle_width, deg2rad(6.0));
+  EXPECT_NEAR(theta, open.center_angle - open.angle_width * 0.5 + deg2rad(3.0), 1e-3);
+
+  // 隙間が揺れても、回り込みの向きは変えない
+  for (int i = 0; i < 20; ++i) {
+    msg.robot_info_theirs[0].pose.y = i % 2 == 0 ? 0.1 : 0.2;
+    ASSERT_NEAR(step().front().target_theta, theta, 1e-3);
+  }
+}
+
+TEST_F(FreeKickTest, DoesNotShootThroughGapNarrowerThanSixDegrees)
+{
+  msg.goal_size.y = 0.6;  // 正面 6 m から約 5.7 度
+  commit();
+}
+
+TEST_F(FreeKickTest, KickerDoesNotTouchBallAgainAfterShot)
+{
+  msg.goal_size.y = 1.8;
+  startKick(Vector2(1.0, 0.0));
+  ASSERT_EQ(session->getPhase(), Phase::DECIDE);
+  msg.play_situation.command.value = PlaySituation::INPLAY;
+  // 蹴り終えるまで、推薦が変わっても担当を替えない
+  crane_msgs::msg::GameAnalysis analysis;
+  analysis.recommended_attacker_id = 2;
+  session->setGameAnalysis(analysis);
+  auto commands = step();
+  EXPECT_TRUE(isRunningFreeKicker(commands.front()));
+  EXPECT_LT(getCost(1), getCost(2));
+
+  setBall(Point(0.3, 0.0), Vector2(3.0, 0.0));
+  stepFor(0.1);
+  // ボールがそばに止まっても、ほかのロボットが触るまで担当に戻さない
+  setBall(Point(0.3, 0.0), Vector2::Zero());
+  analysis.recommended_attacker_id = 1;
+  session->setGameAnalysis(analysis);
+  for (int i = 0; i < 20; ++i) {
+    commands = step();
+    ASSERT_EQ(commands.size(), 1u);
+    ASSERT_FALSE(isRunningFreeKicker(commands.front()));
+    ASSERT_FALSE(isKicking(commands.front()));
+    ASSERT_NEAR(
+      commands.front().position_target_mode.front().target_x, msg.robot_info_ours[0].pose.x, 1e-3);
+    ASSERT_GT(getCost(1), std::max(getCost(2), getCost(3)));
+  }
+
+  msg.robot_info_ours[1].pose.x = 0.41;
+  msg.robot_info_ours[1].pose.y = 0.0;
+  step();
+  EXPECT_LT(getCost(1), getCost(3));
+  EXPECT_EQ(getHistory(1).success, 1);
+}
+
+TEST_F(FreeKickTest, DoubleTouchAfterKickIsRecordedAsFailure)
+{
+  msg.goal_size.y = 1.8;
+  startKick(Vector2(1.0, 0.0));
+  msg.play_situation.command.value = PlaySituation::INPLAY;
+  setBall(Point(0.3, 0.0), Vector2(3.0, 0.0));
+  stepFor(0.1);
+
+  auto stopped = msg.play_situation;
+  stopped.command.value = PlaySituation::STOP;
+  robocup_ssl_msgs::msg::GameEvent event;
+  event.type.value = robocup_ssl_msgs::msg::GameEventType::ATTACKER_DOUBLE_TOUCHED_BALL;
+  event.event.attacker_double_touched_ball.by_team.value =
+    wm->isYellow() ? robocup_ssl_msgs::msg::Team::YELLOW : robocup_ssl_msgs::msg::Team::BLUE;
+  stopped.referee_raw.game_events.push_back(event);
+  session->onDeactivated(stopped);
+  EXPECT_EQ(getHistory(1).success, 0);
+  EXPECT_EQ(getHistory(1).failure, 1);
+}
+
+TEST_F(FreeKickTest, KickJustBeforeStopIsRecordedAsSuccess)
+{
+  msg.goal_size.y = 1.8;
+  startKick(Vector2(1.0, 0.0));
+  setBall(Point(0.1, 0.0), Vector2(3.0, 0.0));
+  step();  // FreeKicker が蹴れたと判断した周期
+  session->onDeactivated(msg.play_situation);
+  EXPECT_EQ(getHistory(1).success, 1);
+  EXPECT_EQ(getHistory(1).failure, 0);
+}
+
+TEST_F(FreeKickTest, FallbackChipIsStableAndGivesWayToPass)
+{
+  // 味方が全員自陣にいて、パスもシュートもできない
+  msg.robot_info_ours[1].pose.x = -4.0;
+  msg.robot_info_ours[2].pose.x = -4.0;
+  const auto theta = step().front().target_theta;
+  for (int i = 0; i < 20; ++i) {
+    msg.ball_info.position.y = i % 2 == 0 ? 0.005 : -0.005;
+    ASSERT_NEAR(step().front().target_theta, theta, 0.01);
+  }
+  EXPECT_EQ(session->getPhase(), Phase::DECIDE);
+  msg.robot_info_ours[1].pose.x = 2.5;
+  step();
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+}
+
+TEST_F(FreeKickTest, FallbackIsChippedForward)
+{
+  msg.robot_info_ours[1].pose.x = -4.0;
+  msg.robot_info_ours[2].pose.x = -4.0;
+  startKick(Vector2(1.0, 0.0));
+  const auto command = step().front();
+  EXPECT_TRUE(command.chip_enable);
+  EXPECT_NEAR(command.local_planner_config.target_chip_distance, 2.4, 1e-3);
+}
+
+// コーナーやタッチライン際のボールでも、計算が壊れず、パスを選べる
+TEST_F(FreeKickTest, PlansFromFieldEdge)
+{
+  for (const auto & ball :
+       {Point(5.8, 4.3), Point(5.8, -4.3), Point(0.0, 4.3), Point(-3.0, -4.3)}) {
+    setBall(ball, Vector2::Zero());
+    msg.robot_info_ours[0].pose.x = ball.x() - 0.5;
+    msg.robot_info_ours[0].pose.y = ball.y() * 0.9;
+    msg.robot_info_ours[1].pose.x = 3.0;
+    msg.robot_info_ours[1].pose.y = std::copysign(1.5, ball.y());
+    wm->update(msg);
+    const auto candidate =
+      planPass(*wm, wm->ball().pos, 1, [](int) { return true; }, PassPlannerConfig{});
+    ASSERT_TRUE(candidate) << ball.transpose();
+    EXPECT_TRUE(std::isfinite(candidate->evaluation.rating.score));
+    EXPECT_TRUE(std::isfinite(candidate->evaluation.flight.kick_speed));
+  }
 }
 }  // namespace crane
 

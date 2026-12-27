@@ -55,16 +55,9 @@ situations:
     sessions:
       - name: goalie_skill
         max_robots: 1
-      - name: free_kicker_skill
-        max_robots: 1
-        # params:
-        #   success_weight: 1.0
-        #   failure_weight: 3.0
-        #   distance_weight: 0.01
-        #   rotation_weight: 0.05
-        #   top_n_candidates: 3
-      - name: pass_receive
-        max_robots: 1
+      # INPLAY と同じ名前にして、キックの途中で INPLAY へ移っても同じセッションを続ける
+      - name: attacker_skill
+        max_robots: 2
       - name: defender
         max_robots: 2
       - name: marker
