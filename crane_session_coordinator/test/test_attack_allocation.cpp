@@ -112,13 +112,14 @@ TEST_F(AttackAllocation, AbortsWhenHigherPriorityRoleTakesReceiver)
   session->getPositionCommands();
   ASSERT_EQ(session->getPhase(), AttackSession::Phase::COMMITTED);
 
-  msg.our_max_allowed_bots = 1;
+  // 下げるのは、モーターが最も熱いロボット
+  msg.our_max_allowed_bots = 5;
+  msg.robot_info_ours[2].motor_temperatures = {80, 80, 80, 80};
   wm->update(msg);
   allocate("INPLAY");
-  if (getSession("attacker_skill") == session) {
-    session->getPositionCommands();
-  }
-  EXPECT_NE(session->getLastResult().end_reason, "");
+  ASSERT_EQ(getSession("attacker_skill"), session);
+  session->getPositionCommands();
+  EXPECT_EQ(session->getLastResult().end_reason, "NOT_ALLOCATED");
 }
 
 TEST_F(AttackAllocation, HeatRotationKeepsSessionAcrossAllocations)

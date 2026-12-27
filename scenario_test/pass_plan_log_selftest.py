@@ -115,6 +115,21 @@ def test_plan_acted_on_takes_last_usable_within_lookback(tmp_path):
     assert log.plan_acted_on(10.0, 0.2)["plan_id"] == 2
 
 
+def test_plan_acted_on_ignores_plan_aborted_before_kick(tmp_path):
+    """中断した後のクリアが、たまたま予定の受け手に届いても計画どおりではない。"""
+    path = tmp_path / "log.jsonl"
+    _write(path, [_plan(9.2, "COMMITTED"), _plan(9.6, "ABORTED")])
+    log = PassPlanLog(str(path))
+    assert log.plan_acted_on(10.0, 1.0) is None
+
+
+def test_plan_acted_on_keeps_pass_that_ended_after_kick(tmp_path):
+    path = tmp_path / "log.jsonl"
+    _write(path, [_plan(9.2, "COMMITTED"), _plan(9.5, "KICKED"), _plan(9.8, "ABORTED")])
+    log = PassPlanLog(str(path))
+    assert log.plan_acted_on(10.0, 1.0)["state_name"] == "KICKED"
+
+
 def test_plan_acted_on_finds_plan_stable_longer_than_lookback(tmp_path):
     """記録は変化時だけなので、長く安定した計画は区間内に行がない。"""
     path = tmp_path / "log.jsonl"

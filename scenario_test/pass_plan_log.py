@@ -93,7 +93,16 @@ class PassPlanLog:
         in_effect = self.plan_at(kick_time - lookback)
         candidates = [in_effect] if in_effect else []
         candidates += self.between("plan", kick_time - lookback, kick_time)
-        usable = [r for r in candidates if r["state_name"] in ("COMMITTED", "KICKED")]
+        # 蹴らずに中断した計画は、その後のキックの根拠ではない
+        records = [r for r in self.records("plan") if r["t"] <= kick_time]
+        kicked = {r["plan_id"] for r in records if r["state_name"] == "KICKED"}
+        aborted = {r["plan_id"] for r in records if r["state_name"] == "ABORTED"}
+        usable = [
+            r
+            for r in candidates
+            if r["state_name"] in ("COMMITTED", "KICKED")
+            and r["plan_id"] not in aborted - kicked
+        ]
         return usable[-1] if usable else None
 
     def ball_peak_speed(self, start: float, end: float) -> float:

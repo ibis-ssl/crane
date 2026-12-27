@@ -358,13 +358,14 @@ void AttackSession::updateKicked()
   const bool deflected =
     ball.isMoving(MOVING_BALL_SPEED) &&
     std::abs(getAngleDiff(getAngle(ball.vel), getAngle(pass_direction_))) > DEFLECTION_ANGLE;
-  if (distance < RECEIVED_BALL_DISTANCE && !ball.isMoving(MOVING_BALL_SPEED)) {
+  // 見失ったボールは最後の位置で止まって見えるので、止まったかどうかは検出中だけ判断する
+  if (ball.detected && distance < RECEIVED_BALL_DISTANCE && !ball.isMoving(MOVING_BALL_SPEED)) {
     finish(Plan::STATE_COMPLETED, "");
   } else if (!isInplay()) {
     finish(Plan::STATE_ABORTED, "NOT_INPLAY");
   } else if (updateDuration(deflected_since_, deflected, now()) >= DEFLECTED_DURATION) {
     finish(Plan::STATE_ABORTED, "DEFLECTED");
-  } else if (ball.isStopped(STOPPED_BALL_SPEED)) {
+  } else if (ball.detected && ball.isStopped(STOPPED_BALL_SPEED)) {
     finish(Plan::STATE_ABORTED, "STOPPED_SHORT");
   } else if (
     (now() - phase_started_at_).seconds() > plan_.ball_travel_time + RECEIVE_TIMEOUT_MARGIN) {

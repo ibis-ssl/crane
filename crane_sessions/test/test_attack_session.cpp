@@ -307,6 +307,22 @@ TEST_F(AttackSessionTest, ReceiverTakesOverAfterKick)
   EXPECT_LT(cost(wm->getOurRobot(plan.receiver_id)), cost(wm->getOurRobot(plan.kicker_id)));
 }
 
+// 見失ったボールは、最後の位置で止まったように見える
+TEST_F(AttackSessionTest, KeepsReceivingWhileBallIsNotDetected)
+{
+  const auto plan = commit();
+  kick(plan);
+  ASSERT_EQ(session->getPhase(), Phase::KICKED);
+  const auto & receiver = msg.robot_info_ours[plan.receiver_id - 1];
+  msg.ball_info.detected = false;
+  setBall(Point(receiver.pose.x - 0.11, receiver.pose.y), Vector2::Zero());
+  stepFor(0.3);
+  EXPECT_EQ(session->getPhase(), Phase::KICKED);
+  setBall(getDirection(plan) * 1.0, Vector2::Zero());
+  stepFor(0.3);
+  EXPECT_EQ(session->getPhase(), Phase::KICKED);
+}
+
 TEST_F(AttackSessionTest, StopsReceivingWhenPassIsDeflected)
 {
   const auto plan = commit();
