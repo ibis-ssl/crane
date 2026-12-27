@@ -87,7 +87,6 @@ private:
 
   auto runAttacker() -> crane_msgs::msg::RobotCommand;
   auto runReceiver() -> crane_msgs::msg::RobotCommand;
-  void publishPlan();
   void visualizePlan();
 
   Phase phase_ = Phase::DECIDE;

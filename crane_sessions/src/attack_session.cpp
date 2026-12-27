@@ -38,7 +38,6 @@ constexpr double PASS_DISABLE_DURATION = 1.0;
 // 自分が出したキック指令から、この時間内にボールが離れれば、そのキックとみなす [s]
 constexpr double KICK_COMMAND_VALID_DURATION = 0.5;
 constexpr double KICKED_BALL_DISTANCE = 0.2;   // [m]
-constexpr double KICKED_BALL_SPEED = 1.0;      // [m/s]
 constexpr double KICK_DIRECTION_ERROR = 0.35;  // [rad]
 
 constexpr double RECEIVED_BALL_DISTANCE = 0.15;  // [m]
@@ -119,7 +118,7 @@ auto AttackSession::calculatePositionCommand(const std::vector<RobotIdentifier> 
     }
   }
 
-  publishPlan();
+  plan_pub_->publish(plan_);
   visualizePlan();
   return {Status::RUNNING, commands};
 }
@@ -240,18 +239,19 @@ auto AttackSession::isPassKicked() const -> bool
     (now() - *last_kick_command_at_).seconds() > KICK_COMMAND_VALID_DURATION) {
     return false;
   }
+  const auto & ongoing_kick = world_model->getMsg().game_analysis.ongoing_kick;
+  if (!ongoing_kick.empty() && !ongoing_kick.front().is_kicker_friend) {
+    return false;
+  }
   const auto & ball = world_model->ball();
   const Vector2 to_target = getReceivePoint(plan_) - ball.pos;
-  return ball.isMoving(KICKED_BALL_SPEED) &&
+  return ball.isMoving(MOVING_BALL_SPEED) &&
          world_model->getOurRobot(owner_id_)->getDistance(ball.pos) > KICKED_BALL_DISTANCE &&
          std::abs(getAngleDiff(getAngle(ball.vel), getAngle(to_target))) < KICK_DIRECTION_ERROR;
 }
 
 auto AttackSession::getAbortReason(const PassEvaluation & evaluation) -> std::string
 {
-  if (!isInplay()) {
-    return "NOT_INPLAY";
-  }
   if (updateDuration(ball_lost_since_, hasLostBall(), now()) >= BALL_LOST_DURATION) {
     return "BALL_LOST";
   }
@@ -269,6 +269,10 @@ auto AttackSession::getAbortReason(const PassEvaluation & evaluation) -> std::st
 
 void AttackSession::updateCommitted()
 {
+  if (!isInplay()) {
+    finish(Plan::STATE_ABORTED, "NOT_INPLAY");
+    return;
+  }
   if (!isAvailable(plan_.kicker_id) || !isAvailable(plan_.receiver_id)) {
     finish(Plan::STATE_ABORTED, "ROBOT_UNAVAILABLE");
     return;
@@ -347,13 +351,20 @@ void AttackSession::finish(uint8_t state, const std::string & reason)
   }
   phase_ = Phase::DECIDE;
   action_ = {};
+
+  // この後すぐに次のパスを確定しても結果が残るよう、ここで配信する
+  plan_pub_->publish(plan_);
+  const auto plan_id = plan_.plan_id;
+  plan_ = Plan();
+  plan_.plan_id = plan_id;
+  plan_.kicker_id = -1;
+  plan_.receiver_id = -1;
 }
 
 void AttackSession::onDeactivated(const crane_msgs::msg::PlaySituation &)
 {
   if (phase_ != Phase::DECIDE) {
     finish(Plan::STATE_ABORTED, "DEACTIVATED");
-    publishPlan();
   }
 }
 
@@ -364,7 +375,12 @@ auto AttackSession::runAttacker() -> crane_msgs::msg::RobotCommand
   }
   attacker_->action = action_;
   attacker_->run();
-  const auto command = attacker_->getRobotCommand();
+  auto command = attacker_->getRobotCommand();
+  if (phase_ == Phase::COMMITTED && !isAssigned(plan_.receiver_id)) {
+    // 受け手が割り当たるまでは蹴らない
+    command.kick_power = 0.0f;
+    command.local_planner_config.kick_power_override = false;
+  }
   // 初速で指令するキックは kick_power に入らず、kick_power_override が立つ
   if (phase_ == Phase::COMMITTED && command.local_planner_config.kick_power_override) {
     last_kick_command_at_ = now();
@@ -390,7 +406,9 @@ auto AttackSession::runReceiver() -> crane_msgs::msg::RobotCommand
 
 auto AttackSession::getDesiredRobotNumber(int max_robots) const -> int
 {
-  return std::min(max_robots, phase_ == Phase::COMMITTED ? 2 : 1);
+  const bool needs_receiver =
+    phase_ == Phase::COMMITTED && isAvailable(plan_.kicker_id) && isAvailable(plan_.receiver_id);
+  return std::min(max_robots, needs_receiver ? 2 : 1);
 }
 
 auto AttackSession::needsReallocation() const -> bool
@@ -429,19 +447,6 @@ auto AttackSession::getRobotSuitabilityFunc() const
     }
     return distance + NOT_RECOMMENDED_COST;
   };
-}
-
-void AttackSession::publishPlan()
-{
-  plan_pub_->publish(plan_);
-  // 終わった結果は 1 回だけ配信する
-  if (phase_ == Phase::DECIDE && plan_.state != Plan::STATE_INACTIVE) {
-    const auto plan_id = plan_.plan_id;
-    plan_ = Plan();
-    plan_.plan_id = plan_id;
-    plan_.kicker_id = -1;
-    plan_.receiver_id = -1;
-  }
 }
 
 void AttackSession::visualizePlan()

@@ -317,6 +317,31 @@ TEST_F(AttackSessionTest, StopsReceivingWhenPassIsDeflected)
   EXPECT_EQ(getEndReason(), "DEFLECTED");
 }
 
+// 受け手がそろう前に蹴ると、誰も受けに行かない
+TEST_F(AttackSessionTest, DoesNotKickBeforeReceiverIsAllocated)
+{
+  const auto plan = commit();
+  const Vector2 direction = getDirection(plan);
+  msg.robot_info_ours[0].pose.x = -0.11 * direction.x();
+  msg.robot_info_ours[0].pose.y = -0.11 * direction.y();
+  msg.robot_info_ours[0].pose.theta = getAngle(direction);
+  session = std::make_unique<TestableAttackSession>(wm, *node);
+  session->setAllocatedRobots({1});
+  const auto commands = step();
+  ASSERT_EQ(session->getPhase(), Phase::COMMITTED);
+  EXPECT_FALSE(commands.front().local_planner_config.kick_power_override);
+}
+
+TEST_F(AttackSessionTest, IgnoresKickByOpponent)
+{
+  const auto plan = commit();
+  crane_msgs::msg::Kick enemy_kick;
+  enemy_kick.is_kicker_friend = false;
+  msg.game_analysis.ongoing_kick.push_back(enemy_kick);
+  kick(plan);
+  EXPECT_NE(session->getPhase(), Phase::KICKED);
+}
+
 // 自分が蹴っていないのにボールが受領点の方へ動いても、キックとはみなさない
 TEST_F(AttackSessionTest, IgnoresBallMotionWithoutKickCommand)
 {
