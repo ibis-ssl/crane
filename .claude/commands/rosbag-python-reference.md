@@ -78,11 +78,18 @@ msg.reason_text    # 遷移理由の説明文
 # ===== GameAnalysis =====
 msg.recommended_attacker_id      # 推奨アタッカーID（-1=未選択）
 msg.attacker_suitability_score   # アタッカー適性スコア
-msg.pass_target_id               # パス先ID（-1=未選択）
 msg.recommended_pass_receiver_id
 msg.ongoing_kick                 # list型（キック中かどうか）
 msg.ball_threat, msg.our_slack, msg.their_slack
 msg.has_sub_attacker_position
+
+# ===== PassPlan（/pass_plan）=====
+msg.plan_id                      # パスを確定するたびに増える
+msg.state                        # 0=INACTIVE, 1=COMMITTED, 2=KICKED, 3=COMPLETED, 4=ABORTED
+msg.end_reason                   # 中断の理由（ABORTED 以外では空）
+msg.kicker_id, msg.receiver_id   # 出し手・受け手ID（-1=なし）
+msg.receive_point.x, msg.receive_point.y
+msg.kick_speed                   # キック初速 [m/s]
 
 # ===== RobotSelectResults =====
 for r in msg.results:

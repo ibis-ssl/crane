@@ -12,7 +12,6 @@
 #include <crane_msgs/msg/robot_commands.hpp>
 #include <crane_msgs/msg/world_model.hpp>
 #include <crane_visualization_interfaces/crane_visualizer_wrapper.hpp>
-#include <deque>
 #include <rclcpp/rclcpp.hpp>
 
 #include "crane_game_analyzer/kick_event_detector.hpp"
@@ -137,7 +136,6 @@ private:
   rclcpp::Publisher<crane_msgs::msg::KickPredictionTrace>::SharedPtr kick_prediction_trace_pub_;
 
   std::unique_ptr<metrics::MetricEngine> metric_engine_;
-  std::deque<crane_msgs::msg::BallInfo> ball_history_;
 
   std::unique_ptr<KickEventDetector> kick_event_detector_;
   rclcpp::Subscription<crane_msgs::msg::RobotCommands>::SharedPtr sub_robot_commands_;

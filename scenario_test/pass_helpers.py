@@ -1,7 +1,7 @@
 """パスシナリオテスト用の観測ヘルパーと共通配置。
 
 vision 情報のみから yellow(crane) のキック→受領を分類する。
-bag 解析（crane_bag pass）と異なり意図（pass_target_id）は観測できないため、
+bag 解析（crane_bag pass）と異なり意図（/pass_plan の受け手）は観測できないため、
 「キック後に最初にボールへ触れたのが別の yellow ロボットなら成功」という
 機能的成功の定義を用いる。
 

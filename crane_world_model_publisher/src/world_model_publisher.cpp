@@ -89,7 +89,6 @@ WorldModelPublisherComponent::WorldModelPublisherComponent(const rclcpp::NodeOpt
   auto robot_id_mask_str = crane::get_or_declare_parameter(this, "robot_id_mask", "1, 2, 3");
   data_provider_->setRobotIDsMask(parseStringToIntArray(robot_id_mask_str));
 
-  latest_game_analysis_msg_.pass_target_id = -1;
   latest_game_analysis_msg_.recommended_attacker_id = -1;
   latest_game_analysis_msg_.recommended_pass_receiver_id = -1;
   sub_game_analysis_ = create_subscription<crane_msgs::msg::GameAnalysis>(

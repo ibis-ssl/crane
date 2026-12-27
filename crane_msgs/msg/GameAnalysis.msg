@@ -6,12 +6,6 @@ Slack[] their_slack
 
 float32 ball_horizon
 
-# sorted by score
-FloatWithID[] pass_scores
-
-# -1 means "not selected"
-int32 pass_target_id
-
 # ボール脅威（最優先で対応すべき脅威）
 ThreatInfo ball_threat
 

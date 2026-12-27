@@ -17,7 +17,7 @@ namespace crane::bag
 
 /// パス試行の結果分類
 enum class PassOutcome {
-  SUCCESS,         ///< 意図した受け手（キック時点の pass_target_id）が最初に接触
+  SUCCESS,         ///< 意図した受け手が最初に接触
   WRONG_RECEIVER,  ///< 意図と別の味方が最初に接触（機能的成功・意図不一致）
   INTERCEPTED,     ///< 敵が最初に接触
   OVERRUN,         ///< 誰も触れずにボールが停止（届かない・こぼれた）
@@ -28,15 +28,17 @@ enum class PassOutcome {
 std::string to_string(PassOutcome o);
 
 /// 検出されたパス試行1件。
-/// 注意: 「味方キック + キック時点で pass_target_id が有効 + 非シュート方向」を
+/// /pass_plan を記録した bag では、出し手が一致する確定済みの計画があるキックをパス試行とする。
+/// フリーキックなど、/pass_plan を配信しない経路のパスは含まない。
+/// 記録が無い古い bag では「味方キック + pass_target_id が有効 + 非シュート方向」を
 /// パス試行とみなすヒューリスティック分類であり、少数の偽陽性/偽陰性を含み得る。
 struct PassEvent
 {
   int64_t timestamp_ns = 0;  ///< キック検出時刻（bagタイムスタンプ）
   double t = 0.0;            ///< bag先頭からの相対秒
   int32_t kicker_id = -1;
-  int32_t intended_receiver_id = -1;  ///< キック時点の pass_target_id
-  int32_t reserved_receiver_id = -1;  ///< キック時点の recommended_pass_receiver_id
+  int32_t intended_receiver_id = -1;  ///< 計画の受け手（古い bag ではキック時点の pass_target_id）
+  int32_t reserved_receiver_id = -1;  ///< 古い bag でのキック時点の recommended_pass_receiver_id
   PassOutcome outcome = PassOutcome::UNRESOLVED;
   int32_t first_toucher_id = -1;  ///< 最初にボールに触れたロボット（-1: なし）
   bool first_toucher_ours = false;
@@ -69,7 +71,7 @@ struct PassSummary
   std::array<size_t, 3> band_success{};
 };
 
-/// /world_model 時系列から味方のパス試行と結果を検出する。
+/// /world_model と /pass_plan の時系列から味方のパス試行と結果を検出する。
 /// BagData のみに依存する純粋関数（合成データで単体テスト可能）。
 std::vector<PassEvent> detect_pass_events(const BagData & data);
 
