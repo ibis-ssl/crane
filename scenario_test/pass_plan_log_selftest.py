@@ -139,6 +139,13 @@ def test_plan_acted_on_ignores_pass_finished_before_another_kick(tmp_path):
     assert log.plan_acted_on(10.0, 1.0) is None
 
 
+def test_plan_acted_on_ignores_pass_still_flying_from_earlier_kick(tmp_path):
+    path = tmp_path / "log.jsonl"
+    _write(path, [_plan(9.0, "COMMITTED"), _plan(9.2, "KICKED")])
+    log = PassPlanLog(str(path))
+    assert log.plan_acted_on(10.0, 1.0) is None
+
+
 def test_plan_acted_on_prefers_kicked_pass_over_next_commit(tmp_path):
     path = tmp_path / "log.jsonl"
     _write(

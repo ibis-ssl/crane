@@ -8,7 +8,6 @@ recorder と pytest は同じホストの同じ壁時計（time.time()）を使�
 """
 
 import json
-import math
 import os
 import signal
 import subprocess
@@ -109,11 +108,12 @@ class PassPlanLog:
         def is_basis(plan: dict) -> bool:
             if plan["state_name"] not in ("COMMITTED", "KICKED"):
                 return False
-            # 蹴らずに中断した計画と、別のキックで終わった計画は、このキックの根拠ではない
-            return plan["plan_id"] not in ended or (
-                kick_time - kicked_at.get(plan["plan_id"], -math.inf)
-                <= KICK_DETECTION_DELAY_SEC
-            )
+            # 前のキックで蹴ったパスと、蹴らずに中断したパスは、このキックの根拠ではない
+            if plan["plan_id"] in kicked_at:
+                return (
+                    kick_time - kicked_at[plan["plan_id"]] <= KICK_DETECTION_DELAY_SEC
+                )
+            return plan["plan_id"] not in ended
 
         usable = [r for r in candidates if is_basis(r)]
         # 蹴ったパスが検出より先に終わり、次のパスが確定していることがある

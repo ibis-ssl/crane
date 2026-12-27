@@ -39,6 +39,7 @@ constexpr double PASS_DISABLE_DURATION = 1.0;
 constexpr double KICK_COMMAND_VALID_DURATION = 0.5;
 constexpr double KICKED_BALL_DISTANCE = 0.2;   // [m]
 constexpr double KICK_DIRECTION_ERROR = 0.35;  // [rad]
+constexpr double OTHER_KICK_DISTANCE = 0.5;    // [m]
 
 constexpr double RECEIVED_BALL_DISTANCE = 0.15;  // [m]
 constexpr double STOPPED_BALL_SPEED = 0.3;       // [m/s]
@@ -277,15 +278,20 @@ auto AttackSession::isPassKicked() const -> bool
     (now() - *last_kick_command_at_).seconds() > KICK_COMMAND_VALID_DURATION) {
     return false;
   }
-  const auto & ongoing_kick = world_model->getMsg().game_analysis.ongoing_kick;
-  if (
-    !ongoing_kick.empty() &&
-    (!ongoing_kick.front().is_kicker_friend || ongoing_kick.front().kicker_id != plan_.kicker_id)) {
-    return false;
+  const Point kicker_pos = world_model->getOurRobot(plan_.kicker_id)->pose.pos;
+  // 出し手のそばで別のロボットが蹴ったなら、自分のキックではない。
+  // 離れた場所のキックは、転がってきたボールをそのまま蹴ったときに残る、前のキックの記録
+  if (const auto & kicks = world_model->getMsg().game_analysis.ongoing_kick; !kicks.empty()) {
+    const auto & kick = kicks.front();
+    const bool is_own = kick.is_kicker_friend && kick.kicker_id == plan_.kicker_id;
+    const double distance = (Point(kick.origin_x, kick.origin_y) - kicker_pos).norm();
+    if (!is_own && distance < OTHER_KICK_DISTANCE) {
+      return false;
+    }
   }
   const auto & ball = world_model->ball();
   const Vector2 to_target = getReceivePoint(plan_) - ball.pos;
-  const Vector2 from_kicker = ball.pos - world_model->getOurRobot(plan_.kicker_id)->pose.pos;
+  const Vector2 from_kicker = ball.pos - kicker_pos;
   // 後ろから転がってくるボールへもキック指令は出るので、離れていく向きも確かめる
   return ball.isMoving(MOVING_BALL_SPEED) && from_kicker.norm() > KICKED_BALL_DISTANCE &&
          ball.vel.dot(from_kicker) > 0.0 &&

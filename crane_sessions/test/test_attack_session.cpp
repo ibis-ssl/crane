@@ -413,6 +413,18 @@ TEST_F(AttackSessionTest, IgnoresKickByAnotherFriend)
   EXPECT_NE(session->getPhase(), Phase::KICKED);
 }
 
+// 転がってきたボールを止めずに蹴ると、前のキックの記録がまだ残っている
+TEST_F(AttackSessionTest, AcceptsPassWhileEarlierKickIsStillRecorded)
+{
+  const auto plan = commit();
+  crane_msgs::msg::Kick earlier_kick;
+  earlier_kick.is_kicker_friend = false;
+  earlier_kick.origin_x = -3.0;
+  msg.game_analysis.ongoing_kick.push_back(earlier_kick);
+  kick(plan);
+  EXPECT_EQ(session->getPhase(), Phase::KICKED);
+}
+
 TEST_F(AttackSessionTest, AcceptsKickObservedFromKicker)
 {
   const auto plan = commit();
