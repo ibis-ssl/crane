@@ -88,7 +88,7 @@ jobs:
 
       - name: Plan matches
         id: plan
-        run: python3 scripts/match-vs-tigers/plan_matches.py
+        run: python3 scripts/match-vs-tigers/plan_matches.py --output plan.json
         env:
           HEAD_SHA: ${{ github.sha }}
           REF_NAME: ${{ github.ref_name }}
@@ -105,6 +105,13 @@ jobs:
           BASELINE_OVERRIDES: ${{ inputs.baseline_overrides }}
           MAX_PARALLEL: ${{ inputs.max_parallel }}
           ROSBAG_RETENTION_DAYS: ${{ inputs.rosbag_retention_days }}
+
+      # 試合が多いと環境変数の上限（128 KiB）を超えるので、集計へはファイルで渡す
+      - uses: actions/upload-artifact@v5
+        with:
+          name: match-plan
+          path: plan.json
+          overwrite: true
 
   build_crane_image:
     name: craneイメージのビルド
@@ -408,15 +415,17 @@ jobs:
           pattern: match-result-*
           path: results
 
+      - uses: actions/download-artifact@v5
+        with:
+          name: match-plan
+
       - name: Summarize matches
         run: |
           mkdir -p results summary
           python3 -m pip install --quiet scipy
           python3 scripts/match-vs-tigers/summarize_matches.py results \
-            --planned "$PLANNED" --json summary/summary.json \
-            | tee summary/summary.md >> "$GITHUB_STEP_SUMMARY"
-        env:
-          PLANNED: ${{ needs.plan.outputs.matches }}
+            --plan plan.json --json summary/summary.json > summary/summary.md
+          cat summary/summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v5
         with:

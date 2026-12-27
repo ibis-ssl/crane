@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
+from pathlib import Path
 
 # GitHub Actions の matrix は 256 ジョブまで
 MAX_MATRIX_JOBS = 256
@@ -184,12 +186,18 @@ def make_plan(
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, help="計画を JSON で書き出す先")
+    args = parser.parse_args()
     try:
         plan = make_plan(os.environ)
     except PlanError as e:
         print(f"::error::{e}")
         return 1
-    print(json.dumps(plan, ensure_ascii=False, indent=2))
+    text = json.dumps(plan, ensure_ascii=False, indent=2)
+    print(text)
+    if args.output:
+        args.output.write_text(text, encoding="utf-8")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
         for key, value in plan.items():
             text = value if isinstance(value, str) else json.dumps(value)

@@ -41,7 +41,7 @@ gh workflow run match-vs-tigers.yaml --ref develop -f matches=10 \
 
 ### 別々に起動した結果をまとめる
 
-別々に起動した結果は、手元でまとめて集計できます。イメージ・設定・試合時間・対戦環境（compose と試合コントローラ）が同じ試合は、1 つの条件として扱います
+別々に起動した結果は、手元でまとめて集計できます。イメージ・設定・試合時間・対戦環境（compose と試合コントローラ）が同じ試合は、1 つの条件として扱います。
 
 ```bash
 gh run download <run-id> -p 'match-result-*' -D results/<run-id>
