@@ -36,6 +36,8 @@ constexpr double KEEP_GOAL_KICK_ANGLE = deg2rad(1.5);
 constexpr double LOW_CHANCE_GOAL_KICK_ANGLE = deg2rad(0.5);
 /// ロボットがボールを扱えるとみなす距離 [m]
 constexpr double BALL_CONTROL_DISTANCE = 1.0;
+// 自陣ペナルティエリアからこの距離以内のボールは、GK に任せる [m]
+constexpr double OUR_PENALTY_AREA_MARGIN = 0.15;
 
 [[nodiscard]] constexpr auto shouldShoot(double goal_angle_width, AttackActionType current) -> bool
 {

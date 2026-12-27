@@ -200,7 +200,9 @@ void Attacker::initialize()
     }
 
     // 味方ペナルティエリア内のボールには接近しない（GKに委ねる）
-    if (world_model()->point_checker.isFriendPenaltyArea(world_model()->ball().pos, 0.15)) {
+    if (
+      world_model()->point_checker.isFriendPenaltyArea(
+        world_model()->ball().pos, OUR_PENALTY_AREA_MARGIN)) {
       command->lookAtBall();
       command->addPlanningFactor("attacker", "WAIT_BALL_EXIT_FRIEND_PA");
       return Status::RUNNING;

@@ -139,6 +139,21 @@ def test_plan_acted_on_ignores_pass_finished_before_another_kick(tmp_path):
     assert log.plan_acted_on(10.0, 1.0) is None
 
 
+def test_plan_acted_on_prefers_kicked_pass_over_next_commit(tmp_path):
+    path = tmp_path / "log.jsonl"
+    _write(
+        path,
+        [
+            _plan(9.2, "COMMITTED", plan_id=1),
+            _plan(9.6, "KICKED", plan_id=1),
+            _plan(9.8, "COMPLETED", plan_id=1),
+            _plan(9.9, "COMMITTED", plan_id=2),
+        ],
+    )
+    log = PassPlanLog(str(path))
+    assert log.plan_acted_on(10.0, 1.0)["plan_id"] == 1
+
+
 def test_plan_acted_on_finds_plan_stable_longer_than_lookback(tmp_path):
     """記録は変化時だけなので、長く安定した計画は区間内に行がない。"""
     path = tmp_path / "log.jsonl"

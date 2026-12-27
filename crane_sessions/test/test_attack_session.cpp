@@ -271,6 +271,20 @@ TEST_F(AttackSessionTest, AbortsWhenBallLeavesKicker)
   EXPECT_EQ(getEndReason(), "BALL_ROLLED_AWAY");
 }
 
+// 自陣ペナルティエリアのボールは GK が扱うので、パスを確定して受け手を拘束しない
+TEST_F(AttackSessionTest, DoesNotPassFromOurPenaltyArea)
+{
+  commit();
+  const Point ball = wm->getOurGoalCenter() * 0.9;
+  setBall(ball, Vector2::Zero());
+  msg.robot_info_ours[0].pose.x = ball.x();
+  msg.robot_info_ours[0].pose.y = ball.y() + 0.11;
+  stepFor(0.2);
+  EXPECT_EQ(getEndReason(), "BALL_IN_OUR_PENALTY_AREA");
+  stepFor(0.2);
+  EXPECT_EQ(session->getPhase(), Phase::DECIDE);
+}
+
 TEST_F(AttackSessionTest, AbortsWhenPassIsBlocked)
 {
   const auto plan = commit();
@@ -408,6 +422,32 @@ TEST_F(AttackSessionTest, AcceptsKickObservedFromKicker)
   msg.game_analysis.ongoing_kick.push_back(own_kick);
   kick(plan);
   EXPECT_EQ(session->getPhase(), Phase::KICKED);
+}
+
+// 蹴った後に出し手が使えなくなっても、飛んでいるパスは受けに行く
+TEST_F(AttackSessionTest, KeepsPassWhenKickerIsLostAfterKick)
+{
+  const auto plan = commit();
+  aim(plan);
+  ASSERT_TRUE(isKicking(step().front()));
+  msg.robot_info_ours[0].available_vision = false;
+  msg.robot_info_ours[0].available_feedback = false;
+  setBall(getDirection(plan) * 0.2, getDirection(plan) * 2.5);
+  step();
+  EXPECT_EQ(session->getPhase(), Phase::KICKED);
+  step();
+  EXPECT_EQ(session->getPhase(), Phase::KICKED);
+}
+
+// 後ろから転がってくるボールは、受領点の方へ動いていても、まだ蹴っていない
+TEST_F(AttackSessionTest, IgnoresBallApproachingFromBehind)
+{
+  const auto plan = commit();
+  aim(plan);
+  ASSERT_TRUE(isKicking(step().front()));
+  setBall(getDirection(plan) * -0.4, getDirection(plan) * 1.0);
+  step();
+  EXPECT_NE(session->getPhase(), Phase::KICKED);
 }
 
 TEST_F(AttackSessionTest, IgnoresKickByOpponent)

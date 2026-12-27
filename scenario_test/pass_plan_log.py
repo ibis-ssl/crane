@@ -116,7 +116,9 @@ class PassPlanLog:
             )
 
         usable = [r for r in candidates if is_basis(r)]
-        return usable[-1] if usable else None
+        # 蹴ったパスが検出より先に終わり、次のパスが確定していることがある
+        kicked = [r for r in usable if r["state_name"] == "KICKED"]
+        return (kicked or usable or [None])[-1]
 
     def ball_peak_speed(self, start: float, end: float) -> float:
         """区間内で観測されたボール速度の最大値 [m/s]。無ければ NaN。

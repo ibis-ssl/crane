@@ -147,6 +147,9 @@ auto AttackSession::getBallLostReason() const -> std::string
   if (ball.isMoving(MOVING_BALL_SPEED) && distance > CARRY_DISTANCE) {
     return "BALL_ROLLED_AWAY";
   }
+  if (world_model->point_checker.isFriendPenaltyArea(ball.pos, skills::OUR_PENALTY_AREA_MARGIN)) {
+    return "BALL_IN_OUR_PENALTY_AREA";
+  }
   const auto friends = world_model->ours().robotsWhere().available().excludeGoalie().get();
   if (std::ranges::any_of(friends, [&](const auto & robot) {
         return robot->id != owner_id_ &&
@@ -282,8 +285,10 @@ auto AttackSession::isPassKicked() const -> bool
   }
   const auto & ball = world_model->ball();
   const Vector2 to_target = getReceivePoint(plan_) - ball.pos;
-  return ball.isMoving(MOVING_BALL_SPEED) &&
-         world_model->getOurRobot(owner_id_)->getDistance(ball.pos) > KICKED_BALL_DISTANCE &&
+  const Vector2 from_kicker = ball.pos - world_model->getOurRobot(plan_.kicker_id)->pose.pos;
+  // 後ろから転がってくるボールへもキック指令は出るので、離れていく向きも確かめる
+  return ball.isMoving(MOVING_BALL_SPEED) && from_kicker.norm() > KICKED_BALL_DISTANCE &&
+         ball.vel.dot(from_kicker) > 0.0 &&
          std::abs(getAngleDiff(getAngle(ball.vel), getAngle(to_target))) < KICK_DIRECTION_ERROR;
 }
 
@@ -308,17 +313,7 @@ void AttackSession::updateCommitted()
     finish(Plan::STATE_ABORTED, "NOT_INPLAY");
     return;
   }
-  if (!isAvailable(plan_.kicker_id) || !isAvailable(plan_.receiver_id)) {
-    finish(Plan::STATE_ABORTED, "ROBOT_UNAVAILABLE");
-    return;
-  }
-  // 確定した次の周期までに割り当て直されている（needsReallocation）。
-  // それでも 2 台そろわないなら、優先度の高い役割か固定の割り当てに取られている
-  if (!isAssigned(plan_.kicker_id) || !isAssigned(plan_.receiver_id)) {
-    finish(Plan::STATE_ABORTED, "NOT_ALLOCATED");
-    return;
-  }
-
+  // 蹴った後なら出し手が使えなくなってもパスは続くので、先に確かめる
   const Point receive_point = getReceivePoint(plan_);
   if (isPassKicked()) {
     phase_ = Phase::KICKED;
@@ -327,6 +322,16 @@ void AttackSession::updateCommitted()
     pass_direction_ = receive_point - world_model->ball().pos;
     // 出し手の役目は終わり。受け手が次の担当になる
     owner_id_ = plan_.receiver_id;
+    return;
+  }
+  if (!isAvailable(plan_.kicker_id) || !isAvailable(plan_.receiver_id)) {
+    finish(Plan::STATE_ABORTED, "ROBOT_UNAVAILABLE");
+    return;
+  }
+  // 確定した次の周期までに割り当て直されている（needsReallocation）。
+  // それでも 2 台そろわないなら、優先度の高い役割か固定の割り当てに取られている
+  if (!isAssigned(plan_.kicker_id) || !isAssigned(plan_.receiver_id)) {
+    finish(Plan::STATE_ABORTED, "NOT_ALLOCATED");
     return;
   }
 
