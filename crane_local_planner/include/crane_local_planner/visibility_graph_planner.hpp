@@ -79,7 +79,8 @@ private:
 
   /// ペナルティエリアの手前で止まれる速度を、速度上限の 1 つとして指令に登録する
   auto addPenaltyAreaApproachFactor(
-    crane_msgs::msg::RobotCommand & command, const Point & current) const -> void;
+    crane_msgs::msg::RobotCommand & command, const Point & current, double deceleration) const
+    -> void;
 
   /// 避けるべきペナルティエリア（余白を含む）。避けなくてよい状況では空
   [[nodiscard]] auto penaltyAreasToAvoid(const crane_msgs::msg::RobotCommand & command) const

@@ -324,7 +324,7 @@ auto VisibilityGraphPlanner::penaltyAreasToAvoid(
 }
 
 auto VisibilityGraphPlanner::addPenaltyAreaApproachFactor(
-  crane_msgs::msg::RobotCommand & command, const Point & current) const -> void
+  crane_msgs::msg::RobotCommand & command, const Point & current, double deceleration) const -> void
 {
   if (penalty_area_reaction_time_ <= 0.0) {
     return;
@@ -333,7 +333,7 @@ auto VisibilityGraphPlanner::addPenaltyAreaApproachFactor(
   double limit = max_velocity_;
   for (const auto & area : penaltyAreasToAvoid(command)) {
     limit = visibility_graph::boxApproachSpeedLimit(
-      current, velocity, area, planning_deceleration, penalty_area_reaction_time_, limit);
+      current, velocity, area, deceleration, penalty_area_reaction_time_, limit);
   }
   if (limit < max_velocity_) {
     addMaxVelocityFactor(command, "VisibilityGraphPlanner ペナルティエリアへの接近速度制限", limit);
@@ -472,11 +472,11 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
   // 接近の向きには、機体に実際に送るサブゴールの方向を使う
   addCrashAvoidanceFactor(
     result, current, subgoal - current, resolveMaxVelocityFactors(result, max_velocity_));
-  addPenaltyAreaApproachFactor(result, current);
-  const double max_velocity = resolveMaxVelocityFactors(result, max_velocity_);
   const double max_acceleration = resolveMaxAccelerationFactors(result, planning_acceleration);
   const double deceleration =
     visibility_graph::achievableDeceleration(planning_deceleration, max_acceleration);
+  addPenaltyAreaApproachFactor(result, current, deceleration);
+  const double max_velocity = resolveMaxVelocityFactors(result, max_velocity_);
 
   auto & output = result.position_target_mode.front();
   output.target_x = subgoal.x();
