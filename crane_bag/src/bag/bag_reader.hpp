@@ -49,10 +49,14 @@ struct BagData
   std::vector<TimestampedMsg<RobotCommands>> control_targets;
   std::vector<TimestampedMsg<RobotCommands>> robot_commands;
   std::vector<TimestampedMsg<GameAnalysis>> game_analyses;
+  std::vector<TimestampedMsg<PassPlan>> pass_plans;
   std::vector<TimestampedMsg<RobotSelectResults>> robot_select_results;
   std::vector<TimestampedMsg<LogMessage>> rosout;
   std::vector<TimestampedMsg<Referee>> referees;
   std::vector<TimestampedMsg<KickPredictionTraceData>> kick_prediction_traces;
+
+  /// パスの計画を /pass_plan に記録している bag か。読んだ範囲に計画が 1 件も無くても true になる
+  bool records_pass_plan() const { return info.topic_counts.count("/pass_plan") > 0; }
 
   /// 指定間隔でサンプリングしたポインタ列を返す
   template <typename MsgT>

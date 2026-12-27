@@ -39,9 +39,6 @@ enum class MetricId {
 
   // キック検出
   ONGOING_KICK,  ///< 進行中キック検出
-
-  // パス評価
-  PASS_TARGET,  ///< パスターゲット選定
 };
 
 /**

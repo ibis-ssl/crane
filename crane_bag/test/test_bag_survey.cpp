@@ -33,3 +33,17 @@ TEST(RunSurvey, WorldModelSectionShowsPlanarBallSpeed)
   EXPECT_NE(survey.find("  t=10.00: ball=(1.000,2.000) speed=3.11m/s\n"), std::string::npos)
     << survey;
 }
+
+TEST(RunSurvey, PassTargetIsShownOnlyWithoutPassPlan)
+{
+  cb::BagData data;
+  cb::TimestampedMsg<cb::GameAnalysis> f;
+  f.timestamp_ns = 5'000'000'000;
+  f.msg.recommended_attacker_id = 1;
+  f.msg.pass_target_id = 3;
+  data.game_analyses.push_back(f);
+  EXPECT_NE(cb::run_survey(data, 5.0).find("(score=0.00), pass_target=3\n"), std::string::npos);
+
+  data.info.topic_counts["/pass_plan"] = 0;
+  EXPECT_EQ(cb::run_survey(data, 5.0).find("pass_target"), std::string::npos);
+}

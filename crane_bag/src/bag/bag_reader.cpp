@@ -48,9 +48,9 @@ std::string schema_data_to_string(const mcap::Schema & schema)
 const std::unordered_set<std::string> & target_topics()
 {
   static const std::unordered_set<std::string> s = {
-    "/play_situation",       "/world_model",   "/control_targets",
-    "/robot_commands",       "/game_analysis", "/rosout",
-    "/robot_select_results", "/referee",       "/kick_prediction_traces",
+    "/play_situation",         "/world_model", "/control_targets",      "/robot_commands",
+    "/game_analysis",          "/rosout",      "/robot_select_results", "/referee",
+    "/kick_prediction_traces", "/pass_plan",
   };
   return s;
 }
@@ -242,6 +242,8 @@ BagData BagReader::read(const std::string & bag_path, const ReadOptions & opts)
         data.robot_commands.push_back({ts, extract_robot_commands(*flat)});
       } else if (topic == "/game_analysis") {
         data.game_analyses.push_back({ts, extract_game_analysis(*flat)});
+      } else if (topic == "/pass_plan") {
+        data.pass_plans.push_back({ts, extract_pass_plan(*flat)});
       } else if (topic == "/robot_select_results") {
         data.robot_select_results.push_back({ts, extract_robot_select_results(*flat)});
       } else if (topic == "/rosout") {
