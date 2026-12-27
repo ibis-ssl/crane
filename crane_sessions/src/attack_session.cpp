@@ -390,9 +390,7 @@ void AttackSession::finish(uint8_t state, const std::string & reason)
 
   // この後すぐに次のパスを確定しても結果が残るよう、ここで配信する
   plan_pub_->publish(plan_);
-  const auto plan_id = plan_.plan_id;
   plan_ = Plan();
-  plan_.plan_id = plan_id;
   plan_.kicker_id = -1;
   plan_.receiver_id = -1;
 }
