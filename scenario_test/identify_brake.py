@@ -47,6 +47,9 @@ class BrakeIdentifier(Node):
         self.x_limit = X_LIMIT
         self.y_limit = Y_LIMIT
         self.heading_abort_deg = HEADING_ABORT_DEG
+        self.freeze_sec = (
+            0.5  # 姿勢が変わらないまま、これ以上経ったら Vision の固まりとみなす
+        )
         self.dt = 1.0 / rate_hz
         self.accel_limit = accel_limit
         self.pub = self.create_publisher(RobotCommands, "/robot_commands", 10)
@@ -240,11 +243,12 @@ class BrakeIdentifier(Node):
                 return False
             if (
                 v > 0.3
-                and time.time() - getattr(self, "pose_change_t", time.time()) > 0.5
+                and time.time() - getattr(self, "pose_change_t", time.time())
+                > self.freeze_sec
             ):
                 # 動かしているのに姿勢が全く変わらない = Vision が固まっている。試験は無効
                 self.get_logger().warning(
-                    "Vision の姿勢が 0.5 s 以上固まっています。停止して回復を待ちます"
+                    f"Vision の姿勢が {self.freeze_sec} s 以上固まっています。停止して回復を待ちます"
                 )
                 for _ in range(30):
                     self.send(0.0, theta, stop=True)
@@ -319,6 +323,12 @@ def main() -> None:
         default=MOVE_LAG_SEC,
         help="位置合わせの移動で指令から実速度が追従するまでの遅れ [s]",
     )
+    ap.add_argument(
+        "--freeze-sec",
+        type=float,
+        default=0.5,
+        help="Vision の固まりとみなす時間 [s]。ノイズの無いシミュレータでは静止中に姿勢が変わらないので延ばす",
+    )
     ap.add_argument("--v0", type=float, default=1.5, help="ランプ前の巡航速度 [m/s]")
     ap.add_argument(
         "--a-up",
@@ -372,6 +382,7 @@ def main() -> None:
     node = BrakeIdentifier(args.robot_id, args.rate_hz, args.accel_limit)
     node.x_limit, node.y_limit = args.x_limit, args.y_limit
     node.heading_abort_deg = args.heading_abort_deg
+    node.freeze_sec = args.freeze_sec
     if not node.wait_pose():
         print(
             "自機がビジョン・feedback とも有効になりません。指令は送らずに終了します",
