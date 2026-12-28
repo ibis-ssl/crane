@@ -217,25 +217,43 @@ auto WorldModelWrapper::getBallPlacementTarget() const -> std::optional<Point>
   return std::nullopt;
 }
 
+namespace
+{
+// 味方が止まっていても、線に近いと、ボールより先に触れるとみなされてパスが中断する。
+// 要る距離はパスが長いほど広がり、2.2 m なら 0.4 m、2.4 m なら 0.6 m になる
+constexpr double PASS_CLEARANCE = 0.6;
+// 移動中は、これだけ余計に近づくことを許す。線のすぐそばからは、どちら側へも出られる
+constexpr double PASS_MOVING_TOLERANCE = 0.1;
+}  // namespace
+
 auto WorldModelWrapper::isClearOfPass(const Point & from, const Point & to) const -> bool
 {
-  // 味方が止まっていても、線に近いと、ボールより先に触れるとみなされてパスが中断する。
-  // 要る距離はパスが長いほど広がり、2.2 m なら 0.4 m、2.4 m なら 0.6 m になる
-  constexpr double CLEARANCE = 0.6;
-  // 線の上にいるロボットは、どちら側へ出てもよい
-  constexpr double ON_LINE_DISTANCE = 0.1;
   if (!pass_line) {
     return true;
   }
-  if (getClosestPointAndDistance(to, *pass_line).distance < CLEARANCE) {
+  if (getClosestPointAndDistance(to, *pass_line).distance < PASS_CLEARANCE) {
     return false;
   }
-  // 出し手の後ろと受け手のすぐ先も、横切らせない
-  const Vector2 direction = (pass_line->second - pass_line->first).normalized();
-  const Segment extended{
-    pass_line->first - direction * CLEARANCE, pass_line->second + direction * CLEARANCE};
-  return getClosestPointAndDistance(from, extended).distance < ON_LINE_DISTANCE ||
-         getIntersections(Segment{from, to}, extended).empty();
+  // すでに範囲の中にいるなら、今より線に近づかずに出ていく動きだけを許す
+  const double limit =
+    std::min(PASS_CLEARANCE, getClosestPointAndDistance(from, *pass_line).distance);
+  return bg::distance(Segment{from, to}, *pass_line) >= limit - PASS_MOVING_TOLERANCE;
+}
+
+auto WorldModelWrapper::getWaitPointOffPass(const Point & from) const -> Point
+{
+  if (!pass_line) {
+    return from;
+  }
+  const auto closest = getClosestPointAndDistance(from, *pass_line);
+  if (closest.distance >= PASS_CLEARANCE) {
+    return from;
+  }
+  const Vector2 line = pass_line->second - pass_line->first;
+  const Vector2 away =
+    closest.distance > 1e-6 ? Vector2(from - closest.closest_point) : Vector2(-line.y(), line.x());
+  // 線が少し動いても、また邪魔にならない余裕を足す
+  return closest.closest_point + away.normalized() * (PASS_CLEARANCE + PASS_MOVING_TOLERANCE);
 }
 
 auto WorldModelWrapper::getBallPlacementArea(const double offset) const -> std::optional<Capsule>

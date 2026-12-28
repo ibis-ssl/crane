@@ -114,7 +114,7 @@ void SubAttacker::moveToBestPosition()
                      }) |
                      ranges::to<std::vector>();
   visualizer->drawDebugLabel(robot()->pose.pos, "ベストポジションへ移動");
-  Point best_position = robot()->pose.pos;
+  Point best_position = world_model()->getWaitPointOffPass(robot()->pose.pos);
   double best_score = 0.0;
   for (const auto & dpps_point : dpps_points) {
     double score = getPointScore(dpps_point, world_model()->ball().pos, world_model());

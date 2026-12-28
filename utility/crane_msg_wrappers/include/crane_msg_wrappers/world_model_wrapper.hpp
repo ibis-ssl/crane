@@ -241,6 +241,9 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
   /// @brief from から to へ動いて止まっても、確定したパスを邪魔しないか
   [[nodiscard]] auto isClearOfPass(const Point & from, const Point & to) const -> bool;
 
+  /// @brief ほかに行く点がないとき、確定したパスを邪魔せずに待てる点。邪魔していなければ from
+  [[nodiscard]] auto getWaitPointOffPass(const Point & from) const -> Point;
+
   // rule 8.4.3
   [[nodiscard]] auto getBallPlacementArea(double offset = 0.) const -> std::optional<Capsule>;
 

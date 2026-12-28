@@ -117,6 +117,25 @@ TEST_F(SubAttackerTest, DoesNotRedirectCommittedPass)
   const auto command = run(ball, Vector2(-3.0 * side, 0.0));
   EXPECT_FALSE(command.local_planner_config.disable_ball_avoidance);
 }
+
+// 飛んでいるパスの線の上にいたら、軌道から離れる動きの途中で止まらず、線の外まで出る
+TEST_F(SubAttackerTest, LeavesPassLineCompletely)
+{
+  const double side = wm->getAttackGoalCenter().x() > 0.0 ? 1.0 : -1.0;
+  auto & robot = msg.robot_info_ours.front().pose;
+  robot.y = 0.1;
+  const Point receive_point(2.0 * side, 0.0);
+  for (double x = -1.5; x < 1.5; x += 0.02) {
+    const Point ball(x * side, 0.0);
+    wm->pass_line = Segment{ball, receive_point};
+    const auto target = run(ball, Vector2(2.0 * side, 0.0)).position_target_mode.front();
+    const Vector2 move(target.target_x - robot.x, target.target_y - robot.y);
+    const Vector2 step = move.normalized() * std::min(0.015, move.norm());  // 1.5 m/s
+    robot.x += step.x();
+    robot.y += step.y();
+  }
+  EXPECT_GE(getClosestPointAndDistance(Point(robot.x, robot.y), *wm->pass_line).distance, 0.59);
+}
 }  // namespace crane
 
 auto main(int argc, char ** argv) -> int
