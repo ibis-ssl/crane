@@ -198,6 +198,11 @@ jobs:
       - name: Prepare SSL log recorder
         run: bash scripts/scenario_test/prepare_recorder.sh "$RUNNER_TEMP/ssl-log-recorder"
 
+      # host network で固定のポートを使う。OS がほかの通信へ自動で割り当てると、起動できなかったり、
+      # 1 台分の帰還だけを受け取れないまま進んだりする
+      - name: Reserve fixed ports
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=50100-51999
+
       - name: Start Docker Compose services
         run: |
           for i in 1 2 3; do
