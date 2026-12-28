@@ -27,7 +27,7 @@ on:
       opponent:
         description: '対戦相手（docker/match/opponents/ のディレクトリ名）'
         type: choice
-        options: [tigers, crane]
+        options: [tigers, crane, erforce]
         default: tigers
       opponent_ref:
         description: '相手が crane のとき、相手にするブランチ・タグ・コミット。省略時は develop'

@@ -1,0 +1,18 @@
+# ER-Force の GLaDOS。docker/match/docker-compose.yaml に重ねて使う（README の「対戦相手を足す」）。
+# イメージは https://github.com/ibis-ssl/framework/tree/erforce-ai で作る。
+services:
+  ssl-game-controller:
+    environment:
+      # GLaDOS は、チーム名がこの表記のときだけ Game Controller にチームとして接続する
+      OPPONENT_NAME: ER-Force
+
+  erforce-blue:
+    image: ghcr.io/ibis-ssl/framework-erforce-ai:${ERFORCE_AI_TAG:-3649d43}
+    container_name: match_erforce_blue
+    network_mode: host
+    command:
+      - --vision-port
+      - "10020"
+      - --referee-port
+      - "11003"
+    restart: "no"
