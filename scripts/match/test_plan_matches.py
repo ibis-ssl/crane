@@ -52,6 +52,8 @@ def test_builds_once_for_many_matches():
         ("CM4_SIM_TAG", "a b"),
         ("CRANE_LAUNCH_ARGS", "planner=x"),
         ("CRANE_LAUNCH_ARGS", "sim:=false"),
+        ("CRANE_LAUNCH_ARGS", "max_vel:=3 sim_port_offset:=1000"),
+        ("BASELINE_OVERRIDES", "crane_launch_args=team:=ibis-blue"),
         ("BASELINE_OVERRIDES", "typo=1"),
         ("BASELINE_OVERRIDES", "opponent=tigers"),
         ("BASELINE_OVERRIDES", "robot_model"),

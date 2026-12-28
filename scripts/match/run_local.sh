@@ -38,6 +38,11 @@ CRANE_TAG="${CRANE_TAG:-latest}"
 echo "使用するcraneイメージ: ghcr.io/ibis-ssl/crane:${CRANE_TAG}"
 echo ""
 
+if [[ $OPPONENT == crane ]]; then
+    # 青の crane のポートをずらせない版だと、黄の指令と帰還に混ざる
+    "${SCRIPT_DIR}/check_launch_args.sh" "${OPPONENT_CRANE_TAG:-scenario-develop}" sim_port_offset
+fi
+
 cd "${COMPOSE_DIR}"
 export CRANE_TAG
 

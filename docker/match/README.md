@@ -53,8 +53,9 @@ gh workflow run match.yaml --ref <ブランチ> -f opponent=crane -f matches=10
 gh workflow run match.yaml --ref <ブランチ> -f opponent=crane -f opponent_ref=<ブランチ> -f matches=10
 ```
 
-- `crane_launch_args` は黄だけに効きます。`robot_model`・`cm4_sim_args`・`cm4_sim_tag` は両チームに効きます。
+- `crane_launch_args` は黄だけに効きます。`robot_model`・`cm4_sim_args`・`cm4_sim_tag` は両チームに効きます。後の 3 つを `baseline_overrides` で変えると、相手の機体の動きも変わるので、得失点差を crane の強さの差として読まないでください。
 - 青にできるのは、`crane.launch.xml` に `sim_port_offset` がある版だけです。ない版を選ぶと、試合の前に失敗します。
+- 最初のキックオフは、いつも黄です。
 - rosbag は黄の分だけ残ります。青の動きは SSL ログで確認してください。
 
 ### 別々に起動した結果をまとめる

@@ -23,6 +23,8 @@ DEFAULT_OPPONENT = "tigers"
 # crane 同士の対戦で、相手にする版の既定
 DEFAULT_OPPONENT_REF = "develop"
 MATCH_TAG_PREFIX = "match-"
+# 対戦環境が決める起動引数。変えると、相手のチームやポートと混ざる
+RESERVED_LAUNCH_ARGS = ("sim", "sim_port_offset", "team")
 ROBOT_MODELS = ("orion", "orion8", "legacy")
 # compose に渡す設定。空なら compose の既定値になる
 SETTINGS = (
@@ -112,8 +114,8 @@ def make_condition(
             raise PlanError(
                 f"crane_launch_args は「名前:=値」を空白で区切ってください: {arg!r}"
             )
-        if arg.startswith("sim:="):
-            raise PlanError("crane_launch_args で sim は変えられません")
+        if (key_name := arg.partition(":=")[0]) in RESERVED_LAUNCH_ARGS:
+            raise PlanError(f"crane_launch_args で {key_name} は変えられません")
     return {
         "key": key,
         "name": name,
