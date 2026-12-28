@@ -217,6 +217,27 @@ auto WorldModelWrapper::getBallPlacementTarget() const -> std::optional<Point>
   return std::nullopt;
 }
 
+auto WorldModelWrapper::isClearOfPass(const Point & from, const Point & to) const -> bool
+{
+  // 味方が止まっていても、線に近いと、ボールより先に触れるとみなされてパスが中断する。
+  // 要る距離はパスが長いほど広がり、2.2 m なら 0.4 m、2.4 m なら 0.6 m になる
+  constexpr double CLEARANCE = 0.6;
+  // 線の上にいるロボットは、どちら側へ出てもよい
+  constexpr double ON_LINE_DISTANCE = 0.1;
+  if (!pass_line) {
+    return true;
+  }
+  if (getClosestPointAndDistance(to, *pass_line).distance < CLEARANCE) {
+    return false;
+  }
+  // 出し手の後ろと受け手のすぐ先も、横切らせない
+  const Vector2 direction = (pass_line->second - pass_line->first).normalized();
+  const Segment extended{
+    pass_line->first - direction * CLEARANCE, pass_line->second + direction * CLEARANCE};
+  return getClosestPointAndDistance(from, extended).distance < ON_LINE_DISTANCE ||
+         getIntersections(Segment{from, to}, extended).empty();
+}
+
 auto WorldModelWrapper::getBallPlacementArea(const double offset) const -> std::optional<Capsule>
 {
   if (auto target = getBallPlacementTarget()) {

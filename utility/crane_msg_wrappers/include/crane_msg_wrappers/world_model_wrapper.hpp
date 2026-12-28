@@ -234,6 +234,13 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
 
   [[nodiscard]] auto getBallPlacementTarget() const -> std::optional<Point>;
 
+  /// 確定したパスの、ボールから受領点までの線。攻撃セッションが決め、同じプロセスのほかの
+  /// 役割が避けるために使う。パスを確定していない間は空
+  std::optional<Segment> pass_line;
+
+  /// @brief from から to へ動いて止まっても、確定したパスを邪魔しないか
+  [[nodiscard]] auto isClearOfPass(const Point & from, const Point & to) const -> bool;
+
   // rule 8.4.3
   [[nodiscard]] auto getBallPlacementArea(double offset = 0.) const -> std::optional<Capsule>;
 

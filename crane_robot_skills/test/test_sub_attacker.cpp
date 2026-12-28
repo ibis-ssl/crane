@@ -88,6 +88,35 @@ TEST_F(SubAttackerTest, WaitsWhenBallIsStopped)
   EXPECT_FALSE(command.local_planner_config.disable_ball_avoidance);
   EXPECT_FLOAT_EQ(command.local_planner_config.target_kick_ball_speed, 6.0f);
 }
+
+// 確定したパスの線に近い点へは行かず、線も横切らない
+TEST_F(SubAttackerTest, StaysClearOfCommittedPass)
+{
+  const auto get_target = [&]() {
+    const auto target = run(Point(0.0, 0.0), Vector2::Zero()).position_target_mode.front();
+    return Point(target.target_x, target.target_y);
+  };
+  const Point robot(1.0, 1.0);
+  msg.robot_info_ours.front().pose.x = robot.x();
+  msg.robot_info_ours.front().pose.y = robot.y();
+  // パスがなければ選ぶ点を、線が通るようにする
+  const Point preferred = get_target();
+  wm->pass_line = Segment{Point(0.0, 0.0), preferred};
+  const Point target = get_target();
+  EXPECT_GT((target - preferred).norm(), 0.5);
+  EXPECT_GT((target - robot).norm(), 0.1);
+  EXPECT_TRUE(wm->isClearOfPass(robot, target));
+}
+
+// 受け手へ向かうパスを、横から蹴り返さない
+TEST_F(SubAttackerTest, DoesNotRedirectCommittedPass)
+{
+  const double side = wm->getAttackGoalCenter().x() > 0.0 ? 1.0 : -1.0;
+  const Point ball(3.0 * side, 0.4);
+  wm->pass_line = Segment{ball, Point(-1.0 * side, 0.4)};
+  const auto command = run(ball, Vector2(-3.0 * side, 0.0));
+  EXPECT_FALSE(command.local_planner_config.disable_ball_avoidance);
+}
 }  // namespace crane
 
 auto main(int argc, char ** argv) -> int

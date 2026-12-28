@@ -164,8 +164,10 @@ auto ForwardSession::calculatePositionCommand(const std::vector<RobotIdentifier>
   std::vector<std::vector<double>> raw_scores(n_robots, std::vector<double>(n_cands));
   for (size_t ri = 0; ri < n_robots; ++ri) {
     for (size_t ci = 0; ci < n_cands; ++ci) {
-      raw_scores[ri][ci] =
-        scorePoint(candidates[ci], forward_positions[ri], forward_positions, available_enemies);
+      if (world_model->isClearOfPass(forward_positions[ri], candidates[ci])) {
+        raw_scores[ri][ci] =
+          scorePoint(candidates[ci], forward_positions[ri], forward_positions, available_enemies);
+      }
     }
   }
 
@@ -238,13 +240,22 @@ auto ForwardSession::calculatePositionCommand(const std::vector<RobotIdentifier>
       continue;
     }
 
-    const size_t ci = top_indices[ki];
-    const Point & target = candidates[ci];
+    size_t ci = top_indices[ki];
+    if (!world_model->isClearOfPass(forward_positions[i], candidates[ci])) {
+      // 上位の候補がどれもパスの線の向こう側だった。自分の側で最もよい点へ行く
+      ci = std::ranges::max_element(raw_scores[i]) - raw_scores[i].begin();
+    }
+    // 自分の側に候補がなければ、線を横切るよりその場に残る
+    const Point target = world_model->isClearOfPass(forward_positions[i], candidates[ci])
+                           ? candidates[ci]
+                           : forward_positions[i];
 
     // ヒステリシス: 生スコアで15%以上改善しない限り目標を切り替えない
     bool should_update = true;
     auto last_it = last_targets_.find(robot_id);
-    if (last_it != last_targets_.end()) {
+    if (
+      last_it != last_targets_.end() &&
+      world_model->isClearOfPass(forward_positions[i], last_it->second)) {
       auto score_it = last_scores_.find(robot_id);
       const double old_raw_score = (score_it != last_scores_.end()) ? score_it->second : 0.0;
       constexpr double MIN_IMPROVEMENT = 0.15;

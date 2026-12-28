@@ -158,6 +158,12 @@ auto AttackSession::calculatePositionCommand(const std::vector<RobotIdentifier> 
     }
   }
 
+  if (phase_ == Phase::DECIDE) {
+    world_model->pass_line.reset();
+  } else {
+    world_model->pass_line = Segment{world_model->ball().pos, getReceivePoint(plan_)};
+  }
+
   std::vector<crane_msgs::msg::RobotCommand> commands;
   for (const auto & robot : robots) {
     if (phase_ != Phase::KICKED && robot.id == owner_id_) {
@@ -698,6 +704,7 @@ void AttackSession::onDeactivated(const crane_msgs::msg::PlaySituation & play_si
 {
   if (phase_ != Phase::DECIDE) {
     finish(Plan::STATE_ABORTED, "DEACTIVATED");
+    world_model->pass_line.reset();
   }
   if (isTakingFreeKick()) {
     // 蹴った直後に止められても、蹴れたことは記録に残す
