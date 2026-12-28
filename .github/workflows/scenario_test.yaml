@@ -173,7 +173,7 @@ jobs:
           sudo apt install -y protobuf-compiler
           # 本家は更新が止まっているため ibis-ssl のフォークを使う。commit SHA 固定の理由は
           # scripts/scenario_test/setup_env.sh のコメントを参照。
-          pip install -v git+https://github.com/ibis-ssl/robocup_scenario_test@941afdb7da384d7ef5901ca2ab814dd7689f5ba2
+          pip install -v git+https://github.com/ibis-ssl/robocup_scenario_test@7927085e78e646fd79e0fd6f8ac6882d6d35b444
           pip install pytest
 
       - name: Download fork image
