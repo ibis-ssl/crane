@@ -47,6 +47,7 @@ def test_builds_once_for_many_matches():
         ("CRANE_IMAGE_TAG", "x\ny=1"),
         ("OPPONENT", "unknown"),
         ("OPPONENT", "../opponents/tigers"),
+        ("OPPONENT_REF", "develop"),  # 相手が crane のときだけ使える
         ("ROBOT_MODEL", "orion9"),
         ("CM4_SIM_TAG", "a b"),
         ("CRANE_LAUNCH_ARGS", "planner=x"),
@@ -90,6 +91,25 @@ def test_both_conditions_play_same_opponent(tmp_path, monkeypatch):
     for value, expected in (("", "tigers"), ("other", "other")):
         plan = make_plan({**env, "OPPONENT": value})
         assert [c["opponent"] for c in conditions_of(plan)] == [expected] * 2
+
+
+@pytest.mark.parametrize(
+    ("ref", "sha"), [("", "d" * 40), ("feat/x", "e" * 40), ("same", "a" * 40)]
+)
+def test_opponent_crane_is_built_and_shared_by_both_conditions(ref, sha):
+    refs = {"develop": "d" * 40, "feat/x": "e" * 40, "same": "a" * 40, "old": "b" * 40}
+    env = {**BASE, "OPPONENT": "crane", "OPPONENT_REF": ref, "BASELINE_REF": "old"}
+    plan = make_plan(env, resolve=refs.__getitem__)
+    assert plan["builds"] == sorted({"a" * 40, "b" * 40, sha})
+    assert [c["opponent_crane_tag"] for c in conditions_of(plan)] == [
+        f"match-{sha}"
+    ] * 2
+
+
+def test_other_opponents_have_no_crane_tag():
+    """キーを足すと、以前の結果と別の条件になってしまう."""
+    (condition,) = conditions_of(make_plan(BASE))
+    assert "opponent_crane_tag" not in condition
 
 
 def test_overrides_only_change_listed_settings():

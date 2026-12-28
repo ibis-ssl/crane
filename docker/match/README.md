@@ -7,7 +7,7 @@ Docker Composeと利用可能なCraneイメージが必要。リポジトリル�
 CRANE_TAG=<利用可能なタグ> ./scripts/match/run_local.sh
 ```
 
-相手は環境変数 `OPPONENT` で選ぶ。値は [opponents/](opponents/) のディレクトリ名で、省略時は `tigers`（TIGERs Mannheim の Sumatra）。
+相手は環境変数 `OPPONENT` で選ぶ。値は [opponents/](opponents/) のディレクトリ名で、省略時は `tigers`（TIGERs Mannheim の Sumatra）。`crane` のときは、相手のイメージを `OPPONENT_CRANE_TAG` で選ぶ。省略時は `scenario-develop` で、手元に古いものがあればそれを使うので、先に `docker pull` する。
 
 このスクリプトは開始時に既存コンテナ・ボリュームを停止・削除し、`docker/match/results/` を消去する。前回の結果が必要なら先に退避する。
 
@@ -42,6 +42,21 @@ gh workflow run match.yaml --ref develop -f matches=10 \
 - **比べられるのは、crane のイメージと、入力で指定した設定だけです。** compose と試合コントローラは、両方とも起動したブランチのものを使います。ブランチで compose を変えても、その効果は差に出ません。
 - `crane_launch_args` と `cm4_sim_args` の値に、空白は使えません。存在しない引数を書くと、試合の前に失敗します。
 
+### crane 同士で戦わせる
+
+起動したブランチの crane（黄）を、別の版の crane（青）と戦わせます。`opponent_ref` を省略すると、相手は develop です。
+
+```bash
+# develop と戦う
+gh workflow run match.yaml --ref <ブランチ> -f opponent=crane -f matches=10
+# 同じ版どうしで戦う
+gh workflow run match.yaml --ref <ブランチ> -f opponent=crane -f opponent_ref=<ブランチ> -f matches=10
+```
+
+- `crane_launch_args` は黄だけに効きます。`robot_model`・`cm4_sim_args`・`cm4_sim_tag` は両チームに効きます。
+- 青にできるのは、`crane.launch.xml` に `sim_port_offset` がある版だけです。ない版を選ぶと、試合の前に失敗します。
+- rosbag は黄の分だけ残ります。青の動きは SSL ログで確認してください。
+
 ### 別々に起動した結果をまとめる
 
 別々に起動した結果は、手元でまとめて集計できます。イメージ・相手・設定・試合時間・対戦環境（compose と試合コントローラ）が同じ試合は、1 つの条件として扱います。
@@ -60,8 +75,6 @@ gh run download <run-id> -p 'match-result-*' -D results/<run-id>
 - `ssl-game-controller` の環境変数 `OPPONENT_NAME` に、Game Controller に登録するチーム名を書きます。結果の表示にもこの名前を使います。`/`・`&`・`\`・`"` は使えません。
 - 相対パスの基準は、相手のディレクトリではなく `docker/match/` です。
 - 共通のサービスの設定を変えたいときは、同じサービス名で上書きします。
-
-crane 同士の対戦には、まだ対応していません。`simulator-cli` が受ける ibis 指令は 1 チーム分だけです。cm4-sim と crane のポート、`ROS_DOMAIN_ID` もチームごとに分ける必要があります。
 
 ## ネットワークと結果
 

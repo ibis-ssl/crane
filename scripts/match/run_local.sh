@@ -5,6 +5,7 @@
 # 使用方法:
 #   [OPPONENT=tigers] ./scripts/match/run_local.sh
 #   OPPONENT は docker/match/opponents/ のディレクトリ名
+#   OPPONENT=crane のとき、相手のイメージのタグは OPPONENT_CRANE_TAG（省略時は scenario-develop）
 #
 # 注意:
 #   - 各サービスはnetwork_mode: hostで動作し、SSL Vision/Refereeマルチキャストを

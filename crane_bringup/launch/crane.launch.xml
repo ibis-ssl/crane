@@ -61,6 +61,7 @@ limitations under the License.
   <!-- ============================================================ -->
   <!-- ネットワークポート/アドレス自動設定（sim引数に基づく） -->
   <!-- ============================================================ -->
+  <arg name="sim_port_offset" default="0" description="同じホストで crane を 2 つ動かすとき、2 つ目のポートをまとめてずらす量（sim:=true 専用）。cm4_sim とシミュレータのポートも同じだけずらす。ROS_DOMAIN_ID も分けること"/>
   <!-- sim=true の場合（ローカルシミュレーション） -->
   <!-- 全機体の指令を機体別ポート 12400+ID へ送る -->
   <let name="ibis_unicast_to_robot_ip" value="false" if="$(var sim)"/>
@@ -68,7 +69,7 @@ limitations under the License.
   <let name="referee_port" value="11003" if="$(var sim)"/>
   <!-- feedback は CM4 への購読 + unicast。sim は cm4_sim が同一ホストで 50100+ID を bind するため
        crane の受信ポートを 50900+ID にずらし、購読は 127.0.0.1:(12360+ID) へ送る -->
-  <let name="feedback_port_base" value="50900" if="$(var sim)"/>
+  <let name="feedback_port_base" value="$(eval '50900 + $(var sim_port_offset)')" if="$(var sim)"/>
   <let name="feedback_subscribe_host" value="127.0.0.1" if="$(var sim)"/>
   <let name="feedback_subscribe_port_stride" value="1" if="$(var sim)"/>
 
@@ -97,7 +98,7 @@ limitations under the License.
   <let name="ibis_target_address" value="127.0.0.1"/>
   <let name="ibis_target_port" value="12345"/>
   <!-- cm4_sim の機体別受信ポートの基準（機体 N は 12400 + N） -->
-  <let name="ibis_sim_port_base" value="12400"/>
+  <let name="ibis_sim_port_base" value="$(eval '12400 + $(var sim_port_offset)')"/>
 
   <!-- 使用ポート情報の表示 -->
   <log message="[crane.launch.xml] sim=$(var sim), team=$(var team), initial_color=$(var team_color) | Ports: Vision=$(var vision_port), Referee=$(var referee_port), Tracker=$(var tracker_port), tracker_source=$(var tracker_source)"/>
@@ -212,6 +213,7 @@ limitations under the License.
     <param name="target_address" value="$(var ibis_target_address)"/>
     <param name="target_port" value="$(var ibis_target_port)"/>
     <param name="sim_port_base" value="$(var ibis_sim_port_base)"/>
+    <param name="position_control.config_port" value="$(eval '12350 + $(var sim_port_offset)')"/>
     <param name="latency_ms" value="$(var sender_latency_ms)"/>
     <param name="kick_power_limit_straight" value="$(var sender_kick_power_limit_straight)"/>
     <param name="kick_power_limit_chip" value="1.0"/>
@@ -258,12 +260,16 @@ limitations under the License.
   <node pkg="crane_robot_receiver" exec="robot_receiver_node" output="screen" respawn="true">
     <param name="max_robot_id" value="11"/>
     <param name="port_base" value="$(var feedback_port_base)"/>
+    <param name="subscribe_port" value="$(eval '12360 + $(var sim_port_offset)')"/>
+    <param name="cm4_diagnostics_port_base" value="$(eval '50300 + $(var sim_port_offset)')"/>
     <param name="subscribe_host" value="$(var feedback_subscribe_host)"/>
     <param name="subscribe_port_stride" value="$(var feedback_subscribe_port_stride)"/>
   </node>
 
   <!-- Webデバッガー（ブラウザ http://localhost:8090 でアクセス可能） -->
-  <node pkg="crane_web_debugger" exec="crane_websocket_server" output="screen"/>
+  <node pkg="crane_web_debugger" exec="crane_websocket_server" output="screen">
+    <param name="websocket_port" value="$(eval '8091 + $(var sim_port_offset)')"/>
+  </node>
 
   <!-- 可視化情報の集約 -->
   <node pkg="crane_visualization_interfaces" exec="visualization_aggregator_node" output="screen"/>
@@ -347,5 +353,7 @@ limitations under the License.
   </group>
 
   <!-- Foxglove Bridge（可視化ツール連携） -->
-  <include file="$(find-pkg-share crane_bringup)/launch/foxglove_bridge.launch.xml"/>
+  <include file="$(find-pkg-share crane_bringup)/launch/foxglove_bridge.launch.xml">
+    <arg name="port" value="$(eval '8765 + $(var sim_port_offset)')"/>
+  </include>
 </launch>
