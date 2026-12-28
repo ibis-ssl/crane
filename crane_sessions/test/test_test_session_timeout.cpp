@@ -163,6 +163,24 @@ TEST_F(TestSessionTimeoutTest, ExplicitRestartDropsOnlyStopReason)
   }
 }
 
+TEST_F(TestSessionTimeoutTest, TimeWithoutRobotDoesNotCountAsArrivalHold)
+{
+  std::ofstream(path) << "defaults: {arrival_hold_sec: 0.05, arrival_radius: 0.15}\n"
+                         "scenarios:\n  trial:\n    waypoints:\n      - {position: [0.58, 0]}\n";
+  session = std::make_unique<TestSession>(world, *node);
+  world->getOurRobot(8)->pose.pos = Point(0.5, 0.0);
+  const auto arrived = [this] {
+    const auto cmds = tick();
+    return cmds.size() == 1u && hasFactor(cmds.front(), "CommandAction", "STOP_HERE");
+  };
+  ASSERT_FALSE(arrived());
+  EXPECT_TRUE(session->calculatePositionCommand({}).second.empty());
+  std::this_thread::sleep_for(std::chrono::milliseconds(80));
+  EXPECT_FALSE(arrived());
+  std::this_thread::sleep_for(std::chrono::milliseconds(80));
+  EXPECT_TRUE(arrived());
+}
+
 TEST_F(TestSessionTimeoutTest, DefaultTimeoutStillSkipsToNextBenchmarkTarget)
 {
   start(false);

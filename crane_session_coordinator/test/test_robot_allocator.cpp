@@ -6,10 +6,13 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <crane_session_coordinator/robot_allocator.hpp>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <thread>
 
 namespace crane
 {
@@ -80,6 +83,108 @@ TEST_F(RobotAllocatorHysteresis, SwitchesRobotWhenSuitabilityGapExceedsBonus)
   ASSERT_EQ(allocateWaiter({2, 5}), std::vector<uint8_t>({2}));
   // 適性差 2 は継続ボーナスを上回るので 0 へ切り替わる。
   EXPECT_EQ(allocateWaiter({0, 2}), std::vector<uint8_t>({0}));
+}
+
+// 1 台で試験中に、その機体が一瞬見えなくなって戻る状況
+class TestSessionRobotLoss : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    const auto dir = std::filesystem::path(::testing::TempDir());
+    const auto scenario_path = dir / "robot_loss_test_planner.yaml";
+    std::ofstream(scenario_path) << "robot_id: 0\n"
+                                    "defaults: {waypoint_timeout_sec: 0.005, "
+                                    "abort_on_waypoint_timeout: true}\n"
+                                    "scenarios:\n"
+                                    "  trial:\n"
+                                    "    waypoints:\n"
+                                    "      - {position: [1.0, 0.0]}\n";
+    ASSERT_EQ(::setenv("CRANE_TEST_PLANNER_CONFIG", scenario_path.c_str(), 1), 0);
+    const auto config_path = dir / "robot_loss_session_config.yaml";
+    std::ofstream(config_path) << "situations:\n"
+                                  "  TEST:\n"
+                                  "    description: test\n"
+                                  "    sessions:\n"
+                                  "      - name: test\n"
+                                  "        max_robots: 1\n"
+                                  "      - name: waiter\n"
+                                  "        max_robots: 20\n"
+                                  "  WAIT:\n"
+                                  "    description: waiter only\n"
+                                  "    sessions:\n"
+                                  "      - name: waiter\n"
+                                  "        max_robots: 20\n";
+    node = std::make_shared<rclcpp::Node>("test_robot_loss");
+    wm = std::make_shared<WorldModelWrapper>(*node, false);
+    wm->getOurRobot(0)->pose.pos = Point(0.0, 0.0);
+    registry = std::make_shared<SessionRegistry>();
+    allocator = std::make_unique<RobotAllocator>(
+      std::make_shared<ConfigurationManager>(config_path), registry, node->get_logger());
+  }
+
+  void TearDown() override { ::unsetenv("CRANE_TEST_PLANNER_CONFIG"); }
+
+  void allocate(const std::string & situation, std::vector<uint8_t> robots)
+  {
+    allocator->allocate(situation, std::move(robots), wm, *node, play_situation);
+  }
+
+  // 機体 0 の目標の x。シナリオの走行中は 1、停止中は現在位置の 0
+  auto targetX() -> double
+  {
+    for (const auto & session : registry->getAllPlanners()) {
+      for (const auto & command : session->getPositionCommands().robot_commands) {
+        if (session->name == "test" && !command.position_target_mode.empty()) {
+          return command.position_target_mode.front().target_x;
+        }
+      }
+    }
+    ADD_FAILURE() << "test セッションの指令がありません";
+    return -1.0;
+  }
+
+  void abortByTimeout()
+  {
+    allocate("TEST", {0});
+    ASSERT_NEAR(targetX(), 1.0, 1e-6);
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    ASSERT_NEAR(targetX(), 0.0, 1e-6);
+  }
+
+  rclcpp::Node::SharedPtr node;
+  WorldModelWrapper::SharedPtr wm;
+  std::shared_ptr<SessionRegistry> registry;
+  crane_msgs::msg::PlaySituation play_situation;
+  std::unique_ptr<RobotAllocator> allocator;
+};
+
+TEST_F(TestSessionRobotLoss, AbortedScenarioStaysStoppedAfterRobotReturns)
+{
+  abortByTimeout();
+
+  // 見えない間も割当は繰り返し呼ばれる。機体への指令は出さない。
+  for (int i = 0; i < 3; ++i) {
+    allocate("TEST", {});
+    EXPECT_TRUE(allocator->getAssignedRobotIds().empty());
+    EXPECT_FALSE(allocator->detectRobotChange({}));
+    for (const auto & session : registry->getAllPlanners()) {
+      EXPECT_TRUE(session->getPositionCommands().robot_commands.empty());
+    }
+  }
+
+  EXPECT_TRUE(allocator->detectRobotChange({0}));
+  allocate("TEST", {0});
+  EXPECT_NEAR(targetX(), 0.0, 1e-6);
+}
+
+TEST_F(TestSessionRobotLoss, LeavingTestSituationStillDiscardsState)
+{
+  abortByTimeout();
+  allocate("WAIT", {});
+  EXPECT_TRUE(registry->getAllPlanners().empty());
+  allocate("TEST", {0});
+  EXPECT_NEAR(targetX(), 1.0, 1e-6);
 }
 }  // namespace crane
 

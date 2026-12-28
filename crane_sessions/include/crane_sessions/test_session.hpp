@@ -168,6 +168,10 @@ public:
     };
   }
 
+  // 1 台で試験中に機体が一瞬見えなくなると割当が 0 台になる。作り直されると、中断・完了や
+  // 選択中のシナリオを忘れ、機体が戻った瞬間に設定ファイルの既定シナリオで走り出してしまう。
+  bool keepsStateWithoutRobots() const override { return true; }
+
   std::pair<Status, std::vector<crane_msgs::msg::RobotCommand>> calculatePositionCommand(
     const std::vector<RobotIdentifier> & robots) override;
 

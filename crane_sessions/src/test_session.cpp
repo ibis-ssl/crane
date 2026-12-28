@@ -515,6 +515,8 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
 {
   std::vector<crane_msgs::msg::RobotCommand> robot_commands;
   if (robots.empty()) {
+    // 機体が見えていない時間を、到着後の連続滞留に数えない
+    arrival_tracker_.reset();
     return {SessionBase::Status::RUNNING, robot_commands};
   }
 
