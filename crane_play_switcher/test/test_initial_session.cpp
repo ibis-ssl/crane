@@ -55,6 +55,14 @@ protected:
     }
   }
 
+  void inject(const std::string & session)
+  {
+    std_msgs::msg::String msg;
+    msg.data = session;
+    injection_pub->publish(msg);
+    spin(100ms);
+  }
+
   void referee(uint32_t command, uint32_t counter)
   {
     Referee msg;
@@ -118,13 +126,60 @@ TEST_F(InitialRobotTest, ReissuedHaltReleases)
 TEST_F(InitialRobotTest, OtherInjectionReleases)
 {
   start("ROBOT_TEST");
-  std_msgs::msg::String msg;
-  msg.data = "TEST";
-  injection_pub->publish(msg);
-  spin(100ms);
+  inject("KICK_BENCH");
   referee(RefereeCommand::HALT, 7);
   referee(RefereeCommand::STOP, 8);
   EXPECT_EQ(situation, PlaySituation::STOP);
+}
+
+// 走行ベンチと同じく、ROBOT_TEST で起動してから TEST を注入する
+TEST_F(InitialRobotTest, InjectedTestIgnoresRefereeUntilNewHalt)
+{
+  start("ROBOT_TEST");
+  referee(RefereeCommand::STOP, 7);
+  inject("TEST");
+  referee(RefereeCommand::FORCE_START, 8);
+  referee(RefereeCommand::DIRECT_FREE_BLUE, 9);
+  EXPECT_EQ(situation, PlaySituation::INJECTION);
+
+  referee(RefereeCommand::HALT, 10);
+  EXPECT_EQ(situation, PlaySituation::HALT);
+  referee(RefereeCommand::FORCE_START, 11);
+  EXPECT_EQ(situation, PlaySituation::INPLAY);
+}
+
+TEST_F(InitialRobotTest, InjectedTestHaltsOnRefereeLossAndDoesNotResumeByItself)
+{
+  start("ROBOT_TEST");
+  referee(RefereeCommand::STOP, 7);
+  inject("TEST");
+  spin(1800ms);
+  EXPECT_EQ(situation, PlaySituation::HALT);
+
+  // 受信が戻っても、同じ指示の再送でも新しい指示でも走り出さない
+  referee(RefereeCommand::STOP, 7);
+  EXPECT_EQ(situation, PlaySituation::HALT);
+  referee(RefereeCommand::FORCE_START, 8);
+  EXPECT_EQ(situation, PlaySituation::HALT);
+
+  // 注入し直せば再開し、保護も続く
+  inject("TEST");
+  referee(RefereeCommand::STOP, 9);
+  EXPECT_EQ(situation, PlaySituation::INJECTION);
+}
+
+TEST_F(InitialRobotTest, FirstReceivedHaltStopsInjectedTest)
+{
+  start("ROBOT_TEST");
+  inject("TEST");
+  spin(1800ms);
+  EXPECT_EQ(situation, PlaySituation::HALT);
+
+  // 途絶中に注入し直した試験も、最初に届いた HALT で止まる。counter 0 は未受信の初期値と同じ
+  inject("TEST");
+  EXPECT_EQ(situation, PlaySituation::INJECTION);
+  referee(RefereeCommand::HALT, 0);
+  EXPECT_EQ(situation, PlaySituation::HALT);
 }
 }  // namespace crane
 
