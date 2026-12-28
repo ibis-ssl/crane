@@ -11,7 +11,7 @@
 ## 比較の前に直した 2 つの問題
 
 1. 既定の planner が `rvo2` で、`enable_path_packets` は `visibility_graph` にしか効かない。`planner:=visibility_graph` を両条件に指定しないと、`enable_path_packets:=true` でも `path_valid` が全区間 False で、軌道追従にならない（1 回目の走行で発覚）。
-2. 頂点 (±0.58, 0) が、このフィールド（2.29×1.63 m、ペナルティエリア奥行 0.3 m）の膨張したペナルティエリアの回避範囲に入る。RVO2 が目標を 0.15 m 手前の (0.43, 0) へ動かした（`RVO2AdjustPenaltyArea=1`、`RVO2TargetAdjustedDistance=0.150`）。ロボットはそこに着いて止まり、頂点までは 0.16 m で到着半径 0.15 m の外。`TestSession` にタイムアウトがなく、通過済みになるのを待ち続けた。`test_planner.yaml` の `figure_eight` に `avoidance.disable_goal_area_avoidance: true` を足して解消した（この変更は未コミットで残してある）。
+2. 頂点 (±0.58, 0) が、このフィールド（2.29×1.63 m、ペナルティエリア奥行 0.3 m）の膨張したペナルティエリアの回避範囲に入る。RVO2 が目標を 0.15 m 手前の (0.43, 0) へ動かした（`RVO2AdjustPenaltyArea=1`、`RVO2TargetAdjustedDistance=0.150`）。ロボットはそこに着いて止まり、頂点までは 0.16 m で到着半径 0.15 m の外。走行当時の `TestSession` にタイムアウトがなく、通過済みになるのを待ち続けた。`test_planner.yaml` の `figure_eight` に `avoidance.disable_goal_area_avoidance: true` を足して解消した（この変更は未コミットで残してある）。
 
 ## 走行条件（両条件で共通）
 
@@ -57,7 +57,7 @@
 
 ## 未決・次にやること
 
-- `TestSession` に到着タイムアウトがない。目標が回避で動かされると永久に待つ（今回の 1 回目の停止の直接原因）。タイムアウトか、動かされた目標での到着判定が要る。
+- 走行当時の永久待ちは [#1622](https://github.com/ibis-ssl/crane/issues/1622) に記録した。再試験では、期限超過で中断した周回を通過成功に数えない。期限と再開方法は [`figure_eight` の設定](https://github.com/ibis-ssl/crane/blob/develop/crane_sessions/config/test_planner.yaml) を参照。
 - 速度や角の鋭さを上げた条件（`max_velocity` 2.0 以上、`terminal_velocity` を上げる、頂点を減らす）で再比較すると、方式の差が出る可能性がある。
 - 左ローブの外側への膨らみの原因を調べる。
 - `test_planner.yaml` の `active_scenario` は走行中だけ `figure_eight` にし、`pa_corner` に戻してある。

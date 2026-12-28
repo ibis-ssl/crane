@@ -1,6 +1,10 @@
 # 本設定ファイルは `/test_planner/reload` に Empty を publish すると再読込されます。
 # `/test_planner/scenario` に String（シナリオ名）を publish すると実行中に切り替えられます。
 #
+# 各頂点の期限 waypoint_timeout_sec は 0 で無効。正の期限に達した後、元の頂点に
+# 到達も通過もしていなければ未到達を記録する。abort_on_waypoint_timeout: true は
+# シナリオを中断し、再選択または正常な再読込まで停止する。省略時は既存ベンチどおり
+# 未到達の頂点を飛ばす（停止点の待機時間は維持）。回避後の別座標は到着とみなさない。
 # この yaml は develop 共有なので、2.29 x 1.63 m 以外のフィールドで使う場合は座標を差し替えてください。
 
 robot_id: 8
@@ -64,6 +68,8 @@ scenarios:
       disable_ball_avoidance: true
       disable_collision_avoidance: true
     defaults:
+      waypoint_timeout_sec: 5.0  # 同じ経路の figure_eight_acc と同じ上限
+      abort_on_waypoint_timeout: true
       max_velocity: 1.2
       max_acceleration: 3.0
       sleep_sec: 0.0
