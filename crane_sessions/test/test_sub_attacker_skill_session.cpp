@@ -9,10 +9,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <crane_geometry/geometry_operations.hpp>
 #include <crane_sessions/sub_attacker_skill_session.hpp>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
+#include <thread>
 
 namespace crane
 {
@@ -113,6 +115,31 @@ TEST_F(SubAttackerSkillSessionTest, WaitsOffPassWithoutUsablePosition)
   wm->pass_line = Segment{Point(-0.5, 0.0), Point(0.5, 0.0)};
   allocate();
   EXPECT_LT((getTarget() - wm->getWaitPointOffPass(robot)).norm(), 1e-3);
+}
+
+// 線の外側がフィールドの外なら、出ていかずに、行ける待ち位置へ向かう
+TEST_F(SubAttackerSkillSessionTest, DoesNotLeaveFieldToAvoidPass)
+{
+  msg.ball_info.position.y = 4.2;
+  const Point robot(1.0, 4.4);
+  placeRobot(robot);
+  wm->pass_line = Segment{Point(0.0, 4.2), Point(2.0, 4.2)};
+  ASSERT_FALSE(wm->point_checker.isFieldInside(wm->getWaitPointOffPass(robot)));
+  allocate();
+  EXPECT_TRUE(wm->point_checker.isFieldInside(getTarget()));
+}
+
+// 割当が定期的に来なくても、ボールが大きく動けば待ち位置を変える
+TEST_F(SubAttackerSkillSessionTest, FollowsBallWithoutReallocation)
+{
+  msg.ball_info.position.x = 1.0;
+  placeRobot(Point(3.0, 1.5));
+  allocate();
+  const Point first = getTarget();
+  std::this_thread::sleep_for(std::chrono::milliseconds(350));  // 探し直す間隔（0.3 秒）を空ける
+  msg.ball_info.position.y = 3.0;
+  wm->update(msg);
+  EXPECT_GT((getTarget() - first).norm(), 0.5);
 }
 
 // 飛んでいるパスの線の上にいたら、軌道から離れる動きの途中で止まらず、線の外まで出る

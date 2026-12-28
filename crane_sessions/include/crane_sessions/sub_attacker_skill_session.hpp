@@ -29,7 +29,7 @@ public:
   }
 
   /// 待ち位置を決める。機体選びとスキルの目標は、どちらもこの位置を使う
-  void prepareAllocation(int max_robots) override;
+  void prepareAllocation(int /* max_robots */) override { updateWaitPosition(); }
 
   auto getRobotSuitabilityFunc() const
     -> std::function<double(const std::shared_ptr<RobotInfo> &)> override
@@ -48,6 +48,8 @@ protected:
   void configureSkill(skills::SubAttacker & skill) override;
 
 private:
+  void updateWaitPosition();
+
   /// 割り当てられた機体の位置。まだ割り当てられていなければ nullopt
   auto getRobotPosition() const -> std::optional<Point>;
 

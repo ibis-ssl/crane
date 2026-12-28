@@ -9,7 +9,7 @@
 
 namespace crane
 {
-void SubAttackerSkillSession::prepareAllocation([[maybe_unused]] int max_robots)
+void SubAttackerSkillSession::updateWaitPosition()
 {
   constexpr double SEARCH_INTERVAL = 0.3;  // [s]
   // 前の位置より、これだけの割合を超えて良くならなければ動かない。ボールの左右に同じくらい
@@ -41,15 +41,17 @@ void SubAttackerSkillSession::prepareAllocation([[maybe_unused]] int max_robots)
 
 void SubAttackerSkillSession::configureSkill(skills::SubAttacker & skill)
 {
-  const Point from = *getRobotPosition();
-  // 割当の後にパスが確定したり、別の機体が選ばれたりすると、線を横切らないと行けないことがある
-  if (wait_position_ && !world_model->isClearOfPass(from, *wait_position_)) {
-    wait_position_ = findSubAttackerPosition(*world_model, from);
-  }
+  // 割当の後にパスが確定することも、割当が定期的に来ないこともある
+  updateWaitPosition();
+
   // 線のそばから遠い待ち位置へ直接向かうと、線に沿って動いて長く邪魔になる。先に線の外へ出る。
   // 行ける待ち位置がないときも、線の外で待つ
+  const Point from = *getRobotPosition();
   const Point off_pass = world_model->getWaitPointOffPass(from);
-  skill.setWaitPosition(off_pass == from ? wait_position_.value_or(from) : off_pass);
+  const auto & checker = world_model->point_checker;
+  const bool can_leave = checker.isFieldInside(off_pass) && !checker.isPenaltyArea(off_pass);
+  const bool leaves_first = off_pass != from && can_leave;
+  skill.setWaitPosition(leaves_first ? off_pass : wait_position_.value_or(off_pass));
 }
 
 auto SubAttackerSkillSession::getRobotPosition() const -> std::optional<Point>
