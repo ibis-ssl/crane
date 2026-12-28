@@ -25,7 +25,7 @@ TEST(RobotPacket, EncodeDecode)
   const float MAX_ERROR_PI = M_PI * 2.0 / 32767.0;
   const float MAX_ERROR_0_1 = 1.0 / 20.0;
 
-  RobotCommandV2 packet;
+  RobotCommandV2 packet{};
   packet.header = 4;
   packet.check_counter = 179;
   packet.vision_global_pos[0] = dist_32(gen);
@@ -124,7 +124,7 @@ TEST(RobotPacket, EncodeDecode)
 //
 // 上の EncodeDecode は serialize -> deserialize の「対称性」しか見ていないため、
 // 両者が同じ誤ったオフセットを使っていても通ってしまう。robot_packet.h は
-// crane / G474_Orion_main / framework の 3 リポジトリで共有される正本であり、
+// 配置の基準は specs/common/control_packet.md にあり、
 // 守るべきは絶対オフセットそのものなので、ここで直接固定する。
 TEST(RobotPacket, Mode4ByteLayout)
 {
@@ -239,8 +239,203 @@ TEST(RobotPacket, LatencyTimeBytes)
   EXPECT_EQ(serialize_latency(NAN), std::make_pair(uint8_t{0x00}, uint8_t{0x00}));
 }
 
+// FLAGS のビット位置を specs/common/control_packet.md と一致させて固定する
+TEST(RobotPacket, FlagAddressBitPositions)
+{
+  EXPECT_EQ(0, static_cast<int>(IS_VISION_AVAILABLE));
+  EXPECT_EQ(1, static_cast<int>(ENABLE_CHIP));
+  EXPECT_EQ(3, static_cast<int>(STOP_EMERGENCY));
+  EXPECT_EQ(4, static_cast<int>(STEER_INIT));
+  EXPECT_EQ(5, static_cast<int>(PAD_POLAR));
+  EXPECT_EQ(6, static_cast<int>(PATH_VALID));
+  EXPECT_EQ(7, static_cast<int>(SEQUENCE_VALID));
+}
+
 int main(int argc, char ** argv)
 {
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+TEST(RobotPacket, TxSequenceLayoutAndFlag)
+{
+  EXPECT_EQ(61, static_cast<int>(TX_SEQUENCE_HIGH));
+  EXPECT_EQ(62, static_cast<int>(TX_SEQUENCE_LOW));
+  EXPECT_EQ(6, static_cast<int>(PATH_VALID));
+  EXPECT_EQ(7, static_cast<int>(SEQUENCE_VALID));
+
+  RobotCommandV2 packet{};
+  packet.control_mode = POLAR_VELOCITY_TARGET_MODE;
+  packet.sequence_valid = true;
+  packet.tx_sequence = 0xABCD;
+
+  RobotCommandSerializedV2 serialized;
+  RobotCommandSerializedV2_serialize(&serialized, &packet);
+
+  // 上位バイトが先、FLAGS bit 7 が立つ。PATH_VALID（bit 6）は経路なしなので 0
+  EXPECT_EQ(0xAB, serialized.data[TX_SEQUENCE_HIGH]);
+  EXPECT_EQ(0xCD, serialized.data[TX_SEQUENCE_LOW]);
+  EXPECT_EQ(0, serialized.data[RESERVED_63]);
+  EXPECT_EQ(0x80, serialized.data[FLAGS] & 0xC0);
+
+  const RobotCommandV2 decoded = RobotCommandSerializedV2_deserialize(&serialized);
+  EXPECT_TRUE(decoded.sequence_valid);
+  EXPECT_EQ(0xABCD, decoded.tx_sequence);
+}
+
+TEST(RobotPacket, TxSequenceInvalidLeavesBytesZero)
+{
+  RobotCommandV2 packet{};
+  packet.control_mode = POLAR_VELOCITY_TARGET_MODE;
+  packet.sequence_valid = false;
+  packet.tx_sequence = 1234;  // 無効なら載せない
+
+  RobotCommandSerializedV2 serialized{};
+  RobotCommandSerializedV2_serialize(&serialized, &packet);
+  EXPECT_EQ(0, serialized.data[TX_SEQUENCE_HIGH]);
+  EXPECT_EQ(0, serialized.data[TX_SEQUENCE_LOW]);
+  EXPECT_EQ(0, serialized.data[FLAGS] & 0xC0);
+  EXPECT_FALSE(RobotCommandSerializedV2_deserialize(&serialized).sequence_valid);
+}
+
+TEST(RobotPacket, TxSequenceBoundaryValues)
+{
+  for (const uint16_t value :
+       {uint16_t{0}, uint16_t{1}, uint16_t{255}, uint16_t{256}, uint16_t{65535}}) {
+    RobotCommandV2 packet{};
+    packet.control_mode = POLAR_VELOCITY_TARGET_MODE;
+    packet.sequence_valid = true;
+    packet.tx_sequence = value;
+    RobotCommandSerializedV2 serialized{};
+    RobotCommandSerializedV2_serialize(&serialized, &packet);
+    EXPECT_EQ(value, RobotCommandSerializedV2_deserialize(&serialized).tx_sequence);
+  }
+}
+
+// PAD_POLAR（FLAGS bit 5）は Atlas の手動操作専用。他のフラグを巻き込まずに往復できること
+TEST(RobotPacket, PadPolarFlagBit)
+{
+  RobotCommandV2 packet{};
+  packet.control_mode = POLAR_VELOCITY_TARGET_MODE;
+  packet.pad_polar = true;
+  packet.stop_emergency = true;
+
+  RobotCommandSerializedV2 serialized{};
+  RobotCommandSerializedV2_serialize(&serialized, &packet);
+
+  // bit 5（PAD_POLAR）と bit 3（STOP_EMERGENCY）だけが立つ = 0x28
+  EXPECT_EQ(0x28, serialized.data[FLAGS]);
+
+  const RobotCommandV2 decoded = RobotCommandSerializedV2_deserialize(&serialized);
+  EXPECT_TRUE(decoded.pad_polar);
+  EXPECT_TRUE(decoded.stop_emergency);
+  EXPECT_FALSE(decoded.is_vision_available);
+  EXPECT_FALSE(decoded.enable_chip);
+  EXPECT_FALSE(decoded.path_valid);
+  EXPECT_FALSE(decoded.sequence_valid);
+}
+
+// 既定（false）では FLAGS bit 5 を立てない。通常の AI 指令・Orion への影響がないことを固定する
+TEST(RobotPacket, PadPolarDefaultsToZero)
+{
+  RobotCommandV2 packet{};
+  packet.control_mode = POLAR_VELOCITY_TARGET_MODE;
+  packet.is_vision_available = true;
+  packet.enable_chip = true;
+  packet.stop_emergency = true;
+  packet.sequence_valid = true;
+
+  RobotCommandSerializedV2 serialized{};
+  RobotCommandSerializedV2_serialize(&serialized, &packet);
+  EXPECT_EQ(0, serialized.data[FLAGS] & (1 << PAD_POLAR));
+  EXPECT_EQ(0, serialized.data[FLAGS] & (1 << STEER_INIT));
+  EXPECT_FALSE(RobotCommandSerializedV2_deserialize(&serialized).pad_polar);
+}
+
+// Mode 5 A1（specs common/control_modes.md）のバイト配置。byte 32..43 は mode 3・4 とは別の意味
+TEST(RobotPacket, Mode5A1ByteLayoutAndRoundTrip)
+{
+  RobotCommandV2 packet{};
+  packet.control_mode = FOUR_WHEEL_STEERING_TARGET_MODE;
+  packet.pad_polar = true;
+  packet.field_yaw = true;
+  // mode 3・4 用の値が A1 の領域へ漏れないことも確かめるため、わざと非ゼロにする
+  packet.target_global_pos[0] = 5.0f;
+  packet.target_global_pos[1] = -5.0f;
+  packet.terminal_velocity = 3.0f;
+  auto & a1 = packet.mode_args.four_wheel_steering_a1;
+  a1.polar.target_global_velocity_r = 1.5f;
+  a1.polar.target_global_velocity_theta = -0.5f;
+  a1.agility = 255;
+  a1.yaw_priority = 153;
+  a1.steering_angle_raw[0] = 32767;
+  a1.steering_angle_raw[1] = 0x1234;
+  a1.steering_angle_raw[2] = 0xABCD;
+  a1.steering_angle_raw[3] = 65535;
+  a1.steering_method = 1;
+  a1.reversal_speed_limit_mm_s = 500;
+  a1.lookahead_ms = 80;
+
+  RobotCommandSerializedV2 serialized{};
+  RobotCommandSerializedV2_serialize(&serialized, &packet);
+  const auto & d = serialized.data;
+  EXPECT_EQ(5, d[CONTROL_MODE]);
+  EXPECT_EQ((1u << PAD_POLAR) | (1u << FIELD_YAW), d[FLAGS]);
+  // byte 24..27: mode 3 と同じ速度・方向
+  EXPECT_EQ(convertFloatToTwoByte(1.5f, 32.767).high, d[24]);
+  EXPECT_EQ(convertFloatToTwoByte(1.5f, 32.767).low, d[25]);
+  EXPECT_EQ(convertFloatToTwoByte(-0.5f, 32.767).high, d[26]);
+  EXPECT_EQ(convertFloatToTwoByte(-0.5f, 32.767).low, d[27]);
+  EXPECT_EQ('A', d[28]);
+  EXPECT_EQ('1', d[29]);
+  EXPECT_EQ(255, d[30]);
+  EXPECT_EQ(153, d[31]);
+  EXPECT_EQ(0x7F, d[32]);
+  EXPECT_EQ(0xFF, d[33]);
+  EXPECT_EQ(0x12, d[34]);
+  EXPECT_EQ(0x34, d[35]);
+  EXPECT_EQ(0xAB, d[36]);
+  EXPECT_EQ(0xCD, d[37]);
+  EXPECT_EQ(0xFF, d[38]);
+  EXPECT_EQ(0xFF, d[39]);
+  EXPECT_EQ(1, d[40]);
+  EXPECT_EQ(0x01, d[41]);  // 500 = 0x01F4
+  EXPECT_EQ(0xF4, d[42]);
+  EXPECT_EQ(80, d[43]);
+  for (size_t i = 44; i < 64; ++i) {
+    EXPECT_EQ(0, d[i]) << "byte " << i;  // 予約・連番領域
+  }
+
+  const RobotCommandV2 decoded = RobotCommandSerializedV2_deserialize(&serialized);
+  EXPECT_EQ(FOUR_WHEEL_STEERING_TARGET_MODE, decoded.control_mode);
+  EXPECT_TRUE(decoded.pad_polar);
+  const auto & b = decoded.mode_args.four_wheel_steering_a1;
+  EXPECT_NEAR(1.5f, b.polar.target_global_velocity_r, 0.01);
+  EXPECT_NEAR(-0.5f, b.polar.target_global_velocity_theta, 0.01);
+  EXPECT_EQ(255, b.agility);
+  EXPECT_EQ(153, b.yaw_priority);
+  EXPECT_EQ(0x1234, b.steering_angle_raw[1]);
+  EXPECT_EQ(0xABCD, b.steering_angle_raw[2]);
+  EXPECT_EQ(65535, b.steering_angle_raw[3]);
+  EXPECT_EQ(1, b.steering_method);
+  EXPECT_EQ(500, b.reversal_speed_limit_mm_s);
+  EXPECT_EQ(80, b.lookahead_ms);
+  // byte 32..37 は位置目標ではないので、位置・終端速度としては読まない
+  EXPECT_FLOAT_EQ(0.0f, decoded.target_global_pos[0]);
+  EXPECT_FLOAT_EQ(0.0f, decoded.terminal_velocity);
+}
+
+// mode 3 の配置は mode 5 の追加で変わらない（byte 28 以降が全部 0 のまま）
+TEST(RobotPacket, Mode3LayoutUnchangedByMode5Support)
+{
+  RobotCommandV2 packet{};
+  packet.control_mode = POLAR_VELOCITY_TARGET_MODE;
+  packet.mode_args.polar_velocity.target_global_velocity_r = 1.0f;
+  RobotCommandSerializedV2 serialized{};
+  RobotCommandSerializedV2_serialize(&serialized, &packet);
+  EXPECT_EQ(3, serialized.data[CONTROL_MODE]);
+  EXPECT_NE('A', serialized.data[28]);
+  for (size_t i = 38; i < 64; ++i) {
+    EXPECT_EQ(0, serialized.data[i]) << "byte " << i;
+  }
 }

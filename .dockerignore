@@ -4,6 +4,11 @@ install/
 log/
 .cache/
 
+# 試合の機体帰還と書き込み途中のログをビルドコンテキストに含めない
+**/*.feedback
+**/*.feedback.partial
+**/*.log.gz.partial
+
 # Git
 .git/
 .github/
@@ -42,3 +47,7 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
+
+# CI の ccache 受け渡し用
+cache-mount/
+scratch/

@@ -4,6 +4,7 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
+#include <algorithm>
 #include <crane_msg_wrappers/play_situation_wrapper.hpp>
 #include <crane_robot_skills/ball_nearby_positioner.hpp>
 
@@ -85,8 +86,8 @@ auto BallNearByPositioner::update() -> Status
   }(getParameter<std::string>("line_policy"));
 
   auto avoidEnemyPenaltyArea = [&](Point & point) {
-    const auto cmd = world_model()->getMsg().play_situation.command.value;
-    const double penalty_offset = needsExpandedPenaltyAreaOffset(cmd) ? 0.35 : 0.15;
+    const double penalty_offset =
+      std::max(0.15, getPenaltyAreaMargin(world_model()->getMsg().play_situation).theirs);
 
     if (world_model()->point_checker.isEnemyPenaltyArea(point, penalty_offset)) {
       const auto their_penalty_area = world_model()->getTheirPenaltyArea();

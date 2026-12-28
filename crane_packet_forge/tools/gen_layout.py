@@ -8,7 +8,7 @@
 """robot_packet.h と ibis_sender_node.cpp から layout.py を生成する。
 
 このツールが存在する理由: 同じバイトオフセット表が既に crane の robot_packet.h、
-Orion_CM4 の packet_codec.py、scenario_test/dump_ibis_packets.py に散らばっている。
+機体側のデコーダ（仕様は specs/common/control_packet.md）、scenario_test/dump_ibis_packets.py に散らばっている。
 4 つ目を手書きで増やすと、ヘッダが動いたときに黙ってずれる。
 
 特に注意するのは「レンジ」で、これは enum ではなく serialize 本体の
@@ -207,7 +207,7 @@ def parse_feedback(feedback_text: str) -> tuple[dict[str, object], dict[str, int
     ):
         out[name] = int(value)
     for name, value in re.findall(
-        r"constexpr\s+uint8_t\s+(\w+)\s*=\s*(0[xX][0-9a-fA-F]+|\d+)", clean
+        r"constexpr\s+(?:uint8_t|uint16_t)\s+(\w+)\s*=\s*(0[xX][0-9a-fA-F]+|\d+)", clean
     ):
         out[name] = int(value, 0)
     for name, value in re.findall(
@@ -268,20 +268,20 @@ def render(
     comm = parse_comm_config(sender_text)
 
     cmd_size = comm["AI_CMD_V2_SIZE"]
-    slots = comm["AI_CMD_V2_ROBOT_NUM"]
+    robot_num = comm["AI_CMD_V2_ROBOT_NUM"]
 
     lines: list[str] = [LICENSE_HEADER, BANNER, ""]
     lines.append("import math")
     lines.append("")
     lines.append("# --- framing (ibis_sender_node.cpp CommConfig) ---")
     lines.append(f"CMD_SIZE = {cmd_size}")
-    lines.append(f"SLOTS = {slots}")
-    lines.append("SLOT_SIZE = CMD_SIZE + 1")
-    lines.append("PACKET_SIZE = SLOT_SIZE * SLOTS")
-    lines.append(f"DEFAULT_PORT = {comm['DEFAULT_PORT']}")
-    lines.append(f"BROADCAST_ADDRESS = {comm['BROADCAST_ADDRESS']!r}")
+    lines.append(f"ROBOT_NUM = {robot_num}")
     lines.append(
-        f"MAX_ROBOT_ID = SLOTS - 1  # {slots} スロット固定。{slots} 番以上は符号化できない"
+        "PACKET_SIZE = CMD_SIZE + 1  # 機体ごとに [CHECK_COUNTER][64B] を 1 データグラム"
+    )
+    lines.append(f"DEFAULT_PORT = {comm['DEFAULT_PORT']}")
+    lines.append(
+        f"MAX_ROBOT_ID = ROBOT_NUM - 1  # {robot_num} 台固定。{robot_num} 番以上は CM4 が受け付けない"
     )
     lines.append(f"CHECK_COUNTER_MAX = {parse_counter_max(sender_text)}")
     lines.append(f"MODE_ARGS_SIZE = {defines['MODE_ARGS_SIZE']}")
@@ -327,14 +327,16 @@ def render(
     lines.append(
         f"FEEDBACK_SYNC = (0x{fb['SYNC_0_VALUE']:02X}, 0x{fb['SYNC_1_VALUE']:02X})"
     )
-    lines.append(f"FEEDBACK_TX_VALUE_COUNT = {fb['TX_VALUE_COUNT']}")
+    lines.append(
+        f"FEEDBACK_SYNC_4WS = (0x{fb['SYNC_0_VALUE']:02X}, 0x{fb['SYNC_1_4WS']:02X})"
+    )
+    lines.append(f"STEERING_ANGLE_INVALID = 0x{fb['STEERING_ANGLE_INVALID']:04X}")
     lines.append(f"MOTOR_CURRENT_SCALE = {fb['MOTOR_CURRENT_SCALE']}")
     lines.append(f"KICK_STATE_SCALE = {fb['KICK_STATE_SCALE']}")
     lines.append(f"FLOAT_SIZE = {fb['FLOAT_SIZE']}")
     lines.append(
-        "# byte 2 は CRC ではない。G474 は定数 10 を書くだけなので検証に使わない"
+        "# byte 2 は CRC-8/ATM（byte 3..127 対象）。判定は sync と CRC の両方。"
     )
-    lines.append("# (robot_feedback_protocol.hpp のコメントを参照)。判定は sync のみ。")
     lines.append("FEEDBACK_OFFSETS = {")
     for name, value in sorted(fb_offsets.items(), key=lambda kv: (kv[1], kv[0])):
         lines.append(f"    {name!r}: {value},")

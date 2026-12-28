@@ -11,14 +11,13 @@ situations:
         max_robots: 1
       - name: emplace_robot
         max_robots: 20
+      # ボールを持つロボットと、パスを確定している間だけ受け手
       - name: attacker_skill
-        max_robots: 1
+        max_robots: 2
       - name: defender
         max_robots: 3
         params:
           reduced_robots: 1
-      - name: pass_receive
-        max_robots: 1
       - name: sub_attacker_skill
         max_robots: 1
       - name: second_threat_defender
@@ -56,16 +55,9 @@ situations:
     sessions:
       - name: goalie_skill
         max_robots: 1
-      - name: free_kicker_skill
-        max_robots: 1
-        # params:
-        #   success_weight: 1.0
-        #   failure_weight: 3.0
-        #   distance_weight: 0.01
-        #   rotation_weight: 0.05
-        #   top_n_candidates: 3
-      - name: pass_receive
-        max_robots: 1
+      # INPLAY と同じ名前にして、キックの途中で INPLAY へ移っても同じセッションを続ける
+      - name: attacker_skill
+        max_robots: 2
       - name: defender
         max_robots: 2
       - name: marker
@@ -114,6 +106,13 @@ situations:
     description: TEST
     sessions:
       - name: test
+        max_robots: 1
+      - name: waiter
+        max_robots: 20
+  KICK_BENCH:
+    description: Ball go-around benchmark with virtual ball
+    sessions:
+      - name: kick_bench
         max_robots: 1
       - name: waiter
         max_robots: 20
@@ -186,15 +185,6 @@ situations:
     sessions:
       - name: ibis_formation
         max_robots: 20
-  pass_placement:
-    description: pass_placement
-    sessions:
-      - name: passable_ball_placement
-        max_robots: 1
-      - name: placement_target_placer
-        max_robots: 1
-      - name: ball_placement_avoidance
-        max_robots: 20
   wing_formation:
     description: wing/キーパーなし
     sessions:
@@ -223,9 +213,10 @@ situations:
         max_robots: 1
         fixed_robots: [0]
       - name: attacker_heat_rotation
-        max_robots: 1
+        max_robots: 2
         # 候補プール。基本は同一ロボットを使い続け、最大モータ温度が
         # rotation_trigger_celsius を超えた瞬間に候補内で最も冷えたロボットへ切替える。
+        # パスの受け手も、この候補から選ぶ。
         candidate_robots: [1, 5, 9]
         # しきい値（℃）。省略時は 60℃。
         # params:
@@ -235,9 +226,6 @@ situations:
         fixed_robots: [2, 3, 4]
         params:
           reduced_robots: 1
-      - name: pass_receive
-        max_robots: 1
-        fixed_robots: [5]
       - name: sub_attacker_skill
         max_robots: 1
         fixed_robots: [6]

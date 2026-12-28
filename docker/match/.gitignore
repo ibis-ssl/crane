@@ -1,0 +1,11 @@
+# Generated protobuf Python files
+proto/*_pb2.py
+
+# Match results output
+results/
+
+# SSL log recorder output
+ssl-logs/
+
+# crane rosbag output
+crane-rosbag/

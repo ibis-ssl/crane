@@ -2,14 +2,13 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>crane_play_switcher</name>
-  <version>1.0.548</version>
+  <version>1.0.690</version>
   <description>Extract facts from vision and referee command</description>
   <maintainer email="ibis.ssl.team@gmail.com">ibis-ssl</maintainer>
   <license>MIT</license>
 
   <buildtool_depend>ament_cmake_auto</buildtool_depend>
 
-  <depend>crane_comm</depend>
   <depend>crane_msg_wrappers</depend>
   <depend>crane_msgs</depend>
   <depend>crane_utils</depend>
@@ -19,6 +18,7 @@
   <depend>robocup_ssl_msgs</depend>
   <depend>std_msgs</depend>
 
+  <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>crane_lint_common</test_depend>
 

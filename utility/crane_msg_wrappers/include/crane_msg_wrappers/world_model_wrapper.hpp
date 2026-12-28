@@ -14,6 +14,7 @@
 #include <crane_msgs/msg/practice_mode.hpp>
 #include <crane_msgs/msg/world_model.hpp>
 #include <crane_physics/ball_info.hpp>
+#include <crane_physics/intercept.hpp>
 #include <crane_physics/robot_info.hpp>
 #include <crane_physics/slack_time_config.hpp>
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
@@ -31,18 +32,6 @@
 namespace crane
 {
 using RobotList = std::vector<std::shared_ptr<RobotInfo>>;
-
-class BallOwnerCalculator;
-
-// ボール所有者計算の結果を表す構造体
-struct BallOwnerScore
-{
-  std::shared_ptr<RobotInfo> robot = nullptr;
-  double min_slack = 100.;
-  double min_slack_pos_distance = 100.;
-  double max_slack = -100.;
-  double score = 0.0;
-};
 
 struct TeamInfo
 {
@@ -292,30 +281,33 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
 
   struct SlackTimeResult
   {
+    /// 先着の余裕 [s]。ball_time − robot_time + margin。正ならロボットが先に着く。
     double slack_time;
 
     Point intercept_point;
 
     std::shared_ptr<RobotInfo> robot;
+
+    /// ボールが intercept_point に着くまでの時間 [s]
+    double ball_time = 0.0;
+
+    /// ロボットが intercept_point に着くまでの時間 [s]
+    double robot_time = 0.0;
+
+    /// slack_time に足した余裕 [s]。軌道上の候補を並べる経路
+    /// （getSlackInterceptPointAndSlackTimeArray）は slack_time_offset を足す。
+    /// 余裕を含まない値が要るときは ball_time − robot_time を使う。
+    double margin = 0.0;
   };
 
   [[nodiscard]] auto getBallSequence(double t_horizon, double t_step)
     -> std::vector<std::pair<Point, double>>;
 
-  [[nodiscard]] auto getBallSlackTime(
-    const Point & ball_origin, const Vector2 & ball_velocity, double time, const RobotList & robots,
-    const SlackTimeConfig & config) -> std::optional<SlackTimeResult>;
-
-  /// @brief 事前計算済みのインターセプト地点からスラックタイムを計算するオーバーロード
-  /// @details 減速モデルで生成したボールシーケンスと組み合わせて使用する。
-  ///          ボール位置の再計算を行わず、robot到達時間のみを計算する。
-  [[nodiscard]] auto getBallSlackTime(
-    const Point & intercept_point, double time, const RobotList & robots,
-    const SlackTimeConfig & config) -> std::optional<SlackTimeResult>;
-
-  [[nodiscard]] auto getBallSlackTime(
-    double time, const RobotList & robots, const SlackTimeConfig & config)
-    -> std::optional<SlackTimeResult>;
+  /// @brief ボールが time 秒後に intercept_point を ball_velocity で通るときの slack を計算する
+  /// @details ball_velocity が 0 でなければ、ボールの後ろから追う機体に回り込みの時間を足す。
+  [[nodiscard]] auto getSlackTimeAt(
+    const Point & intercept_point, const Vector2 & ball_velocity, double time,
+    const RobotList & robots, const SlackTimeConfig & config) -> std::optional<SlackTimeResult>;
 
   [[nodiscard]] auto getSlackInterceptPointAndSlackTimeArray(
     const RobotList & robots, const SlackTimeConfig & config) -> std::vector<SlackTimeResult>;
@@ -323,12 +315,6 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
   [[nodiscard]] auto getMinMaxSlackInterceptPointAndSlackTime(
     const RobotList & robots, const SlackTimeConfig & config)
     -> std::pair<std::optional<SlackTimeResult>, std::optional<SlackTimeResult>>;
-
-  [[nodiscard]] auto getBallSlackTime(double time, const RobotList & robots)
-    -> std::optional<SlackTimeResult>
-  {
-    return getBallSlackTime(time, robots, slack_config_);
-  }
 
   [[nodiscard]] auto getSlackInterceptPointAndSlackTimeArray(const RobotList & robots)
     -> std::vector<SlackTimeResult>
@@ -353,13 +339,6 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
   [[nodiscard]] auto penaltyAreaSize() const -> const Point & { return penalty_area_size_; }
   [[nodiscard]] auto goalSize() const -> const Point & { return goal_size_; }
   [[nodiscard]] auto goal() const -> const Point & { return goal_; }
-
-private:
-  std::unique_ptr<BallOwnerCalculator> ball_owner_calculator_;
-  bool ball_owner_calculator_enabled_ = false;
-
-public:
-  auto setBallOwnerCalculatorEnabled(bool enabled = true) -> void;
 
   auto getPenaltyAreaCorners(double offset_x, double offset_y) const
     -> std::tuple<Point, Point, Point, Point>;

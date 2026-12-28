@@ -7,7 +7,6 @@
 #include "crane_session_coordinator/robot_allocator.hpp"
 
 #include <algorithm>
-#include <crane_msg_wrappers/pass_plan.hpp>
 #include <crane_utils/stream.hpp>
 #include <range/v3/action/sort.hpp>
 #include <range/v3/range/conversion.hpp>
@@ -18,6 +17,11 @@
 
 namespace crane
 {
+namespace
+{
+// 前フレームと同じセッションに残るロボットのスコアから引く継続ボーナス [m]
+constexpr double kHysteresisBonus = 1.5;
+}  // namespace
 
 RobotAllocator::RobotAllocator(
   std::shared_ptr<ConfigurationManager> config_manager,
@@ -103,8 +107,7 @@ auto RobotAllocator::allocate(
       suitability_func, session_capacity.fixed_robots);
   }
 
-  auto allocation = allocateRobotsGreedy(
-    requirements, selectable_robot_ids, world_model, allocation_state_, allocation_cost_config_);
+  auto allocation = allocateRobotsGreedy(requirements, selectable_robot_ids, world_model);
 
   crane_msgs::msg::RobotSelectResults results;
   for (const auto & [allocated_name, robot_ids] : allocation) {
@@ -135,7 +138,7 @@ auto RobotAllocator::allocate(
       }
 
       for (auto id : robot_ids) {
-        allocation_state_.updateAssignment(id, allocated_name);
+        prev_session_of_robot_.insert_or_assign(id, allocated_name);
       }
 
       // 次フレームの順序安定化のために割当順序を保存する
@@ -245,8 +248,7 @@ auto RobotAllocator::logAssignmentIfChanged(const std::string & current_assignme
 
 auto RobotAllocator::allocateRobotsGreedy(
   const std::vector<SessionRequirement> & requirements,
-  const std::vector<uint8_t> & available_robots, WorldModelWrapper::SharedPtr & world_model,
-  const AllocationState & prev_state, const AllocationCostConfig & config)
+  const std::vector<uint8_t> & available_robots, WorldModelWrapper::SharedPtr & world_model)
   -> std::unordered_map<std::string, std::vector<uint8_t>>
 {
   std::unordered_map<std::string, std::vector<uint8_t>> result;
@@ -262,35 +264,7 @@ auto RobotAllocator::allocateRobotsGreedy(
 
   auto remaining_robots = available_robots;
 
-  // 有効な連携ペアを先に確保する。優先度の高い守備役に受け手を奪われないようにする。
-  // 明示的な固定割当がある構成はその指定を優先する。
-  const auto & plan = world_model->getMsg().game_analysis.pass_plan;
-  const auto has_dynamic_role = [&](const std::string & name) {
-    return std::ranges::any_of(requirements, [&](const auto & req) {
-      return req.name == name && req.max_robots == 1 && req.fixed_robots.empty();
-    });
-  };
-  const bool fixed_conflict = std::ranges::any_of(requirements, [&](const auto & req) {
-    return (req.name == "emplace_robot" && req.max_robots > 0) ||
-           std::ranges::any_of(req.fixed_robots, [&](uint8_t id) {
-             return id == plan.kicker_id || id == plan.receiver_id;
-           });
-  });
-  if (
-    isUsablePassPlan(plan, *world_model) && has_dynamic_role("attacker_skill") &&
-    has_dynamic_role("pass_receive") && !fixed_conflict &&
-    std::ranges::find(remaining_robots, plan.kicker_id) != remaining_robots.end() &&
-    std::ranges::find(remaining_robots, plan.receiver_id) != remaining_robots.end()) {
-    result["attacker_skill"] = {static_cast<uint8_t>(plan.kicker_id)};
-    result["pass_receive"] = {static_cast<uint8_t>(plan.receiver_id)};
-    std::erase_if(
-      remaining_robots, [&](uint8_t id) { return id == plan.kicker_id || id == plan.receiver_id; });
-  }
-
   for (const auto & req : sorted_requirements) {
-    if (result.contains(req.name)) {
-      continue;
-    }
     if (remaining_robots.empty()) {
       RCLCPP_WARN(logger_, "Session「%s」に割り当てるロボットが不足しています", req.name.c_str());
       break;
@@ -338,8 +312,10 @@ auto RobotAllocator::allocateRobotsGreedy(
         }
         auto robot = world_model->getOurRobot(robot_id);
         double score = req.suitability_func(robot);
-        if (prev_state.wasAssignedTo(robot_id, req.name)) {
-          score -= config.hysteresis_bonus;
+        if (
+          const auto prev = prev_session_of_robot_.find(robot_id);
+          prev != prev_session_of_robot_.end() && prev->second == req.name) {
+          score -= kHysteresisBonus;
         }
         robot_scores.emplace_back(robot_id, score);
       }

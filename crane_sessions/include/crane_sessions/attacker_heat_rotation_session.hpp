@@ -9,7 +9,7 @@
 
 #include <algorithm>
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
-#include <crane_sessions/attacker_skill_session.hpp>
+#include <crane_sessions/attack_session.hpp>
 #include <functional>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
@@ -29,7 +29,7 @@ namespace crane
 /// allocator の `fixed_robots` 機構は使わず、suitability 関数の中で
 /// 「候補外排除」「現在割当の維持」「閾値超でローテ」を表現することで、
 /// ローテーションロジックをこのセッション内に閉じ込めている。
-class AttackerHeatRotationSession : public AttackerSkillSession
+class AttackerHeatRotationSession : public AttackSession
 {
 public:
   /// ローテーションが発火するモータ温度の既定しきい値（℃）。
@@ -45,7 +45,7 @@ public:
 
   COMPOSITION_PUBLIC explicit AttackerHeatRotationSession(
     WorldModelWrapper::SharedPtr & world_model, rclcpp::Node & node)
-  : AttackerSkillSession(world_model, node)
+  : AttackSession(world_model, node, "attacker_heat_rotation")
   {
     setUseCandidateRobots(true);
   }
@@ -53,20 +53,17 @@ public:
   auto getRobotSuitabilityFunc() const
     -> std::function<double(const std::shared_ptr<RobotInfo> &)> override
   {
+    // パスの間は、確定した出し手・受け手を変えない
+    if (getPhase() != Phase::DECIDE) {
+      return AttackSession::getRobotSuitabilityFunc();
+    }
     const std::unordered_set<uint8_t> candidates(
       candidate_robots_.begin(), candidate_robots_.end());
-
-    // 前ティックの割当をキャプチャ。閾値判定の基準になる。
-    std::vector<uint8_t> currently_assigned;
-    currently_assigned.reserve(robots.size());
-    for (const auto & r : robots) {
-      currently_assigned.push_back(r.id);
-    }
 
     const double trigger =
       getSessionParameter<double>("rotation_trigger_celsius", DEFAULT_ROTATION_TRIGGER_CELSIUS);
 
-    return [candidates, currently_assigned, trigger](const std::shared_ptr<RobotInfo> & robot) {
+    return [candidates, owner_id = owner_id_, trigger](const std::shared_ptr<RobotInfo> & robot) {
       // 候補外ロボットは事実上選ばれない高コストにする
       if (!candidates.empty() && candidates.count(robot->id) == 0) {
         return NON_CANDIDATE_COST;
@@ -77,9 +74,7 @@ public:
         max_temp = std::max(max_temp, static_cast<double>(t));
       }
 
-      const bool is_current =
-        std::find(currently_assigned.begin(), currently_assigned.end(), robot->id) !=
-        currently_assigned.end();
+      const bool is_current = robot->id == owner_id;
 
       // 現在割当ロボットが閾値未満なら、温度に関係なく維持する。
       // KEEP_CURRENT_COST は他候補が返す温度値（正）より必ず小さいため必ず選ばれる。

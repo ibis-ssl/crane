@@ -78,7 +78,6 @@ export class TestTab {
             <div class="rd-test__limits" data-effective="${s.limitsEffective}">
                 ${this._sliderHtml('maxVelocity', 'Max Vel')}
                 ${this._sliderHtml('maxAcceleration', 'Max Acc')}
-                ${this._sliderHtml('dampingGain', 'Damping')}
                 <div class="rd-hint">上限は送信のたびに同梱される値です。
                 動かしただけでは何も起きません（次の目標送信から効きます）。</div>
             </div>
@@ -125,7 +124,6 @@ export class TestTab {
         for (const sl of this._root.querySelectorAll('[data-limit]')) {
             sl.addEventListener('input', () => {
                 this._s.patch({ [sl.dataset.limit]: parseFloat(sl.value) });
-                if (sl.dataset.limit === 'dampingGain') this._v.sendPlannerDamping();
             });
         }
         this._root.querySelector('#test-cursor-follow')?.addEventListener('change', (e) => {

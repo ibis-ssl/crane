@@ -26,9 +26,8 @@ TheirPenaltyKickSession::calculatePositionCommand(
     Point target{};
     double target_y = (n > 1) ? -field_half_width + 2.0 * field_half_width * i / (n - 1) : 0.0;
     target << target_x, target_y;
+    command->beginCycle();
     command->setTargetPosition(target);
-    command->enableBallAvoidance();
-    command->enableGoalAreaAvoidance();
     command->setMaxVelocity("TheirPenaltyKickSession for non goalie", 1.5);
     robot_commands.push_back(command->getMsg());
   }
@@ -37,6 +36,7 @@ TheirPenaltyKickSession::calculatePositionCommand(
       world_model->getMsg().play_situation.command.value ==
       crane_msgs::msg::PlaySituation::THEIR_PENALTY_PREPARATION) {
       auto & cmd = goalie->commander();
+      cmd->beginCycle();
       cmd->setTargetPosition(world_model->getOurGoalCenter());
       cmd->lookAtBall();
       cmd->setMaxVelocity("TheirPenaltyKickSession for goalie", 1.5);

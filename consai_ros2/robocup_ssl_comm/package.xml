@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>robocup_ssl_comm</name>
-  <version>1.0.548</version>
+  <version>1.0.690</version>
   <description>This package provides components that communicate with RoboCup SSL official software.</description>
   <maintainer email="macakasit@gmail.com">shotaak</maintainer>
   <license>Apache License 2.0</license>
@@ -17,6 +17,7 @@
   <depend>rclcpp_components</depend>
   <depend>robocup_ssl_msgs</depend>
 
+  <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>crane_lint_common</test_depend>
 

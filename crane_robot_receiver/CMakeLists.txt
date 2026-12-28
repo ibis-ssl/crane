@@ -63,6 +63,31 @@ if(BUILD_TESTING)
   )
   target_include_directories(test_robot_feedback_protocol PRIVATE include)
   ament_target_dependencies(test_robot_feedback_protocol rclcpp)
+
+  ament_add_gtest(
+    test_cm4_diagnostics_protocol
+    test/test_cm4_diagnostics_protocol.cpp
+  )
+  target_include_directories(test_cm4_diagnostics_protocol PRIVATE include)
+
+  ament_add_gtest(
+    test_cm4_status_protocol
+    test/test_cm4_status_protocol.cpp
+  )
+  target_include_directories(test_cm4_status_protocol PRIVATE include)
+
+  ament_add_gtest(
+    test_feedback_subscription
+    test/test_feedback_subscription.cpp
+  )
+  target_include_directories(test_feedback_subscription PRIVATE include)
+  ament_target_dependencies(test_feedback_subscription rclcpp)
+
+  ament_auto_add_gtest(test_diagnostic_publisher
+    test/test_diagnostic_publisher.cpp
+    src/diagnostic_publisher.cpp
+  )
+  target_link_libraries(test_diagnostic_publisher fmt)
 endif()
 
 ament_auto_package(USE_SCOPED_HEADER_INSTALL_DIR)

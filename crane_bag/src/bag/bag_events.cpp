@@ -150,7 +150,7 @@ std::vector<Event> detect_ball_speed_spikes(const BagData & data, double thresho
 
   for (const auto & tm : data.world_models) {
     const auto & ball = tm.msg.ball_info;
-    double spd = std::sqrt(ball.velocity.x * ball.velocity.x + ball.velocity.y * ball.velocity.y);
+    double spd = ball_speed(ball);
     bool above = spd >= threshold;
 
     if (above && !prev_above) {
@@ -385,6 +385,9 @@ std::unordered_set<std::string> topics_for_event_types(const std::vector<std::st
       topics.insert("/robot_commands");
     } else if (t == EVENT_BALL_SPEED || t == EVENT_GOAL || t == EVENT_PASS) {
       topics.insert("/world_model");
+      if (t == EVENT_PASS) {
+        topics.insert("/pass_plan");
+      }
     } else if (t == EVENT_FOUL) {
       topics.insert("/referee");
     }

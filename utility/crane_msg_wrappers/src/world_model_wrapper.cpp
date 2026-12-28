@@ -20,43 +20,6 @@
 namespace crane
 {
 
-// BallOwnerCalculator - PImpl実装
-class BallOwnerCalculator
-{
-public:
-  explicit BallOwnerCalculator(WorldModelWrapper * world_model) : world_model_(world_model) {}
-
-  auto update() -> void;
-  auto updateScore(bool our_team) -> void;
-  [[nodiscard]] auto calculateScore(const std::shared_ptr<RobotInfo> & robot) const
-    -> BallOwnerScore;
-
-  [[nodiscard]] auto getOurFrontier() const -> std::optional<BallOwnerScore>
-  {
-    if (sorted_our_robots_.empty()) {
-      return std::nullopt;
-    } else {
-      return sorted_our_robots_.front();
-    }
-  }
-
-  [[nodiscard]] auto getTheirFrontier() const -> std::optional<BallOwnerScore>
-  {
-    if (sorted_their_robots_.empty()) {
-      return std::nullopt;
-    } else {
-      return sorted_their_robots_.front();
-    }
-  }
-
-private:
-  std::vector<BallOwnerScore> sorted_our_robots_;
-  std::vector<BallOwnerScore> sorted_their_robots_;
-  WorldModelWrapper * world_model_;
-  std::uint8_t our_frontier_ = 255;
-  std::uint8_t previous_our_frontier_ = 255;
-  static constexpr double HYSTERESIS_SCORE_BONUS = 1.2;
-};
 auto BallContact::update(bool is_contacted) -> void
 {
   auto now = std::chrono::system_clock::now();
@@ -72,13 +35,13 @@ auto BallContact::update(bool is_contacted) -> void
 }
 
 WorldModelWrapper::WorldModelWrapper(rclcpp::Node & node, bool setup_subscriber)
-: ball_owner_calculator_(std::make_unique<BallOwnerCalculator>(this)), point_checker(this)
+: point_checker(this)
 {
   // ヒトサッカーの台数は超えないはず
   constexpr uint8_t MAX_ROBOT_NUM = 20;
   for (uint8_t i = 0; i < MAX_ROBOT_NUM; i++) {
     // IDはスロット番号で固定する。未検出のスロットもIDを持っていないと、
-    // RobotInfo::id経由でスロットを参照する側（RVOのエージェント番号など）が
+    // RobotInfo::id経由でスロットを参照する側（配列の添字に使うプランナーなど）が
     // すべて0番に化けて、0番ロボットの状態を壊す。
     auto our_robot = std::make_shared<RobotInfo>();
     our_robot->id = i;
@@ -122,6 +85,7 @@ auto WorldModelWrapper::update(const crane_msgs::msg::WorldModel & world_model) 
   theirs_.max_allowed_bots = world_model.their_max_allowed_bots;
 
   ball_.fromMsg(world_model.ball_info);
+  slack_config_.updateFromMsg(world_model.slack_config);
   ball_.ball_speed_hysteresis.update(ball_.vel.norm());
   ball_.side_hysteresis.update(ball_.pos.y());
 
@@ -207,10 +171,6 @@ auto WorldModelWrapper::update(const crane_msgs::msg::WorldModel & world_model) 
     << std::min(-ours_.penalty_area.max_corner().x(), -ours_.penalty_area.min_corner().x()),
     ours_.penalty_area.min_corner().y();
 
-  if (ball_owner_calculator_enabled_) {
-    ball_owner_calculator_->update();
-  }
-
   for (auto & callback : callbacks) {
     callback();
   }
@@ -281,19 +241,20 @@ auto WorldModelWrapper::getLargestGoalAngleRangeFromPoint(
   }
 
   for (auto & obstacle : obstacle_robots) {
-    Point predicted_pos = obstacle->predictFuturePosition(from);
-    double distance = (predicted_pos - from).norm();
     constexpr double MACHINE_RADIUS = 0.1;
+    // シュートはロボットが寄せるより先に届くので、今の位置で遮りを見る
+    const Point obstacle_pos = obstacle->pose.pos;
+    const double distance = (obstacle_pos - from).norm();
 
     double center_angle = [&]() {
       if (goal_posts.first.x() < 0.) {
-        return normalizeAngle(getAngle(predicted_pos - from) + M_PI);
+        return normalizeAngle(getAngle(obstacle_pos - from) + M_PI);
       } else {
-        return getAngle(predicted_pos - from);
+        return getAngle(obstacle_pos - from);
       }
     }();
-    double diff_angle =
-      atan(MACHINE_RADIUS / std::sqrt(distance * distance - MACHINE_RADIUS * MACHINE_RADIUS));
+    // from がロボットに重なっているときは、ロボットのいる側の半分を塞ぐ
+    const double diff_angle = std::asin(std::min(1.0, MACHINE_RADIUS / distance));
 
     goal_range.erase(center_angle - diff_angle, center_angle + diff_angle);
   }
@@ -317,9 +278,9 @@ auto WorldModelWrapper::getLargestGoalAngleRangeFromPoint(
   return {target_angle, getAngleDiff(largest_interval.second, largest_interval.first)};
 }
 
-auto WorldModelWrapper::getBallSlackTime(
-  const Point & ball_origin, const Vector2 & ball_velocity, double time, const RobotList & robots,
-  const SlackTimeConfig & config) -> std::optional<SlackTimeResult>
+auto WorldModelWrapper::getSlackTimeAt(
+  const Point & intercept_point, const Vector2 & ball_velocity, double time,
+  const RobotList & robots, const SlackTimeConfig & config) -> std::optional<SlackTimeResult>
 {
   // https://www.youtube.com/live/bizGFvaVUIk?si=mFZqirdbKDZDttIA&t=1452
 
@@ -327,52 +288,39 @@ auto WorldModelWrapper::getBallSlackTime(
     return std::nullopt;
   }
 
-  Point intercept_point = ball_origin + ball_velocity * time;
-
   if (!std::isfinite(intercept_point.x()) || !std::isfinite(intercept_point.y())) {
     RCLCPP_WARN(
       rclcpp::get_logger("WorldModelWrapper"),
-      "getBallSlackTime: intercept_point is NaN, skipping processing");
+      "getSlackTimeAt: intercept_point is NaN, skipping processing");
     return std::nullopt;
   }
 
-  // 各ロボットの移動時間を計算し、その中で最小のものを選ぶ
-  // 敵の速度ベクトルも考慮して精度向上
+  // 各ロボットの到達時間を見積もり、最も早く着くロボットを選ぶ
+  const RobotMotionProfile profile{config.robot_max_acceleration, config.robot_max_velocity};
+  const InterceptApproach approach{
+    .ball_velocity = ball_velocity, .circling_radius = config.circling_radius};
   auto best_robot = ranges::min(
     robots | ranges::views::transform([&](const auto & robot) {
       return std::make_pair(
-        robot, getTravelTimeWithApproachPenalty(
-                 robot->pose.pos, robot->vel.linear, intercept_point, ball_velocity,
-                 config.robot_max_acceleration, config.robot_max_velocity, config.circling_radius));
+        robot, evaluateIntercept(
+                 intercept_point, time, robot->pose.pos, robot->vel.linear, profile, approach));
     }),
-    ranges::less{}, [](const auto & pair) { return pair.second; });
+    ranges::less{}, [](const auto & pair) { return pair.second.robot_time; });
 
-  double slack_time = time - best_robot.second;
+  double slack_time = best_robot.second.slack();
   if (!std::isfinite(slack_time)) {
     RCLCPP_WARN(
       rclcpp::get_logger("WorldModelWrapper"),
-      "getBallSlackTime: slack_time is NaN, skipping processing");
+      "getSlackTimeAt: slack_time is NaN, skipping processing");
     return std::nullopt;
   }
 
   return std::make_optional<SlackTimeResult>(
-    {.slack_time = slack_time, .intercept_point = intercept_point, .robot = best_robot.first});
-}
-
-auto WorldModelWrapper::getBallSlackTime(
-  double time, const RobotList & robots, const SlackTimeConfig & config)
-  -> std::optional<SlackTimeResult>
-{
-  return getBallSlackTime(ball_.pos, ball_.vel, time, robots, config);
-}
-
-auto WorldModelWrapper::getBallSlackTime(
-  const Point & intercept_point, double time, const RobotList & robots,
-  const SlackTimeConfig & config) -> std::optional<SlackTimeResult>
-{
-  // 事前計算済みのインターセプト地点をそのまま渡す。
-  // Vector2::Zero() を速度に指定することで intercept_point + Zero * time = intercept_point となる。
-  return getBallSlackTime(intercept_point, Vector2::Zero(), time, robots, config);
+    {.slack_time = slack_time,
+     .intercept_point = intercept_point,
+     .robot = best_robot.first,
+     .ball_time = best_robot.second.ball_time,
+     .robot_time = best_robot.second.robot_time});
 }
 
 auto WorldModelWrapper::getBallSequence(double t_horizon, double t_step)
@@ -385,7 +333,7 @@ auto WorldModelWrapper::getSlackInterceptPointAndSlackTimeArray(
   const RobotList & robots, const SlackTimeConfig & config) -> std::vector<SlackTimeResult>
 {
   // 減速モデル（BallPhysicsModel）を使ってボールシーケンスを生成する。
-  // 等速直線モデルとは異なり、実際のボール減速（~0.7 m/s²）を考慮した
+  // 等速直線モデルとは異なり、実際のボールの減速を考慮した
   // インターセプト候補を計算できる。
   std::vector<std::pair<Point, double>> ball_sequence;
   if (ball_.isMoving(config.velocity_epsilon)) {
@@ -413,9 +361,14 @@ auto WorldModelWrapper::getSlackInterceptPointAndSlackTimeArray(
          }) |
          ranges::views::transform([&](const auto & ball_state) -> std::optional<SlackTimeResult> {
            auto [p_ball, t_ball] = ball_state;
-           auto slack = getBallSlackTime(p_ball, t_ball, robots, config);
+           // その点を通るときのボール速度を渡す。ボールの後ろから追う機体には、
+           // 前へ回り込む時間が足される。
+           auto slack =
+             getSlackTimeAt(p_ball, ball_.getPredictedVelocity(t_ball), t_ball, robots, config);
            if (slack) {
-             slack->slack_time += config.slack_time_offset;
+             // 余裕を足した値を slack_time に入れる。足したぶんは margin に残す。
+             slack->margin = config.slack_time_offset;
+             slack->slack_time += slack->margin;
            }
            return slack;
          }) |
@@ -450,85 +403,6 @@ auto WorldModelWrapper::getMinMaxSlackInterceptPointAndSlackTime(
     slack_times, ranges::less{}, [](const auto & opt_pair) { return opt_pair.slack_time; });
 
   return {min_slack, max_slack};
-}
-
-auto BallOwnerCalculator::update() -> void
-{
-  previous_our_frontier_ = our_frontier_;
-
-  updateScore(true);
-  updateScore(false);
-
-  if (auto new_frontier = getOurFrontier()) {
-    our_frontier_ = new_frontier->robot->id;
-  } else {
-    our_frontier_ = 255;  // 利用可能ロボットなし
-  }
-}
-
-auto BallOwnerCalculator::updateScore(bool our_team) -> void
-{
-  auto robots = our_team ? world_model_->ours()
-                             .robotsWhere()
-                             .available()
-                             .excludeId(world_model_->getOurGoalieId())
-                             .get()
-                         : world_model_->theirs().robotsWhere().available().get();
-
-  auto scores = robots | ranges::views::transform([&](const std::shared_ptr<RobotInfo> & robot) {
-                  return calculateScore(robot);
-                }) |
-                ranges::to<std::vector>();
-
-  // ヒステリシス適用: 前フレームのfrontierロボットにスコアボーナス
-  if (our_team && previous_our_frontier_ != 255) {
-    for (auto & score : scores) {
-      if (score.robot->id == previous_our_frontier_) {
-        score.score += HYSTERESIS_SCORE_BONUS;
-        break;
-      }
-    }
-  }
-
-  ranges::sort(
-    scores, [](const BallOwnerScore & a, const BallOwnerScore & b) { return a.score > b.score; });
-
-  if (our_team) {
-    sorted_our_robots_ = std::move(scores);
-  } else {
-    sorted_their_robots_ = std::move(scores);
-  }
-}
-
-auto BallOwnerCalculator::calculateScore(const std::shared_ptr<RobotInfo> & robot) const
-  -> BallOwnerScore
-{
-  BallOwnerScore score;
-  score.robot = robot;
-  auto [min_slack, max_slack] = world_model_->getMinMaxSlackInterceptPointAndSlackTime({robot});
-  if (min_slack.has_value() && min_slack.value().slack_time > 0.) {
-    score.min_slack = min_slack->slack_time;
-    score.min_slack_pos_distance = (min_slack->intercept_point - world_model_->ball().pos).norm();
-    // min_slackが正（間に合う）ならボールに近いほうがスコアが高い
-    score.score = 100 - score.min_slack_pos_distance;
-  } else {
-    score.min_slack = 100.;
-    score.min_slack_pos_distance = 100.;
-    if (max_slack.has_value() && max_slack.value().slack_time > 0.) {
-      // 間に合わない場合は、max_slackが大きいほうがスコアが高い
-      score.score = max_slack.value().slack_time;
-    } else {
-      // どちらも間に合わない場合はスコアが低い
-      score.score = -100. - robot->getDistance(world_model_->ball().pos);
-    }
-  }
-
-  return score;
-}
-
-auto WorldModelWrapper::setBallOwnerCalculatorEnabled(bool enabled) -> void
-{
-  ball_owner_calculator_enabled_ = enabled;
 }
 
 auto WorldModelWrapper::getPenaltyAreaCorners(double offset_x, double offset_y) const

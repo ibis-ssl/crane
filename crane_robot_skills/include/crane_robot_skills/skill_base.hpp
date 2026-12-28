@@ -119,6 +119,7 @@ public:
 
   SkillInterface(uint8_t id, const std::shared_ptr<WorldModelWrapper> & wm)
   : command(std::make_shared<PositionCommandWrapper>(name, id, wm)),
+    owns_command_(true),
     visualizer(std::make_unique<crane::VisualizerMessageBuilder>("skill/" + name))
   {
     // スキル用ビジュアライザのデフォルトduration: 0.5秒
@@ -127,6 +128,7 @@ public:
 
   explicit SkillInterface(std::shared_ptr<PositionCommandWrapper> & command)
   : command(command),
+    owns_command_(false),
     visualizer(std::make_unique<crane::VisualizerMessageBuilder>("skill/" + command->name))
   {
     // スキル用ビジュアライザのデフォルトduration: 0.5秒
@@ -151,7 +153,9 @@ public:
 
   void setParameter(const std::string & key, const Point & value) { parameters[key] = value; }
 
-  virtual crane_msgs::msg::RobotCommand getRobotCommand() = 0;
+  virtual crane_msgs::msg::RobotCommand getRobotCommand() { return command->getMsg(); }
+
+  auto & commander() { return command; }
 
   template <class T>
   auto getParameter(const std::string & key) const
@@ -170,6 +174,9 @@ public:
 protected:
   std::shared_ptr<PositionCommandWrapper> command;
 
+  // 指令を自分で作ったか。親スキルの指令を共有しているなら false
+  const bool owns_command_;
+
   std::shared_ptr<WorldModelWrapper> world_model() const { return command->getWorldModel(); }
 
   std::shared_ptr<RobotInfo> robot() const { return command->getRobot(); }
@@ -180,18 +187,11 @@ protected:
 
   void prepareFrame()
   {
-    command->clearMaxVelocityFactors();
-    command->clearMaxAccelerationFactors();
-    command->clearPlanningFactors();
-
-    auto & msg = command->getEditableMsg();
-    msg.omega_limit = 10.0;
-    msg.current_pose.x = robot()->pose.pos.x();
-    msg.current_pose.y = robot()->pose.pos.y();
-    msg.current_pose.theta = robot()->pose.theta;
-    // 各スキルが明示的にkick系メソッドを呼ばない限りキックしない不変条件を保証する
-    msg.chip_enable = false;
-    msg.kick_power = 0.0f;
+    // 指令は毎周期作り直す。回避の無効化やキックは、必要な状態が毎周期設定する。
+    // 子スキルは、親がこの周期に設定した内容（速度の上限など）を引き継ぐ
+    if (owns_command_) {
+      command->beginCycle();
+    }
   }
 
   void finalizeFrame(Status status)
@@ -224,10 +224,6 @@ public:
   }
 
   virtual Status update() = 0;
-
-  crane_msgs::msg::RobotCommand getRobotCommand() override { return command->getMsg(); }
-
-  auto & commander() { return command; }
 };
 
 class SkillBaseWithState : public SkillInterface
@@ -305,10 +301,6 @@ public:
 
     return status;
   }
-
-  crane_msgs::msg::RobotCommand getRobotCommand() override { return command->getMsg(); }
-
-  auto & commander() { return command; }
 
   void addStateFunction(int state, StateFunctionType function)
   {

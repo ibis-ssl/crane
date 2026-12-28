@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -40,6 +41,12 @@ struct BallInfo
   Point3D position;
   Point2D velocity;
 };
+
+/// ボールの平面の速さ [m/s]
+inline double ball_speed(const BallInfo & ball)
+{
+  return std::sqrt(ball.velocity.x * ball.velocity.x + ball.velocity.y * ball.velocity.y);
+}
 
 struct RobotInfo
 {
@@ -79,9 +86,9 @@ struct WorldModel
   std::vector<RobotInfo> robot_info_theirs;
   /// header/stamp [ns]。ball_contact_last_ns との比較に使う（同一クロック保証）
   int64_t header_stamp_ns = 0;
-  // ─ 内包 game_analysis の抜粋（パス解析用。未記録の古いbagでは既定値）─
-  int32_t pass_target_id = -1;
-  int32_t recommended_pass_receiver_id = -1;
+  // ─ 内包 game_analysis の抜粋（パス解析用。欄が無いbagでは既定値）─
+  int32_t pass_target_id = -1;                ///< /pass_plan を配信する前の bag だけにある
+  int32_t recommended_pass_receiver_id = -1;  ///< 古い bag だけにある
   OngoingKickInfo ongoing_kick;
 };
 
@@ -147,7 +154,21 @@ struct GameAnalysis
 {
   int32_t recommended_attacker_id = 0;
   float attacker_suitability_score = 0;
-  int32_t pass_target_id = 0;
+  int32_t pass_target_id = -1;  ///< /pass_plan を配信する前の bag だけにある
+};
+
+// ─── PassPlan ─────────────────────────────────────────────────────────────────
+
+struct PassPlan
+{
+  // PassPlan.msg の STATE_* と同じ値
+  static constexpr uint8_t STATE_COMMITTED = 1;
+  static constexpr uint8_t STATE_KICKED = 2;
+
+  uint32_t plan_id = 0;
+  uint8_t state = 0;
+  int32_t kicker_id = -1;
+  int32_t receiver_id = -1;
 };
 
 // ─── RobotSelectResults ───────────────────────────────────────────────────────
