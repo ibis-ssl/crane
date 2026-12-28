@@ -13,6 +13,7 @@
 #include <crane_utils/time.hpp>
 #include <optional>
 #include <rclcpp/rclcpp.hpp>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -54,10 +55,11 @@ PlaySwitcher::PlaySwitcher(const rclcpp::NodeOptions & options)
   session_injection_sub = create_subscription<std_msgs::msg::String>(
     "/session_injection", 1, [&](const std_msgs::msg::String & msg) {
       // イベント注入（次のレフェリーイベント発生まで有効。
-      // ROBOT_TEST の場合は明示的解除またはHALTまで保持）
+      // 1 台だけを動かす ROBOT_TEST と TEST は、ほかの注入か新しい HALT まで保持）
       RCLCPP_INFO_STREAM(this->get_logger(), "[SESSION_INJECTION] " << msg.data);
-      is_test_mode_injected_ = (msg.data == "ROBOT_TEST");
-      is_startup_test_mode_ = is_startup_test_mode_ && is_test_mode_injected_;
+      is_test_mode_injected_ = (msg.data == "ROBOT_TEST" || msg.data == "TEST");
+      // TEST は機体が走り続けるので、レフェリーが途絶えたら止める安全策を外さない
+      is_startup_test_mode_ = is_startup_test_mode_ && msg.data == "ROBOT_TEST";
       play_situation_msg.command =
         getSituationCommandNamedInt(crane_msgs::msg::PlaySituation::INJECTION);
       play_situation_msg.header.stamp = now();
@@ -76,13 +78,15 @@ auto PlaySwitcher::referee_callback(const robocup_ssl_msgs::msg::Referee & msg) 
     RCLCPP_WARN(get_logger(), "レフェリーメッセージの受信が復帰しました");
   }
 
-  // ROBOT_TEST 注入中は、新しく出された緊急停止（HALT）以外の外部レフェリーコマンドによる
+  // ROBOT_TEST・TEST 注入中は、新しく出された緊急停止（HALT）以外の外部レフェリーコマンドによる
   // 自動上書きを抑制する。出続けているだけの HALT では解除しない（解除すると、HALT の次の
-  // コマンドで勝手に試合状況へ移る）。定期再送は command_counter が変わらない
-  const bool is_new_halt = has_received_referee_ &&
-                           msg.command.value == robocup_ssl_msgs::msg::RefereeCommand::HALT &&
-                           (latest_raw_referee.command.value != msg.command.value ||
-                            latest_raw_referee.command_counter != msg.command_counter);
+  // コマンドで勝手に試合状況へ移る）。定期再送は command_counter が変わらない。
+  // 初めて受信した HALT は、出続けているものか分からないので、起動時指定の ROBOT_TEST 以外は止める
+  const bool is_new_halt =
+    msg.command.value == robocup_ssl_msgs::msg::RefereeCommand::HALT &&
+    (has_received_referee_ ? latest_raw_referee.command.value != msg.command.value ||
+                               latest_raw_referee.command_counter != msg.command_counter
+                           : !is_startup_test_mode_);
   has_received_referee_ = true;
   bool releases_test_mode = false;
   if (is_test_mode_injected_) {
@@ -177,8 +181,9 @@ auto PlaySwitcher::referee_callback(const robocup_ssl_msgs::msg::Referee & msg) 
     }
   }
 
-  // HALT が出ている状態で出し直された HALT は RAW コマンドが変化しないので、ここで反映する
-  if (releases_test_mode && !next_play_situation) {
+  // HALT が出ている状態で出し直された HALT は RAW コマンドが変化せず、途絶からの復帰と重なると
+  // 途絶前の試験に戻す判定になることもあるので、ここで HALT に決める
+  if (releases_test_mode) {
     next_play_situation = PlaySituation::HALT;
     inplay_command_info.reason = "HALT：テストモードを解除";
   }
@@ -246,13 +251,18 @@ void PlaySwitcher::check_referee_timeout()
     return;
   }
 
+  // 試験中に STOP へ移すと、ほかの機体が試合の配置に動く。HALT で全機を止め、受信が戻っても
+  // 自動では再開しない（再開するには注入し直す）
+  const auto next_command = is_test_mode_injected_ ? PlaySituation::HALT : PlaySituation::STOP;
+  const std::string next_name = is_test_mode_injected_ ? "HALT" : "STOP";
   RCLCPP_WARN(
-    get_logger(), "レフェリーメッセージが%.1f秒受信できていません。安全のためSTOPに遷移します。",
-    elapsed_sec);
+    get_logger(), "レフェリーメッセージが%.1f秒受信できていません。安全のため%sに遷移します。",
+    elapsed_sec, next_name.c_str());
   play_situation_before_timeout_ = current_cmd;
 
-  play_situation_msg.command = getSituationCommandNamedInt(PlaySituation::STOP);
-  play_situation_msg.reason_text = "レフェリーメッセージタイムアウト：安全のためSTOPに遷移";
+  play_situation_msg.command = getSituationCommandNamedInt(next_command);
+  play_situation_msg.reason_text =
+    "レフェリーメッセージタイムアウト：安全のため" + next_name + "に遷移";
   play_situation_msg.header.stamp = current_time;
   play_situation_pub->publish(play_situation_msg);
 }
