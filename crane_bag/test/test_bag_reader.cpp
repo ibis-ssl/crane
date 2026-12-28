@@ -145,7 +145,8 @@ TEST_F(BagReaderTest, ReadsFirstPartOfTruncatedBagWithWarning)
 
   ::testing::internal::CaptureStderr();
   const auto data = cb::BagReader::read(path);
-  EXPECT_NE(::testing::internal::GetCapturedStderr().find("途中で切れて"), std::string::npos);
+  EXPECT_NE(
+    ::testing::internal::GetCapturedStderr().find("正常に終わっていない"), std::string::npos);
   EXPECT_EQ(data.pass_plans.size(), 3u);
 }
 
@@ -154,8 +155,10 @@ TEST_F(BagReaderTest, ThrowsWhenTruncatedBeforeFirstMessage)
   const std::string path = write_bag(plans(true));
   truncate_at(path, 1);
   EXPECT_NE(
-    error_of([&] { cb::BagReader::read_info(path); }).find("途中で切れて"), std::string::npos);
-  EXPECT_NE(error_of([&] { cb::BagReader::read(path); }).find("途中で切れて"), std::string::npos);
+    error_of([&] { cb::BagReader::read_info(path); }).find("正常に終わっていない"),
+    std::string::npos);
+  EXPECT_NE(
+    error_of([&] { cb::BagReader::read(path); }).find("正常に終わっていない"), std::string::npos);
 }
 
 TEST_F(BagReaderTest, BrokenMessageIsSkippedWithReason)
@@ -174,6 +177,44 @@ TEST_F(BagReaderTest, ThrowsWithReasonWhenNothingIsReadable)
   const std::string path = write_bag({{0x04, 0x22, 0x4d, 0x18, 0x00}});  // LZ4
   const std::string error = error_of([&] { cb::BagReader::read(path); });
   EXPECT_NE(error.find("CDR でも zstd でもない"), std::string::npos) << error;
+}
+
+TEST_F(BagReaderTest, ThrowsWhenAllPayloadsAreEmpty)
+{
+  const std::string path = write_bag({{}, {}});
+  const std::string error = error_of([&] { cb::BagReader::read(path); });
+  EXPECT_NE(error.find("本体が空"), std::string::npos) << error;
+}
+
+TEST_F(BagReaderTest, ThrowsWhenDeclaredSizeIsAbnormal)
+{
+  // 展開後の大きさに 2^40 バイトと書いた zstd の先頭（8 バイトの大きさ・単一セグメント）
+  const std::string path = write_bag({{0x28, 0xb5, 0x2f, 0xfd, 0xe0, 0, 0, 0, 0, 0, 1, 0, 0}});
+  const std::string error = error_of([&] { cb::BagReader::read(path); });
+  EXPECT_NE(error.find("大きさが異常"), std::string::npos) << error;
+}
+
+TEST_F(BagReaderTest, ThrowsWhenDataIsBrokenBeforeFirstMessage)
+{
+  const std::string path = write_bag(plans(true));
+  // 先頭のチャンク（opcode 0x06）の長さを壊す。末尾の要約は読めるまま残る
+  std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+  file.seekg(8);
+  while (file.peek() != 0x06) {
+    file.get();
+    uint64_t length = 0;
+    file.read(reinterpret_cast<char *>(&length), sizeof(length));
+    file.seekg(static_cast<std::streamoff>(length), std::ios::cur);
+    ASSERT_TRUE(file.good());
+  }
+  file.seekp(static_cast<std::streamoff>(file.tellg()) + 1);
+  file.write("\xff\xff\xff\xff\xff\xff\xff\x7f", 8);
+  file.close();
+
+  ::testing::internal::CaptureStderr();
+  const std::string error = error_of([&] { cb::BagReader::read(path); });
+  ::testing::internal::GetCapturedStderr();
+  EXPECT_NE(error.find("壊れていて"), std::string::npos) << error;
 }
 
 TEST_F(BagReaderTest, ReadsNanosecondTimestampNotRepresentableAsDouble)

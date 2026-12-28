@@ -69,6 +69,9 @@ class PayloadDecoder
 public:
   RosMsgParser::Span<const uint8_t> decode(const uint8_t * data, size_t size)
   {
+    if (size == 0) {
+      throw std::runtime_error("本体が空です");
+    }
     if (data[0] == 0x00) {
       return {data, size};
     }
@@ -78,6 +81,10 @@ public:
     }
     if (content_size == ZSTD_CONTENTSIZE_UNKNOWN) {
       throw std::runtime_error("zstd の展開後の大きさが記録されていません");
+    }
+    // 壊れた大きさのまま巨大な領域を確保しないための上限
+    if (content_size > kMaxMessageSize) {
+      throw std::runtime_error("zstd の展開後の大きさが異常です");
     }
     buffer_.resize(content_size);
     const size_t written =
@@ -89,6 +96,7 @@ public:
   }
 
 private:
+  static constexpr size_t kMaxMessageSize = 256 * 1024 * 1024;  // [byte]
   std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> context_{ZSTD_createDCtx(), &ZSTD_freeDCtx};
   std::vector<uint8_t> buffer_;
 };
@@ -154,9 +162,10 @@ void open_bag(mcap::McapReader & reader, const std::string & bag_path)
     const auto & stats = reader.statistics();
     if (!stats || stats->messageCount == 0) {
       throw std::runtime_error(
-        "bag が途中で切れていて、読めるメッセージがありません: " + mcap_path);
+        "記録が正常に終わっていない bag で、読めるメッセージがありません: " + mcap_path);
     }
-    std::fprintf(stderr, "警告: bag が途中で切れています。残っている範囲だけを読みます\n");
+    std::fprintf(
+      stderr, "警告: 記録が正常に終わっていない bag です。残っている範囲だけを読みます\n");
   }
 }
 
@@ -306,7 +315,6 @@ BagData BagReader::read(const std::string & bag_path, const ReadOptions & opts)
 
     const uint8_t * raw = reinterpret_cast<const uint8_t *>(view.message.data);
     size_t raw_size = view.message.dataSize;
-    if (raw_size == 0) continue;
 
     auto & result = results[topic];
     ++result.attempted;
@@ -362,6 +370,9 @@ BagData BagReader::read(const std::string & bag_path, const ReadOptions & opts)
 
   reader.close();
   if (!first_problem.empty()) {
+    if (results.empty()) {
+      throw std::runtime_error("bag が壊れていて、対象のメッセージを読めません: " + first_problem);
+    }
     std::fprintf(
       stderr, "警告: bag に壊れた部分があります。読めた範囲だけを解析します: %s\n",
       first_problem.c_str());
