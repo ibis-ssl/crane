@@ -52,6 +52,7 @@ auto RobotAllocator::allocate(
   session_registry_->clear();
 
   std::vector<SessionRequirement> requirements;
+  std::unordered_map<std::string, SessionBase::SharedPtr> sessions;
   int priority = 0;
   for (const auto & session_capacity : session_capacities) {
     if (session_capacity.max_robots <= 0) {
@@ -61,6 +62,7 @@ auto RobotAllocator::allocate(
     auto session = session_registry_->getOrCreatePlanner(
       session_capacity.session_name, world_model, node, prev_available_planners,
       session_capacity.params);
+    sessions.emplace(session_capacity.session_name, session);
 
     // allocator は fixed_robots の存在をもって固定候補ありとみなし、
     // 固定IDを優先確保しつつ不足分は動的割当にフォールバックする。
@@ -96,6 +98,7 @@ auto RobotAllocator::allocate(
       }
     }
 
+    session->prepareAllocation(session_capacity.max_robots);
     auto suitability_func = session->getRobotSuitabilityFunc();
 
     int desired = session->getDesiredRobotNumber(session_capacity.max_robots);
@@ -111,31 +114,15 @@ auto RobotAllocator::allocate(
 
   crane_msgs::msg::RobotSelectResults results;
   for (const auto & [allocated_name, robot_ids] : allocation) {
-    // session_capacitiesを1回だけ検索（フォールバック生成とmin/max取得の両方で使い回す）
-    auto capacity_it = std::find_if(
+    const auto capacity_it = std::find_if(
       session_capacities.begin(), session_capacities.end(),
       [&allocated_name](const auto & s) { return s.session_name == allocated_name; });
 
-    auto session_it = std::find_if(
-      session_registry_->getAllPlanners().begin(), session_registry_->getAllPlanners().end(),
-      [&allocated_name](const auto & t) { return t->name == allocated_name; });
-
-    SessionBase::SharedPtr session;
-    if (session_it != session_registry_->getAllPlanners().end()) {
-      session = *session_it;
-    } else if (capacity_it != session_capacities.end()) {
-      // 見つからない場合は新規生成（通常はここには来ない）
-      session = session_registry_->getOrCreatePlanner(
-        allocated_name, world_model, node, prev_available_planners, capacity_it->params);
-    }
-
-    if (session) {
+    // 台数と適性を決めたインスタンスに、そのまま機体を渡す
+    if (const auto & session = sessions.at(allocated_name); session) {
       // GlobalRobotAllocatorが選択したロボットを直接設定（getSelectedRobotsをバイパス）
       session->setAllocatedRobots(robot_ids);
-
-      if (session_it == session_registry_->getAllPlanners().end()) {
-        session_registry_->addPlanner(session);
-      }
+      session_registry_->addPlanner(session);
 
       for (auto id : robot_ids) {
         prev_session_of_robot_.insert_or_assign(id, allocated_name);
