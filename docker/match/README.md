@@ -7,7 +7,7 @@ Docker Composeと利用可能なCraneイメージが必要。リポジトリル�
 CRANE_TAG=<利用可能なタグ> ./scripts/match/run_local.sh
 ```
 
-相手は環境変数 `OPPONENT` で選ぶ。値は [opponents/](opponents/) のディレクトリ名で、省略時は `tigers`（TIGERs Mannheim の Sumatra）。`crane` のときは、相手のイメージを `OPPONENT_CRANE_TAG` で選ぶ。省略時は `scenario-develop` で、手元に古いものがあればそれを使うので、先に `docker pull` する。
+相手は環境変数 `OPPONENT` で選ぶ。値は [opponents/](opponents/) のディレクトリ名で、省略時は `tigers`（TIGERs Mannheim の Sumatra）。`erforce` は ER-Force の GLaDOS。`crane` のときは、相手のイメージを `OPPONENT_CRANE_TAG` で選ぶ。省略時は `scenario-develop` で、手元に古いものがあればそれを使うので、先に `docker pull` する。
 
 このスクリプトは開始時に既存コンテナ・ボリュームを停止・削除し、`docker/match/results/` を消去する。前回の結果が必要なら先に退避する。
 
@@ -76,6 +76,10 @@ gh run download <run-id> -p 'match-result-*' -D results/<run-id>
 - `ssl-game-controller` の環境変数 `OPPONENT_NAME` に、Game Controller に登録するチーム名を書きます。結果の表示にもこの名前を使います。`/`・`&`・`\`・`"` は使えません。
 - 相対パスの基準は、相手のディレクトリではなく `docker/match/` です。
 - 共通のサービスの設定を変えたいときは、同じサービス名で上書きします。
+
+### ER-Force のイメージ
+
+ER-Force は画面なしで対戦できるイメージを配っていないので、[ibis-ssl/framework の `erforce-ai` ブランチ](https://github.com/ibis-ssl/framework/tree/erforce-ai)で作っています。本家の版を上げるときは、このブランチに取り込み、公開されたイメージのタグを [opponents/erforce/compose.yaml](opponents/erforce/compose.yaml) に書きます。手元のイメージを試すときは `ERFORCE_AI_TAG` で指定します。
 
 ## ネットワークと結果
 
