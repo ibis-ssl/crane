@@ -38,7 +38,7 @@ void CenterStopKick::initialize()
   });
 
   addStateFunction(static_cast<int>(CenterStopKickState::WAIT_BALL_STOP), [this]() -> Status {
-    command->stopHere();
+    command->stopHere().disableBallAvoidance().disableGoalAreaAvoidance();
     return Status::RUNNING;
   });
 
@@ -98,7 +98,7 @@ void CenterStopKick::initialize()
   });
 
   addStateFunction(static_cast<int>(CenterStopKickState::KICK_COMPLETE), [this]() -> Status {
-    command->stopHere();
+    command->stopHere().disableBallAvoidance().disableGoalAreaAvoidance();
 
     auto now = rclcpp::Clock().now();
 

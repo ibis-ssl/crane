@@ -1,13 +1,14 @@
 #!/bin/bash
 # Docker開発環境の起動スクリプト
 # Usage:
-#   ./scripts/docker-dev.sh [sim|real] [--minimal] [--robot-manager|--no-debug] [docker-compose-args...]
+#   ./scripts/docker-dev.sh [sim|real] [--minimal | --manual-tracker] [--robot-manager|--no-debug] [docker-compose-args...]
 #
 # Examples:
 #   ./scripts/docker-dev.sh                     # sim環境(ER-Force)
 #   ./scripts/docker-dev.sh --minimal           # 最小構成(シミュレータ + GCのみ)
 #   ./scripts/docker-dev.sh -d                  # sim環境(バックグラウンド)
 #   ./scripts/docker-dev.sh --robot-manager     # robot-managerあり(sim環境)
+#   ./scripts/docker-dev.sh sim --manual-tracker up -d # トラッカーはホストで別起動
 #   ./scripts/docker-dev.sh down                # 停止
 
 set -e
@@ -23,6 +24,7 @@ COMPOSE_FILE="docker/dev/docker-compose.yaml"
 MODE="sim"
 ENABLE_ROBOT_MANAGER=""
 MINIMAL=false
+MANUAL_TRACKER=false
 DOCKER_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -37,6 +39,10 @@ while [[ $# -gt 0 ]]; do
         ;;
     --minimal)
         MINIMAL=true
+        shift
+        ;;
+    --manual-tracker)
+        MANUAL_TRACKER=true
         shift
         ;;
     --no-debug)
@@ -101,6 +107,50 @@ detect_compose_command() {
 
 COMPOSE_COMMAND="$(detect_compose_command)"
 
+export CRANE_RECORDER_MODE="$MODE"
+compose=(docker compose -f "$COMPOSE_FILE")
+if [[ $MODE == "sim" ]]; then
+    compose+=(--profile sim-erforce)
+fi
+
+if [[ $MANUAL_TRACKER == true ]]; then
+    if [[ $MODE != sim || $MINIMAL == true ]]; then
+        echo "--manual-tracker は sim 専用です。--minimal とは併用できません。" >&2
+        exit 2
+    fi
+
+    # サービス名や別構成を渡せると、トラッカー除外を保証できない。
+    if [[ ${DOCKER_ARGS[0]:-} == up ]]; then
+        DOCKER_ARGS=("${DOCKER_ARGS[@]:1}")
+    fi
+    if ((${#DOCKER_ARGS[@]} > 1)) || [[ -n ${DOCKER_ARGS[0]+set} && ${DOCKER_ARGS[0]} != -d && ${DOCKER_ARGS[0]} != --detach ]]; then
+        echo "使い方: ./scripts/docker-dev.sh sim --manual-tracker up [-d]" >&2
+        exit 2
+    fi
+    DOCKER_ARGS=(up "${DOCKER_ARGS[@]}")
+
+    export TRACKER_PORT=11010
+    running_services=$("${compose[@]}" ps --all --status running --status restarting --status paused --services) || exit 1
+    if grep -xEq 'duck-tracker|autoref-erforce' <<<"$running_services"; then
+        echo "既存のトラッカーを停止してから再実行してください。./scripts/docker-dev.sh sim ps --all で確認し、対象だけを docker stop <コンテナ名> で停止します。" >&2
+        exit 1
+    fi
+
+    services=$("${compose[@]}" config --services) || exit 1
+    manual_services=()
+    while IFS= read -r service; do
+        case "$service" in
+        "" | duck-tracker | autoref-erforce) ;;
+        *) manual_services+=("$service") ;;
+        esac
+    done <<<"$services"
+    if ((${#manual_services[@]} == 0)); then
+        echo "手動トラッカーモードで起動できるサービスがありません。" >&2
+        exit 1
+    fi
+    DOCKER_ARGS+=(--no-deps "${manual_services[@]}")
+fi
+
 # マルチキャスト設定のチェック＆ブロック実行 (simモードのup時のみ)
 # 注: simモード専用のネットワーク隔離設定であり、realモードで適用すると実機の
 #     Vision/Refereeを受信できなくなる。realモード起動時は逆に必ず解除する（下記参照）。
@@ -111,7 +161,7 @@ if [[ $COMPOSE_COMMAND == "up" ]] && [[ $MODE == "sim" ]]; then
     echo "     iptablesによる遮断も併用して確実に漏洩を防ぎます)" >&2
     echo "    未設定の項目があれば sudo パスワードの入力が必要です..." >&2
     echo "======================================================================" >&2
-    if sudo "$REPO_ROOT/scripts/setup-multicast.sh"; then
+    if "$REPO_ROOT/scripts/setup-multicast.sh" --check >&2 || sudo "$REPO_ROOT/scripts/setup-multicast.sh"; then
         echo "" >&2
     else
         echo "❌ マルチキャスト隔離設定に失敗したため、ネットワーク保護のため起動を中断します。" >&2
@@ -134,6 +184,9 @@ if [[ $MODE == "sim" ]]; then
     echo "シミュレータ: ER-Force"
 fi
 echo "最小構成 (--minimal): $MINIMAL"
+if [[ $MANUAL_TRACKER == true ]]; then
+    echo "トラッカー: 手動起動"
+fi
 echo "robot-manager: $ENABLE_ROBOT_MANAGER"
 echo "compose command: $COMPOSE_COMMAND"
 echo "Compose file: $COMPOSE_FILE"
@@ -144,7 +197,7 @@ echo ""
 HAS_SUBCOMMAND=false
 for arg in "${DOCKER_ARGS[@]}"; do
     case "$arg" in
-    up | down | build | ps | stop | restart | logs | config | exec | run | pull | create | kill | rm | top)
+    up | down | build | ps | start | stop | restart | logs | config | exec | run | pull | create | kill | rm | top)
         HAS_SUBCOMMAND=true
         break
         ;;
@@ -164,21 +217,52 @@ else
     export ROBOT_MANAGER_ENABLED=0
 fi
 
+if [[ $MODE == "sim" ]]; then
+    export DUCK_TRACKER_PROFILE=sim
+else
+    export VISION_PORT=10006 REFEREE_PORT=10003 DUCK_TRACKER_PROFILE=default
+fi
+
 # 最小構成モード: シミュレータ本体、GC (8081)、Vision Client (8082)、Web Debugger (8090)、AutoRef のみを起動。
 # ER-Force では cm4-sim も「シミュレータ本体」に含める。標準構成では Crane の送信先は
-# cm4-sim(12345) であり、これを外すと simulator-cli は 12346 で待つので指令が誰にも届かない。
+# cm4-sim(12400+id) であり、これを外すと simulator-cli は 12346 で待つので指令が誰にも届かない。
 if [[ $MINIMAL == "true" ]] && [[ $COMPOSE_COMMAND == "up" ]]; then
     if [[ $MODE == "sim" ]]; then
-        DOCKER_ARGS+=("erforce-sim" "cm4-sim" "ssl-game-controller" "ssl-vision-client" "web-debugger" "autoref-erforce")
+        DOCKER_ARGS+=("erforce-sim" "cm4-sim" "ssl-game-controller" "ssl-vision-client" "web-debugger")
     else
         DOCKER_ARGS+=("ssl-game-controller" "ssl-vision-client" "web-debugger")
     fi
+    services=$("${compose[@]}" config --services)
+    if grep -qx autoref-erforce <<<"$services" && [[ $MODE == sim ]]; then
+        DOCKER_ARGS+=("autoref-erforce")
+    fi
+    if grep -qx duck-tracker <<<"$services"; then
+        DOCKER_ARGS+=("duck-tracker")
+    fi
 fi
 
-if [[ $MODE == "sim" ]]; then
-    # シミュレーション環境(status-board有効)
-    docker compose -f "$COMPOSE_FILE" --profile sim-erforce "${DOCKER_ARGS[@]}"
-else
-    # 実機環境(Visionポート変更、status-board無効)
-    VISION_PORT=10006 REFEREE_PORT=10003 TRACKER_PORT=10010 docker compose -f "$COMPOSE_FILE" "${DOCKER_ARGS[@]}"
-fi
+# 録画は <保存先>/<日本時間の日付>/{ssl,duck}/ に置く（rosbag は crane.launch.xml が rosbag/ に作る）。
+LOG_ROOT="${IBIS_LOG_DIR:-$HOME/ibis_logs}"
+LOG_DAY_DIR="$LOG_ROOT/$(TZ=Asia/Tokyo date +%F)"
+export CRANE_SSL_LOG_DIR="$LOG_DAY_DIR/ssl" CRANE_DUCK_LOG_DIR="$LOG_DAY_DIR/duck"
+
+# Duck の標準出力は、コンテナが消える操作の前にファイルへ残す。名前はコンテナの起動時刻（UTC）で、
+# 公式ログ（.log.gz）と同じ書式。同じコンテナを何度保存しても同じファイルを上書きする。
+save_duck_logs() {
+    local started name dir
+    started=$(docker inspect -f '{{.State.StartedAt}}' crane-duck-tracker 2>/dev/null) || return 0
+    name=$(date -u -d "$started" +%Y-%m-%d_%H-%M-%S 2>/dev/null) || return 0
+    dir="$LOG_ROOT/$(TZ=Asia/Tokyo date -d "$started" +%F)/duck"
+    mkdir -p "$dir"
+    docker logs --timestamps crane-duck-tracker >"$dir/$name.duck.log" 2>&1 || true
+}
+
+case "$COMPOSE_COMMAND" in
+up | down | stop | restart | rm | kill | run | create) save_duck_logs ;;
+esac
+# bind mount 元が無いと Docker が root で作り、UID 1000 のコンテナが書けなくなる。
+case "$COMPOSE_COMMAND" in
+up | run | create) mkdir -p "$CRANE_SSL_LOG_DIR" "$CRANE_DUCK_LOG_DIR" ;;
+esac
+
+"${compose[@]}" "${DOCKER_ARGS[@]}"

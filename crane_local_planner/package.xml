@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>crane_local_planner</name>
-  <version>1.0.546</version>
+  <version>1.0.690</version>
   <description>Facilitate pass between robots</description>
   <maintainer email="ibis.ssl.team@gmail.com">ibis-ssl</maintainer>
   <license>MIT</license>
@@ -20,7 +20,6 @@
   <depend>libgoogle-glog-dev</depend>
   <depend>rclcpp</depend>
   <depend>rclcpp_components</depend>
-  <depend>rvo2_vendor</depend>
   <depend>std_msgs</depend>
   <depend>tbb</depend>
 

@@ -23,6 +23,7 @@ endif()
 
 find_package(ament_cmake_auto REQUIRED)
 ament_auto_find_build_dependencies()
+find_package(zstd REQUIRED)
 
 # Bag Analysis CLI Tool
 ament_auto_add_executable(crane_bag
@@ -46,6 +47,7 @@ target_link_libraries(crane_bag
   rosx_introspection::rosx_introspection
   mcap_vendor::mcap
   magic_enum::magic_enum
+  zstd::zstd
 )
 
 if(BUILD_TESTING)
@@ -60,6 +62,22 @@ if(BUILD_TESTING)
     src/bag/bag_events.cpp src/bag/bag_pass.cpp)
   target_include_directories(test_bag_events PRIVATE src/bag)
   target_link_libraries(test_bag_events magic_enum::magic_enum)
+
+  ament_auto_add_gtest(test_bag_tracking test/test_bag_tracking.cpp src/bag/bag_tracking.cpp)
+  target_include_directories(test_bag_tracking PRIVATE src/bag)
+
+  ament_auto_add_gtest(test_bag_survey test/test_bag_survey.cpp src/bag/bag_survey.cpp)
+  target_include_directories(test_bag_survey PRIVATE src/bag)
+
+  ament_auto_add_gtest(test_bag_reader test/test_bag_reader.cpp
+    src/bag/bag_reader.cpp src/bag/msg_extractors.cpp)
+  target_include_directories(test_bag_reader PRIVATE src/bag)
+  target_compile_definitions(test_bag_reader PRIVATE span_CONFIG_SELECT_SPAN=1)
+  target_link_libraries(test_bag_reader
+    rosx_introspection::rosx_introspection
+    mcap_vendor::mcap
+    zstd::zstd
+  )
 
   ament_auto_add_gtest(test_kick_stats test/test_kick_stats.cpp src/bag/bag_kick_stats.cpp)
   target_include_directories(test_kick_stats PRIVATE src/bag)

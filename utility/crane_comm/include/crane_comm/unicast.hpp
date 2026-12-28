@@ -22,6 +22,7 @@
 #include <boost/asio.hpp>
 #include <exception>
 #include <functional>
+#include <optional>
 #include <rclcpp/logging.hpp>
 #include <stdexcept>
 #include <string>
@@ -67,8 +68,14 @@ struct AsioContext
 class AsyncUdpReceiver
 {
 public:
+  /// UDP の 1 データグラムの上限。バッファがこれより小さいと、入りきらない分は黙って捨てられる。
+  /// 審判のメッセージは反則が重なると 2048 バイトを超えるので、既定では必ず入る大きさにする。
+  static constexpr size_t MAX_DATAGRAM_SIZE = 65536;
+
   AsyncUdpReceiver(
-    asio::io_context & io_ctx, const std::string & host, const int port, size_t buffer_size = 2048)
+    asio::io_context & io_ctx, const std::string & host, const int port,
+    size_t buffer_size = MAX_DATAGRAM_SIZE,
+    std::optional<asio::ip::address_v4> multicast_interface = std::nullopt)
   : socket_(io_ctx, asio::ip::udp::v4()), recv_buffer_(buffer_size)
   {
     asio::ip::address addr = asio::ip::address::from_string(host);
@@ -77,16 +84,28 @@ public:
     socket_.set_option(asio::socket_base::reuse_address(true), ec);
     socket_.set_option(reuse_port(true), ec);
 
+    if (multicast_interface) {
+      if (!addr.is_multicast()) {
+        throw std::invalid_argument("multicast_interface requires a multicast destination");
+      }
+      // Linux defaults to delivering traffic for groups joined by other sockets.
+      using multicast_all = asio::detail::socket_option::boolean<IPPROTO_IP, IP_MULTICAST_ALL>;
+      socket_.set_option(multicast_all(false));
+    }
+
     socket_.bind(
-      addr.is_multicast() ? asio::ip::udp::endpoint(asio::ip::udp::v4(), port)
-                          : asio::ip::udp::endpoint(addr, port),
+      addr.is_multicast() && !multicast_interface
+        ? asio::ip::udp::endpoint(asio::ip::udp::v4(), port)
+        : asio::ip::udp::endpoint(addr, port),
       ec);
     if (ec) {
       RCLCPP_ERROR(rclcpp::get_logger("crane_comm"), "[ERROR] bind失敗: %s", ec.message().c_str());
       throw std::runtime_error("bind failed: " + ec.message());
     }
 
-    if (addr.is_multicast()) {
+    if (multicast_interface) {
+      socket_.set_option(asio::ip::multicast::join_group(addr.to_v4(), *multicast_interface));
+    } else if (addr.is_multicast()) {
       try {
         struct ifaddrs * interfaces = nullptr;
         if (getifaddrs(&interfaces) == -1) {
@@ -144,6 +163,30 @@ public:
     callback_ = std::move(callback);
     running_ = true;
     doReceive();
+  }
+
+  // 受信と同じソケットから送る（購読のように、送信元ポートを返送先にしたいとき）。
+  // asio のソケットはスレッド安全でないので、io スレッドへ post して送る。
+  // 呼び出し側の寿命に依存しないようデータはコピーする。
+  void sendTo(const std::string & host, int port, const void * data, size_t size)
+  {
+    boost::system::error_code ec;
+    const auto address = asio::ip::address::from_string(host, ec);
+    if (ec) {
+      RCLCPP_ERROR(
+        rclcpp::get_logger("crane_comm"), "sendTo: 不正なアドレス %s: %s", host.c_str(),
+        ec.message().c_str());
+      return;
+    }
+    const auto * bytes = static_cast<const char *>(data);
+    asio::post(
+      socket_.get_executor(),
+      [this, endpoint = asio::ip::udp::endpoint(address, static_cast<uint16_t>(port)),
+       payload = std::vector<char>(bytes, bytes + size)]() {
+        boost::system::error_code send_ec;
+        socket_.send_to(asio::buffer(payload), endpoint, 0, send_ec);
+        // 経路が無い間（機体の電源断など）は失敗しうる。次の更新で再試行するので握りつぶす
+      });
   }
 
   void stop()

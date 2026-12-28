@@ -7,18 +7,45 @@
 #ifndef CRANE_PHYSICS__BALL_PHYSICS_MODEL_HPP_
 #define CRANE_PHYSICS__BALL_PHYSICS_MODEL_HPP_
 
-#include <Eigen/Dense>
+#include <algorithm>
+#include <cmath>
 #include <crane_physics/ball_info.hpp>
 #include <memory>
+#include <optional>
 
 namespace crane
 {
+/// @brief 放物運動するボールが地面（z = 0）に着くまでの時間 [s]
+///
+/// z(t) = pos_z + vel_z * t + 0.5 * gravity * t^2 = 0 を解く。gravity は負。
+/// z(t) は上に凸なので、大きい方の根が「下降して地面に達する時刻」になる。
+/// 小さい方の根は、pos_z < 0 から上昇して地面を通過する時刻なので使わない。
+///
+/// 着地時刻の計算はこの関数だけに置く。
+///
+/// @return 着地までの時間。すでに着地している（根が 0 以下）なら 0。
+///         地面に届かない（pos_z < 0 のまま上がりきらない）なら空。
+inline auto parabolicLandingTime(double pos_z, double vel_z, double gravity)
+  -> std::optional<double>
+{
+  const double a = 0.5 * gravity;
+  const double discriminant = vel_z * vel_z - 4.0 * a * pos_z;
+  if (discriminant < 0.0) {
+    return std::nullopt;
+  }
+  const double sqrt_discriminant = std::sqrt(discriminant);
+  const double landing_time =
+    std::max((-vel_z + sqrt_discriminant) / (2.0 * a), (-vel_z - sqrt_discriminant) / (2.0 * a));
+  return landing_time > 1e-6 ? landing_time : 0.0;
+}
+
 class BallPhysicsModel
 {
 public:
   struct Config
   {
-    /// ER-Force シミュレータ実測値。yaml（erforce_ball_physics.yaml）と揃える。
+    /// ER-Force シミュレータ実測値。yaml（erforce_ball_physics.yaml）と
+    /// pass_kick::kDefaultDeceleration に揃える。
     /// yaml を読まない経路（単体テスト等）でもここが使われるので、
     /// 片方だけ更新すると経路によって物理が変わる。
     double deceleration = 0.36;      // 転がり時の減速度 (m/s²)
@@ -36,13 +63,6 @@ public:
 
   // YAML設定ファイル読み込み
   static auto loadConfigFromYAML(const std::string & yaml_file_path) -> Config;
-
-  // EKF用の物理計算
-  [[nodiscard]] auto getStateTransitionMatrix(Ball::State state, double dt) const
-    -> Eigen::Matrix<double, 6, 6>;
-
-  [[nodiscard]] auto getControlInput(Ball::State state, double dt) const
-    -> Eigen::Matrix<double, 6, 1>;
 
   // 状態推定
   [[nodiscard]] auto estimateStateFromMeasurement(

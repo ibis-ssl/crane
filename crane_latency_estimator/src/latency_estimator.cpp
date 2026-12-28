@@ -172,6 +172,9 @@ void LatencyEstimator::onWorldModel(const crane_msgs::msg::WorldModel::SharedPtr
 void LatencyEstimator::onRobotFeedback(const crane_msgs::msg::RobotFeedbackArray::SharedPtr msg)
 {
   for (const auto & fb : msg->feedback) {
+    if (!std::isfinite(fb.yaw_angle)) {
+      continue;
+    }
     const double t = rclcpp::Time(fb.received_stamp).seconds();
     const double cutoff = t - buffer_seconds_;
     auto & buf = buffers_[fb.robot_id];

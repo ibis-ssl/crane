@@ -24,12 +24,10 @@ import math
 
 # --- framing (ibis_sender_node.cpp CommConfig) ---
 CMD_SIZE = 64
-SLOTS = 11
-SLOT_SIZE = CMD_SIZE + 1
-PACKET_SIZE = SLOT_SIZE * SLOTS
+ROBOT_NUM = 11
+PACKET_SIZE = CMD_SIZE + 1  # 機体ごとに [CHECK_COUNTER][64B] を 1 データグラム
 DEFAULT_PORT = 12345
-BROADCAST_ADDRESS = "192.168.20.255"
-MAX_ROBOT_ID = SLOTS - 1  # 11 スロット固定。11 番以上は符号化できない
+MAX_ROBOT_ID = ROBOT_NUM - 1  # 11 台固定。11 番以上は CM4 が受け付けない
 CHECK_COUNTER_MAX = 200
 MODE_ARGS_SIZE = 8
 
@@ -65,18 +63,31 @@ TARGET_GLOBAL_POS_Y_HIGH = 34
 TARGET_GLOBAL_POS_Y_LOW = 35
 TERMINAL_VELOCITY_HIGH = 36
 TERMINAL_VELOCITY_LOW = 37
+PATH_HEADER = 38
+PATH_END_SPEED_HIGH = 39
+PATH_END_SPEED_LOW = 40
+PATH_VERTEX_0_X_HIGH = 41
+TX_SEQUENCE_HIGH = 61
+TX_SEQUENCE_LOW = 62
+RESERVED_63 = 63
 
 # --- robot_packet.h enum FlagAddress ---
 FLAG_BITS = {
     "IS_VISION_AVAILABLE": 0,
     "ENABLE_CHIP": 1,
+    "FIELD_YAW": 2,
     "STOP_EMERGENCY": 3,
+    "STEER_INIT": 4,
+    "PAD_POLAR": 5,
+    "PATH_VALID": 6,
+    "SEQUENCE_VALID": 7,
 }
 
 # --- robot_packet.h ControlMode ---
 CONTROL_MODES = {
     "POLAR_VELOCITY_TARGET_MODE": 3,
     "POSITION_TARGET_WITH_TERMINAL_VELOCITY_MODE": 4,
+    "FOUR_WHEEL_STEERING_TARGET_MODE": 5,
 }
 
 # --- serialize 本体の forward(..., range) から採取したレンジ ---
@@ -85,6 +96,7 @@ RANGES = {
     "ACCELERATION_LIMIT_HIGH": 32.767,
     "ANGULAR_VELOCITY_LIMIT_HIGH": 32.767,
     "LINEAR_VELOCITY_LIMIT_HIGH": 32.767,
+    "PATH_END_SPEED_HIGH": 32.767,
     "POLAR:target_global_velocity_r": 32.767,
     "POLAR:target_global_velocity_theta": 32.767,
     "POSITION_TARGET:terminal_velocity_x": 32.767,
@@ -109,54 +121,51 @@ MODE_ARGS_OFFSETS = {
 # --- 128B フィードバック (robot_feedback_protocol.hpp) ---
 FEEDBACK_SIZE = 128
 FEEDBACK_SYNC = (0xAB, 0xEA)
-FEEDBACK_TX_VALUE_COUNT = 14
+FEEDBACK_SYNC_4WS = (0xAB, 0xEB)
+STEERING_ANGLE_INVALID = 0xFFFF
 MOTOR_CURRENT_SCALE = 10.0
 KICK_STATE_SCALE = 10
 FLOAT_SIZE = 4
-# byte 2 は CRC ではない。G474 は定数 10 を書くだけなので検証に使わない
-# (robot_feedback_protocol.hpp のコメントを参照)。判定は sync のみ。
+# byte 2 は CRC-8/ATM（byte 3..127 対象）。判定は sync と CRC の両方。
 FEEDBACK_OFFSETS = {
     "SYNC_0": 0,
     "SYNC_1": 1,
-    "DUMMY_CRC": 2,
+    "CRC": 2,
     "COUNTER": 3,
-    "YAW_ANGLE": 4,
-    "VOLTAGE_0": 8,
-    "BALL_DETECTION_0": 12,
-    "BALL_DETECTION_1": 13,
-    "BALL_DETECTION_2": 14,
-    "KICK_STATE": 15,
-    "ERROR_ID": 16,
-    "ERROR_INFO": 18,
-    "ERROR_VALUE": 20,
-    "MOTOR_CURRENT_0": 24,
-    "MOTOR_CURRENT_1": 25,
-    "MOTOR_CURRENT_2": 26,
-    "MOTOR_CURRENT_3": 27,
-    "BALL_DETECTION_3": 28,
-    "TEMPERATURE_0": 29,
-    "TEMPERATURE_1": 30,
-    "TEMPERATURE_2": 31,
-    "TEMPERATURE_3": 32,
-    "TEMPERATURE_4": 33,
-    "TEMPERATURE_5": 34,
-    "TEMPERATURE_6": 35,
-    "DIFF_ANGLE": 36,
-    "VOLTAGE_1": 40,
-    "ODOM_X": 44,
-    "ODOM_Y": 48,
-    "ODOM_SPEED_X": 52,
-    "ODOM_SPEED_Y": 56,
-    "CAMERA_POS_X_DIV2": 60,
-    "CAMERA_POS_Y": 61,
-    "CAMERA_RADIUS_DIV4": 62,
-    "CAMERA_FPS": 63,
-    "DEBUG_VALUES_START": 64,
-    "MOUSE_ODOM_X": 64,
-    "MOUSE_ODOM_Y": 68,
-    "MOUSE_VEL_X": 72,
-    "MOUSE_VEL_Y": 76,
-    "RESERVED_START": 120,
+    "TX_CYCLE_COUNT": 4,
+    "ERROR_ID": 5,
+    "ERROR_INFO": 7,
+    "ERROR_VALUE": 9,
+    "YAW_ANGLE": 13,
+    "BALL_DETECTION_0": 17,
+    "BALL_DETECTION_1": 18,
+    "BALL_DETECTION_2": 19,
+    "DIFF_ANGLE": 20,
+    "VOLTAGE_0": 24,
+    "KICK_STATE": 28,
+    "TEMP_FET": 29,
+    "TEMP_COIL_0": 30,
+    "TEMP_COIL_1": 31,
+    "VOLTAGE_1": 32,
+    "MOUSE_ODOM_X": 36,
+    "MOUSE_ODOM_Y": 40,
+    "MOUSE_VEL_X": 44,
+    "MOUSE_VEL_Y": 48,
+    "MOUSE_QUALITY": 52,
+    "MOTOR_CURRENT_0": 56,
+    "TEMP_MOTOR_0": 60,
+    "OUTPUT_VEL_X": 64,
+    "OUTPUT_VEL_Y": 68,
+    "MOTOR_FEEDBACK_0": 72,
+    "LOCAL_ODOM_SPEED_MVF_X": 88,
+    "LOCAL_ODOM_SPEED_MVF_Y": 92,
+    "LOCAL_ODOM_SPEED_MVF_W": 96,
+    "STEERING_ANGLE_0": 100,
+    "TEMP_STEERING_MOTOR_0": 108,
+    "ODOM_X": 112,
+    "ODOM_Y": 116,
+    "ODOM_SPEED_X": 120,
+    "ODOM_SPEED_Y": 124,
 }
 
 # --- multicast の既定値 (robot_receiver_node.cpp) ---

@@ -4,8 +4,8 @@
 
 ## 何のためにあるか
 
-crane の既存経路はすべて [sender_base.cpp](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/src/sender_base.cpp)
-の `SenderBase::callback` を通り、そこで world_model 未更新なら送信そのものが止まり、
+crane の既存経路はすべて [ibis_sender_node.cpp](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/src/ibis_sender_node.cpp)
+の `IbisSenderNode::callback` を通り、そこで world_model 未更新なら送信そのものが止まり、
 `latency_ms`・`elapsed_time_ms_since_last_vision`・`is_vision_available` は上書きされ、
 `kick_power` はクランプされます。Web UI の Robot Test も Move モードも、
 セッション → スキル → ローカルプランナー → sender を経由します。
@@ -87,8 +87,8 @@ CLI と GUI が共有する唯一の入力形式です。`--spec` で読み、GU
 ```
 
 `base` は未指定フィールドの埋め方です。`neutral`（既定）は 2 バイト値に **0.0 を符号化** します。
-`zeros` は生ゼロのままで、これは crane の空きスロットと同じ状態ですが、
-**0x0000 は 0 ではなく -range**（速度リミットなら -32.767）を意味します。
+`zeros` は生ゼロのままです。生ゼロは 0 を意味しないので注意してください
+（[ゼロ埋めはゼロ値にならない](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md#ゼロ埋めはゼロ値にならない)）。
 
 `raw_bytes` はフィールドより後に適用されるので常に勝ちます。
 
@@ -129,17 +129,16 @@ python3 ../scenario_test/inject_feedback.py --robot-id 7 --duration 10 --multica
 - **`flags.is_vision_available` が 0 だと G474 は出力しません。** 無指令のキープアライブには
   これで正しく、動作試験には 1 が要ります
 - **`control_mode` 4（位置指令）は CM4 が HEAD の機体だけ**です。旧 CM4 + G474 へ素通しすると暴走します
-- `robot_id` は **0..10**。データグラムは 11 スロット固定で、11 番以上は符号化できません
+- `robot_id` は **0..10** で、宛先（CM4 の IP）の決定にだけ使います。データグラム先頭は CHECK_COUNTER です。宛先と形式は [機体別の制御パケット](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md#機体別の制御パケット65-バイト) のとおりです
 - 読み直して組み直すと 2 バイト値が最大 1 LSB 落ちることがあります。`convertFloatToTwoByte` が
   丸めずに切り捨てるためで、C++ 側もまったく同じ挙動です（65536 通り中 189 通り）。
   発散はせず 3 パス以内・累積 2 LSB 以内で止まります
-- フィードバックの byte 2 は **CRC ではありません**。G474 は定数 10 を書くだけなので検証に使いません
-  （[robot_feedback_protocol.hpp](https://github.com/ibis-ssl/crane/blob/develop/crane_robot_receiver/include/crane_robot_receiver/robot_feedback_protocol.hpp)）。
-  判定は同期バイトだけで行います
+- フィードバックは同期バイトと byte 2 の CRC-8/ATM（byte 3..127 対象）の両方で判定します
+  （[フィードバックパケット](https://github.com/ibis-ssl/specs/blob/main/common/feedback_packet.md)）
 
-## レイアウトの正本
+## 通信仕様とレイアウトの生成元
 
-[robot_packet.h](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/include/crane_sender/robot_packet.h) が正本です。
+パケット形式は [specsの制御パケット](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md) に従います。生成元はCraneの [robot_packet.h](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/include/crane_sender/robot_packet.h) です。
 `crane_packet_forge/layout.py` はそこからの **生成物** で、手で編集しません。
 
 ```bash
@@ -151,8 +150,9 @@ ros2 run crane_packet_forge dump_golden > test/golden_vectors.json  # 基準ベ�
 名前から推測してはいけません — mode 3 の `target_global_velocity_theta` は名前が theta でも
 **±M_PI ではなく ±32.767** です。
 
-パケット仕様を変えるときは Crane / Orion_CM4 / G474 の同期と統合通信テストが要ります。
-[ネットワークと実機通信](https://github.com/ibis-ssl/crane/blob/develop/docs/network.md#通信仕様を変更するとき)を参照してください。
+パケット仕様を変えるときは [通信の変更手順](../docs/network.md#通信仕様を変更するとき)に従ってください。
+[ネットワークと実機通信](https://github.com/ibis-ssl/crane/blob/develop/docs/network.md#通信仕様を変更するとき)と
+[定義と実装の参照先](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md#定義と実装の参照先)を参照してください。
 
 ## テスト
 

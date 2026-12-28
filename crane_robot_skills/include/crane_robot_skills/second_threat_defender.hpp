@@ -7,6 +7,7 @@
 #ifndef CRANE_ROBOT_SKILLS__SECOND_THREAT_DEFENDER_HPP_
 #define CRANE_ROBOT_SKILLS__SECOND_THREAT_DEFENDER_HPP_
 
+#include <algorithm>
 #include <crane_robot_skills/skill_base.hpp>
 #include <string>
 #include <utility>
@@ -25,9 +26,10 @@ public:
 
   void initialize();
 
-  static auto getDefaultPoint(const WorldModelWrapper::SharedPtr & world_model, const double offset)
-    -> Point
+  static auto getDefaultPoint(const WorldModelWrapper::SharedPtr & world_model) -> Point
   {
+    const double offset =
+      std::max(0.3, getPenaltyAreaMargin(world_model->getMsg().play_situation).ours);
     // ボールと反対側にあるゴールの角
     // 左右の判定には getBallSideSign() を使う。生の ball().pos.y() の符号で決めると、
     // ボールがセンターにあるときvisionノイズで毎フレーム反転し、この目標点が左右の角へ

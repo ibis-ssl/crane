@@ -22,6 +22,11 @@ EMIT_TIMEOUT = 15.0
 def test_emit_from_penalty_01(field: Field):
     field.send_empty_world()
 
+    def in_defended_penalty_area(x: float, y: float) -> bool:
+        # field.is_in_penalty_area は |x| で見るので、蹴り出されたボールが相手側の
+        # ペナルティエリアに入っても「残っている」と誤判定する。守る側に限定する。
+        return field.is_in_penalty_area(x, y) and x * DEFENDED_SIDE > 0
+
     front_x = field.penalty_front_x(DEFENDED_SIDE)
     ball_x = front_x + DEFENDED_SIDE * BALL_DEPTH_IN_PENALTY_AREA
     ball_y = field.penalty_half_width * BALL_Y_RATIO_IN_PENALTY_AREA
@@ -37,7 +42,7 @@ def test_emit_from_penalty_01(field: Field):
     # 下の「エリアを出た」判定が即成立し、何も検証しないまま通ってしまう。
     time.sleep(1.0)
     placed = field.comm.observer.get_world().get_ball()
-    assert field.is_in_penalty_area(placed.x, placed.y), (
+    assert in_defended_penalty_area(placed.x, placed.y), (
         f"開始時点でボール ({placed.x:.3f}, {placed.y:.3f}) が自陣ペナルティエリアに"
         f"入っていない。要求位置は ({ball_x:.3f}, {ball_y:.3f})"
     )
@@ -56,7 +61,7 @@ def test_emit_from_penalty_01(field: Field):
     deadline = time.time() + EMIT_TIMEOUT
     while time.time() < deadline:
         ball = field.comm.observer.get_world().get_ball()
-        if not field.is_in_penalty_area(ball.x, ball.y):
+        if not in_defended_penalty_area(ball.x, ball.y):
             print(f"ボールがペナルティエリアを出た: ({ball.x:.3f}, {ball.y:.3f})")
             return
         time.sleep(0.5)

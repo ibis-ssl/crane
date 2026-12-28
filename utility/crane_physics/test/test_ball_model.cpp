@@ -170,6 +170,19 @@ TEST_F(BallParabolicPhysicsTest, GetGroundPointNoGroundImpact)
   EXPECT_NEAR(ground_point.position.z(), expected_z, 0.1);
 }
 
+TEST_F(BallParabolicPhysicsTest, GroundPointBelowGroundAndDescendingReturnsCurrentPosition)
+{
+  // 地面より下で下降している。どちらの根も過去なので、着地済みとして現在位置を返す
+  auto ball = createBall(Point3D(1.0, 2.0, -0.01), Point3D(1.0, 0.0, -1.0));
+  auto physics = ball.getParabolicPhysics();
+
+  auto ground_point = physics.getGroundPoint();
+  EXPECT_DOUBLE_EQ(ground_point.time, 0.0);
+  EXPECT_DOUBLE_EQ(ground_point.position.x(), 1.0);
+  EXPECT_DOUBLE_EQ(ground_point.position.y(), 2.0);
+  EXPECT_DOUBLE_EQ(ground_point.position.z(), -0.01);
+}
+
 TEST_F(BallParabolicPhysicsTest, GroundPointRisingFromBelowGroundUsesDescendingRoot)
 {
   // 根は約 0.005 秒（上昇中の地面通過）と約 0.403 秒（下降して着地）。着地は後者
@@ -280,6 +293,21 @@ TEST_F(BallPhysicsModelFlyingLandingTest, PredictionsSwitchToRollingAtLandingTim
     EXPECT_NEAR(
       model_.predictPosition(position, velocity, state, pos_z, vel_z, stop_time).x(),
       model_.getMaxDistance(position, velocity, state, pos_z, vel_z), 1e-9);
+  }
+}
+
+// yaml を読まない経路（Ball の既定コンストラクタ・createDefault・既定コンストラクタ）が
+// 同じ既定値を使う
+TEST(BallPhysicsModelDefaultConfigTest, FactoryAndDefaultConstructorShareDefaults)
+{
+  for (const auto & config :
+       {BallPhysicsModel::createDefault().getConfig(), BallPhysicsModel().getConfig()}) {
+    EXPECT_DOUBLE_EQ(config.deceleration, 0.36);
+    EXPECT_DOUBLE_EQ(config.gravity, -9.81);
+    EXPECT_DOUBLE_EQ(config.air_resistance, 0.0);
+    EXPECT_DOUBLE_EQ(config.height_threshold, 0.05);
+    EXPECT_DOUBLE_EQ(config.speed_threshold, 0.1);
+    EXPECT_DOUBLE_EQ(config.stop_threshold, 0.05);
   }
 }
 }  // namespace crane

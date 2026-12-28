@@ -70,12 +70,12 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         --from-paths crane ${CRANE_DEPS_WS}/src \
         --ignore-src
 
-FROM system-deps AS scenario
+FROM system-deps AS build
 
 ARG ROS_DISTRO
 ENV ROS_OVERLAY=/root/ibis_ws \
     CCACHE_DIR=/root/.ccache \
-    CCACHE_MAXSIZE=2G \
+    CCACHE_MAXSIZE=500M \
     CCACHE_COMPRESS=1 \
     CCACHE_COMPRESSLEVEL=6 \
     CCACHE_BASEDIR=/root/ibis_ws \
@@ -94,8 +94,28 @@ RUN --mount=type=cache,id=crane-ccache,target=/root/.ccache,sharing=locked \
         --base-paths src/crane \
         --cmake-args \
             -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON \
+            -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache && \
-    ccache --show-stats && \
-    rm -rf build log src/* && \
-    mkdir -p src/crane
+    ccache --show-stats
+
+# 単体テストの失敗をイメージのビルド失敗として検出する。配布するイメージには含めない。
+FROM build AS unit-test
+
+RUN cd ${ROS_OVERLAY} && \
+    . /opt/ros/${ROS_DISTRO}/setup.sh && \
+    . /opt/crane_deps/setup.sh && \
+    colcon test \
+        --base-paths src/crane \
+        --event-handlers console_cohesion+ && \
+    colcon test-result --verbose
+
+FROM system-deps AS scenario
+
+ENV ROS_OVERLAY=/root/ibis_ws
+WORKDIR ${ROS_OVERLAY}/src
+
+COPY --from=build ${ROS_OVERLAY}/install ${ROS_OVERLAY}/install
+# system-deps が置いた package.xml を残さない
+RUN rm -rf crane && mkdir crane

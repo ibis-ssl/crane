@@ -9,7 +9,7 @@ uint32 trace_id
 # 計画点の履歴（各レイヤーで追記）
 crane_msgs/VelocityPlanPoint[] plan_points
 
-# 速度修正の履歴（RVO2、senderの加速度制限など）
+# 速度修正の履歴（senderの加速度制限など）
 crane_msgs/VelocityCorrection[] corrections
 
 # 過去の計画と実績の比較（リングバッファ、最大10件）

@@ -1,7 +1,7 @@
-# 速度修正の詳細（RVO2以外にも汎用利用可能）
+# 速度修正の詳細
 
 # 修正元
-string source  # "rvo2", "sender_accel_limit", "feedback_control"
+string source  # "sender_accel_limit", "feedback_control"
 
 # 修正前の希望速度（m/s）
 float32 before_vel_x
