@@ -112,11 +112,9 @@ TotalDefenseSession::calculatePositionCommand(const std::vector<RobotIdentifier>
   // SecondThreatDefender用に1台確保
   const bool enable_second_threat_defender =
     getSessionParameter<bool>("enable_second_threat_defender", true);
-  constexpr double SECOND_THREAT_DEFENDER_OFFSET = 0.3;
 
   if (enable_second_threat_defender && not marker_robot_ids.empty()) {
-    auto target =
-      skills::SecondThreatDefender::getDefaultPoint(world_model, SECOND_THREAT_DEFENDER_OFFSET);
+    auto target = skills::SecondThreatDefender::getDefaultPoint(world_model);
 
     auto remaining_robots =
       marker_robot_ids |
@@ -129,7 +127,6 @@ TotalDefenseSession::calculatePositionCommand(const std::vector<RobotIdentifier>
 
     second_threat_defender =
       std::make_shared<skills::SecondThreatDefender>(best_robot->id, world_model);
-    second_threat_defender->setParameter("offset", SECOND_THREAT_DEFENDER_OFFSET);
 
     marker_robot_ids.erase(
       std::remove(marker_robot_ids.begin(), marker_robot_ids.end(), best_robot->id),
