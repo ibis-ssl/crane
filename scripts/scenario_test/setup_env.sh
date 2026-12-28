@@ -58,7 +58,7 @@ pip install pyyaml setuptools jinja2 typeguard lark
 # 固定先は必ず main 上のcommitにすること。PRのブランチ上のcommitを指したままにすると、
 # squash mergeでブランチが消えた瞬間に到達不能になり、pip installが失敗する。
 # 症状はcrane側のCI失敗として出るので原因が分かりにくい。
-RCST_URL="git+https://github.com/ibis-ssl/robocup_scenario_test@941afdb7da384d7ef5901ca2ab814dd7689f5ba2"
+RCST_URL="git+https://github.com/ibis-ssl/robocup_scenario_test@7927085e78e646fd79e0fd6f8ac6882d6d35b444"
 
 echo "robocup_scenario_testライブラリをインストール中..."
 # 1回目: 依存を解決する。

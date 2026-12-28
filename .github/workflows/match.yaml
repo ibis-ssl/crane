@@ -256,6 +256,11 @@ jobs:
           # 青の crane のポートをずらせない版だと、黄の指令と帰還に混ざる
           [ -z "$OPPONENT_CRANE_TAG" ] || scripts/match/check_launch_args.sh "$OPPONENT_CRANE_TAG" sim_port_offset
 
+      # host network で固定のポートを使う。OS がほかの通信へ自動で割り当てると、起動できなかったり、
+      # 1 台分の帰還だけを受け取れないまま進んだりする
+      - name: Reserve fixed ports
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=50100-51999
+
       - name: Start Docker Compose services
         run: |
           mkdir -p docker/match/ssl-logs

@@ -54,6 +54,9 @@ if (BUILD_TESTING)
   ament_auto_add_gtest(test_test_session_config test/test_test_session_config.cpp)
   target_link_libraries(test_test_session_config ${PROJECT_NAME})
 
+  ament_auto_add_gtest(test_test_session_timeout test/test_test_session_timeout.cpp)
+  target_link_libraries(test_test_session_timeout ${PROJECT_NAME})
+
   ament_auto_add_gtest(test_kick_bench_session test/test_kick_bench_session.cpp)
   target_link_libraries(test_kick_bench_session ${PROJECT_NAME})
   set_tests_properties(test_kick_bench_session PROPERTIES ENVIRONMENT "ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST")

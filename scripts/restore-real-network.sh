@@ -43,7 +43,7 @@ for subnet in "${MULTICAST_SUBNETS[@]}"; do
     done
 done
 
-if ip route show 224.0.0.0/4 2>/dev/null | grep -q "dev lo"; then
+if grep -q "dev lo" < <(ip route show 224.0.0.0/4 2>/dev/null); then
     route_warning=true
 fi
 
