@@ -1,8 +1,9 @@
 name: 対戦CI
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch'
-  && format('{4} 対戦: {0}{3}（{1}試合 × {2}分）', inputs.label || inputs.crane_image_tag || github.ref_name, inputs.matches, inputs.match_duration,
-  (inputs.baseline_ref || inputs.baseline_overrides) && format(' vs {0} {1}', inputs.baseline_ref, inputs.baseline_overrides) || '', inputs.opponent)
+  && format('{4}{5} 対戦: {0}{3}（{1}試合 × {2}分）', inputs.label || inputs.crane_image_tag || github.ref_name, inputs.matches, inputs.match_duration,
+  (inputs.baseline_ref || inputs.baseline_overrides) && format(' vs {0} {1}', inputs.baseline_ref, inputs.baseline_overrides) || '', inputs.opponent,
+  inputs.opponent == 'crane' && format(' {0}', inputs.opponent_ref || 'develop') || '')
   || '対戦CI' }}
 
 on:
@@ -26,8 +27,11 @@ on:
       opponent:
         description: '対戦相手（docker/match/opponents/ のディレクトリ名）'
         type: choice
-        options: [tigers]
+        options: [tigers, crane]
         default: tigers
+      opponent_ref:
+        description: '相手が crane のとき、相手にするブランチ・タグ・コミット。省略時は develop'
+        default: ''
       matches:
         description: '試合数。比較するときは、それぞれこの数だけ走らせる'
         default: '1'
@@ -102,6 +106,7 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           REF_NAME: ${{ github.ref_name }}
           OPPONENT: ${{ inputs.opponent }}
+          OPPONENT_REF: ${{ inputs.opponent_ref }}
           MATCHES: ${{ inputs.matches }}
           MATCH_DURATION: ${{ inputs.match_duration }}
           LABEL: ${{ inputs.label }}
@@ -224,6 +229,7 @@ jobs:
     env:
       COMPOSE_FILE: docker/match/docker-compose.yaml:docker/match/opponents/${{ matrix.match.condition.opponent }}/compose.yaml
       CRANE_TAG: ${{ matrix.match.condition.crane_tag }}
+      OPPONENT_CRANE_TAG: ${{ matrix.match.condition.opponent_crane_tag }}
       SIM_ROBOT_MODEL: ${{ matrix.match.condition.robot_model }}
       CRANE_LAUNCH_ARGS: ${{ matrix.match.condition.crane_launch_args }}
       CM4_SIM_ARGS: ${{ matrix.match.condition.cm4_sim_args }}
@@ -243,18 +249,12 @@ jobs:
 
       # ros2 launch は知らない引数を黙って無視するので、書き間違いを試合の前に止める
       - name: Check crane launch arguments
-        if: env.CRANE_LAUNCH_ARGS != ''
+        if: env.CRANE_LAUNCH_ARGS != '' || env.OPPONENT_CRANE_TAG != ''
         run: |
-          known=$(docker run --rm "ghcr.io/ibis-ssl/crane:${CRANE_TAG}" bash -c \
-            'source /root/ibis_ws/install/setup.bash && ros2 launch crane_bringup crane.launch.xml --show-args' \
-            | sed -n "s/^    '\(.*\)':\$/\1/p")
           read -ra args <<< "$CRANE_LAUNCH_ARGS"
-          for arg in "${args[@]}"; do
-            if ! grep -qxF -- "${arg%%:=*}" <<< "$known"; then
-              echo "::error::${CRANE_TAG} の crane.launch.xml に、引数 ${arg%%:=*} がありません"
-              exit 1
-            fi
-          done
+          [ "${#args[@]}" = 0 ] || scripts/match/check_launch_args.sh "$CRANE_TAG" "${args[@]}"
+          # 青の crane のポートをずらせない版だと、黄の指令と帰還に混ざる
+          [ -z "$OPPONENT_CRANE_TAG" ] || scripts/match/check_launch_args.sh "$OPPONENT_CRANE_TAG" sim_port_offset
 
       - name: Start Docker Compose services
         run: |

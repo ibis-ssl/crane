@@ -209,6 +209,112 @@ TEST_F(AttackAllocation, FreeKickPassContinuesAcrossSituations)
   std::filesystem::remove(history_path);
 }
 
+// ほかの役割が自分の目標へ動いても、確定したパスの線に入って中断させない
+TEST_F(AttackAllocation, TeammatesDoNotBlockCommittedPass)
+{
+  using PlaySituation = crane_msgs::msg::PlaySituation;
+  // 9 x 6 m のシミュレータで、4 か 5 が線に入って中断した配置
+  msg.field_info.x = 9;
+  msg.field_info.y = 6;
+  msg.penalty_area_size.x = 1;
+  msg.penalty_area_size.y = 2;
+  msg.goal_size.x = 0.18;
+  msg.goal_size.y = 1;
+  msg.our_max_allowed_bots = 11;
+  msg.play_situation.command.value = PlaySituation::OUR_DIRECT_FREE;
+  msg.ball_info.position.x = 0.451;
+  const auto make_robots = [](const std::vector<Point> & positions) {
+    std::vector<crane_msgs::msg::RobotInfo> robots;
+    for (const auto & position : positions) {
+      crane_msgs::msg::RobotInfo robot;
+      robot.id = robots.size();
+      robot.available_vision = true;
+      robot.available_feedback = true;
+      robot.pose.x = position.x();
+      robot.pose.y = position.y();
+      robots.push_back(robot);
+    }
+    return robots;
+  };
+  msg.robot_info_ours = make_robots(
+    {{-4.189, 0.0},
+     {-0.196, 0.004},
+     {2.465, 1.892},
+     {2.465, -1.892},
+     {-0.141, -0.69},
+     {-0.119, 0.687},
+     {-1.36, 1.648},
+     {-1.375, -1.647},
+     {-2.482, 0.597},
+     {-2.482, -0.597},
+     {-1.811, 0.0}});
+  msg.robot_info_theirs = make_robots(
+    {{4.2, 0.0},
+     {3.3, 0.38},
+     {3.3, 0.19},
+     {3.3, 0.0},
+     {3.3, -0.19},
+     {3.3, -0.38},
+     {-2.25, 1.2},
+     {-2.25, -1.2}});
+  wm->update(msg);
+
+  const auto history_path = std::filesystem::temp_directory_path() /
+                            ("test_pass_line_" + std::to_string(::getpid()) + ".yaml");
+  std::filesystem::remove(history_path);
+  registry->addPlanner(registry->getOrCreatePlanner(
+    "attacker_skill", wm, *node, {}, {{"history_file_path", history_path.string()}}));
+  allocate("OUR_FREE_KICK");
+  const auto session = getSession("attacker_skill");
+  ASSERT_NE(session, nullptr);
+
+  // 確定してから蹴るまでは 2 秒ほど。出し手は動かさず、蹴る前の状態を保つ
+  constexpr double DURATION = 2.5;
+  constexpr double SPEED = 1.5;
+  uint32_t first_plan_id = 0;
+  double moved = 0.0;
+  const auto start = std::chrono::steady_clock::now();
+  auto previous = start;
+  while (std::chrono::steady_clock::now() - start < std::chrono::duration<double>(DURATION)) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const auto current = std::chrono::steady_clock::now();
+    const double dt = std::chrono::duration<double>(current - previous).count();
+    previous = current;
+    wm->update(msg);
+    if (session->needsReallocation()) {
+      allocate("OUR_FREE_KICK");
+    }
+    std::vector<crane_msgs::msg::RobotCommand> commands;
+    for (const auto & planner : registry->getAllPlanners()) {
+      const auto planned = planner->getPositionCommands().robot_commands;
+      commands.insert(commands.end(), planned.begin(), planned.end());
+    }
+    const auto & plan = session->getPlan();
+    if (first_plan_id == 0) {
+      first_plan_id = plan.plan_id;
+    }
+    for (const auto & command : commands) {
+      if (command.robot_id == plan.kicker_id || command.position_target_mode.empty()) {
+        continue;
+      }
+      auto & robot = msg.robot_info_ours[command.robot_id];
+      const auto & target = command.position_target_mode.front();
+      const Vector2 to_target(target.target_x - robot.pose.x, target.target_y - robot.pose.y);
+      const double distance = std::min(SPEED * dt, to_target.norm());
+      const Vector2 step = to_target.normalized() * distance;
+      robot.pose.x += step.x();
+      robot.pose.y += step.y();
+      moved += distance;
+    }
+  }
+  std::filesystem::remove(history_path);
+  ASSERT_NE(first_plan_id, 0u);
+  EXPECT_GT(moved, 1.0);
+  EXPECT_EQ(session->getLastResult().end_reason, "");
+  EXPECT_EQ(session->getPhase(), AttackSession::Phase::COMMITTED);
+  EXPECT_EQ(session->getPlan().plan_id, first_plan_id);
+}
+
 TEST_F(AttackAllocation, HeatRotationKeepsSessionAcrossAllocations)
 {
   allocate("HALF_FIELD_PRACTICE");

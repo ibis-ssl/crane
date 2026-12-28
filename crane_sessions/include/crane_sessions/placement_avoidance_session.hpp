@@ -61,7 +61,8 @@ public:
     const auto cmd_value = world_model->getMsg().play_situation.command.value;
     const bool is_their_placement =
       cmd_value == crane_msgs::msg::PlaySituation::THEIR_BALL_PLACEMENT;
-    const double pa_offset = needsExpandedPenaltyAreaOffset(cmd_value) ? 0.35 : 0.15;
+    const double pa_offset =
+      std::max(0.15, getPenaltyAreaMargin(world_model->getMsg().play_situation).theirs);
     auto isInEnemyPA = [&](const Point & p) -> bool {
       if (!is_their_placement) return false;
       return world_model->point_checker.isEnemyPenaltyArea(p, pa_offset);

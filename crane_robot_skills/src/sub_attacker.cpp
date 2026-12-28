@@ -45,7 +45,8 @@ Status SubAttacker::update()
       prev_contact_ = std::nullopt;
       return Status::RUNNING;
     }
-    if (redirectToGoal()) {
+    // 確定したパスは受け手が受ける。横から蹴り返さない
+    if (!world_model()->pass_line && redirectToGoal()) {
       return Status::RUNNING;
     }
   }

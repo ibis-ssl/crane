@@ -20,6 +20,11 @@ MAX_MATRIX_JOBS = 256
 # 対戦相手は、このディレクトリに compose.yaml を置いたもの
 OPPONENTS_DIR = Path(__file__).resolve().parents[2] / "docker/match/opponents"
 DEFAULT_OPPONENT = "tigers"
+# crane 同士の対戦で、相手にする版の既定
+DEFAULT_OPPONENT_REF = "develop"
+MATCH_TAG_PREFIX = "match-"
+# 対戦環境が決める起動引数。変えると、相手のチームやポートと混ざる
+RESERVED_LAUNCH_ARGS = ("sim", "sim_port_offset", "team")
 ROBOT_MODELS = ("orion", "orion8", "legacy")
 # compose に渡す設定。空なら compose の既定値になる
 SETTINGS = (
@@ -64,6 +69,19 @@ def read_opponent(env: Mapping[str, str]) -> str:
     return name
 
 
+def read_opponent_settings(
+    env: Mapping[str, str], resolve: Callable[[str], str]
+) -> dict[str, str]:
+    opponent = read_opponent(env)
+    ref = env.get("OPPONENT_REF", "").strip()
+    if opponent != "crane":
+        if ref:
+            raise PlanError("opponent_ref は、opponent が crane のときだけ使えます")
+        return {"opponent": opponent}
+    sha = resolve(ref or DEFAULT_OPPONENT_REF)
+    return {"opponent": opponent, "opponent_crane_tag": f"{MATCH_TAG_PREFIX}{sha}"}
+
+
 def parse_overrides(text: str) -> dict[str, str]:
     """`キー=値; キー=値` を読む。値が空なら、その項目を既定値に戻す。"""
     overrides: dict[str, str] = {}
@@ -96,14 +114,14 @@ def make_condition(
             raise PlanError(
                 f"crane_launch_args は「名前:=値」を空白で区切ってください: {arg!r}"
             )
-        if arg.startswith("sim:="):
-            raise PlanError("crane_launch_args で sim は変えられません")
+        if (key_name := arg.partition(":=")[0]) in RESERVED_LAUNCH_ARGS:
+            raise PlanError(f"crane_launch_args で {key_name} は変えられません")
     return {
         "key": key,
         "name": name,
         # 既存のイメージを指定したときは、どのコミットのものかを決められない
         "sha": "" if image_tag else sha,
-        "crane_tag": image_tag or f"match-{sha}",
+        "crane_tag": image_tag or f"{MATCH_TAG_PREFIX}{sha}",
         **settings,
     }
 
@@ -117,7 +135,7 @@ def make_conditions(env: Mapping[str, str], resolve: Callable[[str], str]) -> li
     settings = {name: " ".join(read(name).split()) for name in SETTINGS}
     settings["robot_model"] = settings["robot_model"] or ROBOT_MODELS[0]
     # 相手が違うと差を crane の効果として読めないので、baseline_overrides では変えさせない
-    settings["opponent"] = read_opponent(env)
+    settings.update(read_opponent_settings(env, resolve))
     name = read("label") or image_tag or read("ref_name") or head_sha[:9]
     candidate = make_condition("a", name, head_sha, image_tag, settings)
 
@@ -166,7 +184,7 @@ def resolve_ref(ref: str) -> str:
         )
         if done.returncode == 0:
             return done.stdout.strip()
-    raise PlanError(f"baseline_ref が見つかりません: {ref!r}")
+    raise PlanError(f"ブランチ・タグ・コミットが見つかりません: {ref!r}")
 
 
 def make_plan(
@@ -177,9 +195,13 @@ def make_plan(
     conditions = make_conditions(env, resolve)
     if matches * len(conditions) > MAX_MATRIX_JOBS:
         raise PlanError(f"試合は両条件の合計で {MAX_MATRIX_JOBS} 本までです")
+    shas = {c["sha"] for c in conditions} | {
+        c.get("opponent_crane_tag", "").removeprefix(MATCH_TAG_PREFIX)
+        for c in conditions
+    }
     width = len(str(matches))
     return {
-        "builds": sorted({c["sha"] for c in conditions if c["sha"]}),
+        "builds": sorted(filter(None, shas)),
         # 条件を交互に並べ、走る時間帯が片方に偏らないようにする
         "matches": [
             {

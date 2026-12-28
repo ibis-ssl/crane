@@ -163,6 +163,13 @@ def find_changed_images(matches: list[Match]) -> dict[str, list[str]]:
     return {k: sorted(v) for k, v in digests.items() if len(v) > 1}
 
 
+def opponent_of(condition: Condition) -> str:
+    """相手の名前。crane 同士の対戦では、相手の版も付ける。"""
+    tag = condition.info.get("opponent_crane_tag", "")
+    # コミットのハッシュは先頭だけで見分けがつく
+    return " ".join(filter(None, (condition.info["opponent"], tag[:15])))
+
+
 def find_baseline(conditions: list[Condition], name: str | None) -> Condition | None:
     """比較対象。指定がなければ、対戦CIで比較対象として走らせた条件にする。"""
     if name:
@@ -235,7 +242,7 @@ def match_row(match: Match) -> list[object]:
 def render(
     conditions: list[Condition], matches: list[Match], baseline: Condition | None = None
 ) -> str:
-    opponents = sorted({c.info["opponent"] for c in conditions})
+    opponents = sorted({opponent_of(c) for c in conditions})
     lines = [f"## 対戦の集計（相手: {', '.join(opponents) or '–'}）", ""]
     if not matches:
         return "\n".join([*lines, "⚠ 試合の結果が 1 つもありません。", ""])
@@ -280,7 +287,7 @@ def render(
         compared = [
             i
             for i, c in enumerate(conditions)
-            if i != base and c.info["opponent"] == baseline.info["opponent"]
+            if i != base and opponent_of(c) == opponent_of(baseline)
         ]
         header += [f"{names[i]} の差（95% 区間）" for i in compared]
     rows = [header]

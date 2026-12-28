@@ -45,12 +45,12 @@ protected:
     return std::make_shared<skills::SubAttacker>(robot_id, world_model);
   }
 
-  void configureSkill(skills::SubAttacker & skill) override
-  {
-    skill.setWaitPosition(wait_position_);
-  }
+  void configureSkill(skills::SubAttacker & skill) override;
 
 private:
+  /// 割り当てられた機体の位置。まだ割り当てられていなければ nullopt
+  auto getRobotPosition() const -> std::optional<Point>;
+
   std::optional<Point> wait_position_;
 
   std::optional<rclcpp::Time> searched_at_;

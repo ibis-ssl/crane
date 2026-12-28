@@ -105,7 +105,7 @@ Duck の追跡結果は、`source_name=duck-crane` として公式ログ `.log.g
 ros2 launch crane_bringup crane.launch.xml sim:=true record:=false
 ```
 
-録画すると、起動したディレクトリの `rosbag2_…/` に `/world_model` などを含む `*.mcap.zstd` ができます。
+録画すると、起動したディレクトリの `rosbag2_…/` に `/world_model` などを含む `*.mcap` ができます。メッセージは 1 件ずつ zstd で圧縮されています。
 Compose の `ssl-log-recorder` は別の SSL ログです。`--minimal` では SSL ログを起動せず、MCAP の設定は変わりません。
 
 ### 実機のネットワーク

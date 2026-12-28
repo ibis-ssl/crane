@@ -16,19 +16,47 @@ void SubAttackerSkillSession::prepareAllocation([[maybe_unused]] int max_robots)
   // 良い位置があるとき、わずかなボールの動きで反対側へ跳ばないようにする
   constexpr double MIN_IMPROVEMENT = 0.15;
 
+  const auto from = getRobotPosition();
+  // 待ち位置が確定したパスを邪魔するなら、間隔や改善の幅によらず選び直す
+  const bool blocks_pass =
+    wait_position_ && !world_model->isClearOfPass(from.value_or(*wait_position_), *wait_position_);
+
   const auto now = clock_->now();
-  if (searched_at_ && now >= *searched_at_ && (now - *searched_at_).seconds() < SEARCH_INTERVAL) {
+  if (
+    !blocks_pass && searched_at_ && now >= *searched_at_ &&
+    (now - *searched_at_).seconds() < SEARCH_INTERVAL) {
     return;
   }
   searched_at_ = now;
 
-  const auto position = findSubAttackerPosition(*world_model);
+  const auto position = findSubAttackerPosition(*world_model, from);
   if (
-    position && wait_position_ &&
+    !blocks_pass && position && wait_position_ &&
     evaluateSubAttackerPosition(*position, *world_model) <=
       evaluateSubAttackerPosition(*wait_position_, *world_model) * (1.0 + MIN_IMPROVEMENT)) {
     return;
   }
   wait_position_ = position;
+}
+
+void SubAttackerSkillSession::configureSkill(skills::SubAttacker & skill)
+{
+  const Point from = *getRobotPosition();
+  // 割当の後にパスが確定したり、別の機体が選ばれたりすると、線を横切らないと行けないことがある
+  if (wait_position_ && !world_model->isClearOfPass(from, *wait_position_)) {
+    wait_position_ = findSubAttackerPosition(*world_model, from);
+  }
+  // 線のそばから遠い待ち位置へ直接向かうと、線に沿って動いて長く邪魔になる。先に線の外へ出る。
+  // 行ける待ち位置がないときも、線の外で待つ
+  const Point off_pass = world_model->getWaitPointOffPass(from);
+  skill.setWaitPosition(off_pass == from ? wait_position_.value_or(from) : off_pass);
+}
+
+auto SubAttackerSkillSession::getRobotPosition() const -> std::optional<Point>
+{
+  if (robots.empty()) {
+    return std::nullopt;
+  }
+  return world_model->getOurRobot(robots.front().id)->pose.pos;
 }
 }  // namespace crane
