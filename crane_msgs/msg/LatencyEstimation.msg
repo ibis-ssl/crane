@@ -1,3 +1,4 @@
+# 旋回応答の遅れ（指令した向きに実際の向きが追いつくまで）の推定。通信や観測だけの遅れではない
 uint8 robot_id
 string source          # "world_model" or "robot_feedback"
 float32 latency_ms     # EMA-smoothed lag. An entry is published only when the current window is estimated, so never NaN

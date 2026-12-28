@@ -4,8 +4,8 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
-#ifndef CRANE_LATENCY_ESTIMATOR__LATENCY_ESTIMATOR_HPP_
-#define CRANE_LATENCY_ESTIMATOR__LATENCY_ESTIMATOR_HPP_
+#ifndef CRANE_WORLD_MODEL_PUBLISHER__YAW_RESPONSE_LAG_ESTIMATOR_HPP_
+#define CRANE_WORLD_MODEL_PUBLISHER__YAW_RESPONSE_LAG_ESTIMATOR_HPP_
 
 #include <crane_msgs/msg/latency_estimation_array.hpp>
 #include <crane_msgs/msg/robot_commands.hpp>
@@ -20,10 +20,13 @@
 namespace crane
 {
 
-class LatencyEstimator : public rclcpp::Node
+// 指令した向き（target_theta）と実際の向きの相互相関から、旋回応答の遅れを推定する診断用ノード。
+// 値には機体が旋回で追いつくまでの時間が入るので、通信や観測の遅れではない。
+// LatencyConfig の設定や制御には使わないこと。
+class YawResponseLagEstimator : public rclcpp::Node
 {
 public:
-  explicit LatencyEstimator(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
+  explicit YawResponseLagEstimator(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
 
   struct LagEstimate
   {
@@ -34,6 +37,10 @@ public:
 
   // ノードの状態に依存しない純関数。テストから直接呼ぶために public にしている
   static double interpolate(const std::deque<std::pair<double, double>> & data, double t);
+  // 隣り合う点の差が ±π に収まるよう、角度の折り返しを外す
+  static std::deque<std::pair<double, double>> unwrap(
+    const std::deque<std::pair<double, double>> & data);
+  // cmd・obs は角度 [rad]。±π で折り返していてよい
   static LagEstimate estimateLagMs(
     const std::deque<std::pair<double, double>> & cmd,
     const std::deque<std::pair<double, double>> & obs, double max_lag_ms, double resample_dt_ms,
@@ -76,4 +83,4 @@ private:
 
 }  // namespace crane
 
-#endif  // CRANE_LATENCY_ESTIMATOR__LATENCY_ESTIMATOR_HPP_
+#endif  // CRANE_WORLD_MODEL_PUBLISHER__YAW_RESPONSE_LAG_ESTIMATOR_HPP_

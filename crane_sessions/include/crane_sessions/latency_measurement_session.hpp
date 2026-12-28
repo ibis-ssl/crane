@@ -22,7 +22,8 @@
 namespace crane
 {
 // Sends sinusoidal yaw commands to assigned robots to excite theta variation.
-// Latency estimation from the resulting signals is handled by crane_latency_estimator_node.
+// yaw_response_lag_estimator_node (crane_world_model_publisher) estimates the yaw response lag from
+// the resulting signals. It includes the turning response, not only communication latency.
 class LatencyMeasurementSession : public SessionBase
 {
 public:

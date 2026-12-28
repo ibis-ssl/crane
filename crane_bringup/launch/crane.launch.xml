@@ -129,6 +129,13 @@ limitations under the License.
   <arg name="robot_acceleration.velocity_threshold" default="1.0" description="高速域・低速域のしきい値 [m/s]"/>
 
   <!-- 経路計画用の減速度パラメータ（実行側の90%以下に設定して計画と実行の不一致によるオーバーシュートを防止） -->
+  <!-- 遅れの設定。読むのは world_model_publisher だけで、ほかのノードは /world_model の latency_config を使う -->
+  <!-- 観測: シミュレータの機体は位置の帰還が真値なので 0 -->
+  <let name="latency_observation_sec" value="0.0" if="$(var sim)"/>
+  <let name="latency_observation_sec" value="0.1" unless="$(var sim)"/>
+  <!-- 作動: 指令の送信から車輪の動き出しまでの実測 0.07〜0.09 s の中央（specs/proposals/motion_control.md「遅延」） -->
+  <let name="latency_actuation_sec" value="0.08"/>
+  <arg name="enable_latency_compensation" default="false" description="visibility_graph が経路の刈り込みと頂点の切替に使う自機位置を、遅れの設定（観測 + 作動）だけ進めるか"/>
   <arg name="planning_deceleration" default="4.0" description="visibility_graph の減速計算と、CM4 の経路追従（version 3 の path_deceleration）に使う減速度 [m/s^2]"/>
   <!-- 経路計画用の加速度パラメータ（加速フェーズ専用、減速度より高い値を設定可能） -->
   <arg name="planning_acceleration" default="5.0" description="加速フェーズの計画用加速度 [m/s^2]"/>
@@ -174,6 +181,7 @@ limitations under the License.
       <param name="visibility_graph.enable_path_packets" value="$(var enable_path_packets)"/>
       <param name="visibility_graph.lateral_acceleration" value="$(var lateral_acceleration)"/>
       <param name="visibility_graph.corner_tolerance" value="$(var corner_tolerance)"/>
+      <param name="visibility_graph.enable_latency_compensation" value="$(var enable_latency_compensation)"/>
       <param name="max_vel" value="$(var max_vel)"/>
       <param name="planning_deceleration" value="$(var planning_deceleration)"/>
       <param name="planning_acceleration" value="$(var planning_acceleration)"/>
@@ -189,6 +197,7 @@ limitations under the License.
       <param name="visibility_graph.enable_path_packets" value="$(var enable_path_packets)"/>
       <param name="visibility_graph.lateral_acceleration" value="$(var lateral_acceleration)"/>
       <param name="visibility_graph.corner_tolerance" value="$(var corner_tolerance)"/>
+      <param name="visibility_graph.enable_latency_compensation" value="$(var enable_latency_compensation)"/>
       <param name="max_vel" value="$(var max_vel)"/>
       <param name="planning_deceleration" value="$(var planning_deceleration)"/>
       <param name="planning_acceleration" value="$(var planning_acceleration)"/>
@@ -202,8 +211,6 @@ limitations under the License.
 
   <!-- sender パラメータ: sim フラグに基づく条件値を let で事前解決 -->
   <!-- param タグは if/unless をサポートしないため let で分岐する -->
-  <let name="sender_latency_ms" value="0.0" if="$(var sim)"/>
-  <let name="sender_latency_ms" value="100.0" unless="$(var sim)"/>
   <let name="sender_kick_power_limit_straight" value="1.0" if="$(var sim)"/>
   <let name="sender_kick_power_limit_straight" value="0.5" unless="$(var sim)"/>
 
@@ -216,7 +223,6 @@ limitations under the License.
     <param name="target_port" value="$(var ibis_target_port)"/>
     <param name="sim_port_base" value="$(var ibis_sim_port_base)"/>
     <param name="position_control.config_port" value="$(eval '12350 + $(var port_offset)')"/>
-    <param name="latency_ms" value="$(var sender_latency_ms)"/>
     <param name="kick_power_limit_straight" value="$(var sender_kick_power_limit_straight)"/>
     <param name="kick_power_limit_chip" value="1.0"/>
     <param name="atlas_pad_polar.use_path" value="$(var atlas_use_path)"/>
@@ -286,6 +292,8 @@ limitations under the License.
     <param name="tracker_port" value="$(var tracker_port)"/>
     <param name="tracker_source_name" value="$(var tracker_source_name)" type="str"/>
     <param name="is_emplace_positive_side" value="$(var is_emplace_positive_side)"/>
+    <param name="latency.observation_sec" value="$(var latency_observation_sec)"/>
+    <param name="latency.actuation_sec" value="$(var latency_actuation_sec)"/>
     <param name="slack.robot_max_acceleration" value="$(var slack.robot_max_acceleration)"/>
     <param name="slack.robot_max_velocity" value="$(var slack.robot_max_velocity)"/>
     <param name="slack.time_horizon" value="$(var slack.time_horizon)"/>
@@ -341,8 +349,8 @@ limitations under the License.
     <param from="$(find-pkg-share crane_bringup)/config/diagnostic_aggregator.yaml"/>
   </node>
 
-  <!-- 常時レイテンシ推定 -->
-  <node pkg="crane_latency_estimator" exec="crane_latency_estimator_node" output="screen"/>
+  <!-- 旋回応答の遅れの推定（診断用。制御には使わない） -->
+  <node pkg="crane_world_model_publisher" exec="yaw_response_lag_estimator_node" output="screen"/>
 
   <!-- ROSバッグ記録（条件付き起動） -->
   <!-- 記録対象トピックを選択的に指定し、zstd圧縮を有効化（容量削減: 4.9GiB → 推定0.5〜1.0GiB） -->

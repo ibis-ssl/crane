@@ -40,12 +40,16 @@ launch 引数 `robot_observation_max_age_sec`（既定は 0 で無効）を超�
 
 同じ遅れを 2 か所で補わない。
 
+crane が使う遅れの設定（観測・作動）は、`world_model_publisher` だけがパラメータから読み、[`WorldModel.latency_config`](https://github.com/ibis-ssl/crane/blob/develop/crane_msgs/msg/LatencyConfig.msg) で配る。値は [launch](https://github.com/ibis-ssl/crane/blob/develop/crane_bringup/launch/crane.launch.xml) の 1 か所にある。world model は遅れの値を配るだけで、`pose` を進めない。CM4 の遅延補償は CM4 の起動引数で決まり、この設定には含まれない。
+
 | 場所 | 補う遅れ | 送信元を変えるとき |
 |---|---|---|
 | トラッカー | 撮影からフレームの時刻まで | 送信元ごとに違う |
-| 経路計画の `latency_compensation_time` | 計画を始める位置 | トラッカーが現在時刻まで予測するなら 0 にする |
-| Main の `latency_ms` + 経過時間 | 観測から現在まで | 送信元ごとに測り直す。観測の遅れだけを表し、予測した位置とは組にしない |
+| 経路計画の `enable_latency_compensation`（既定は無効） | 計画を始める位置。観測 + 作動の設定だけ進める | トラッカーが現在時刻まで予測するなら無効のままにする |
+| Main の `latency_ms`（観測の設定）+ 経過時間 | 観測から現在まで | 送信元ごとに測り直す。観測の遅れだけを表し、予測した位置とは組にしない |
 | CM4 の遅延補償 | 指令から実速度まで | 変えない |
+
+`/latency_estimation`（`yaw_response_lag_estimator_node`）は、指令した向きに実際の向きが追いつくまでの遅れを推定する診断用の値で、旋回の応答を含む。上のどの遅れでもないので、設定や制御に使わない。
 
 ## 送信元を切り替える条件
 

@@ -86,7 +86,7 @@ VisibilityGraphPlanner::VisibilityGraphPlanner(rclcpp::Node & node)
   crane::get_or_declare_parameter(
     node, "visibility_graph.full_replan_interval", full_replan_interval_);
   crane::get_or_declare_parameter(
-    node, "visibility_graph.latency_compensation_time", latency_compensation_time_);
+    node, "visibility_graph.enable_latency_compensation", enable_latency_compensation_);
   crane::get_or_declare_parameter(
     node, "visibility_graph.lateral_acceleration", lateral_acceleration_);
   crane::get_or_declare_parameter(node, "visibility_graph.corner_tolerance", corner_tolerance_);
@@ -402,12 +402,13 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
   }
   auto obstacles = buildObstacles(command.robot_id, command);
   Point planning_pos = current;
+  const auto & latency_config = world_model->getLatencyConfig();
   if (
-    latency_compensation_time_ > 0.0 && std::isfinite(command.current_velocity.x) &&
-    std::isfinite(command.current_velocity.y)) {
+    enable_latency_compensation_ && latency_config.valid &&
+    std::isfinite(command.current_velocity.x) && std::isfinite(command.current_velocity.y)) {
     const Point extrapolated =
-      current +
-      Vector2(command.current_velocity.x, command.current_velocity.y) * latency_compensation_time_;
+      current + Vector2(command.current_velocity.x, command.current_velocity.y) *
+                  (latency_config.observation_sec + latency_config.actuation_sec);
     if (!visibility_graph_.nearestDynamicEscape(extrapolated, obstacles, 0.0, 0.0).has_value()) {
       planning_pos = extrapolated;
     }
