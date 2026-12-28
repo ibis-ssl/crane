@@ -13,6 +13,7 @@
 #include <crane_sessions/session_base.hpp>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <rclcpp/rclcpp.hpp>
 #include <string>
 #include <unordered_map>
@@ -27,15 +28,15 @@ class MarkerSession : public SessionBase
 {
 public:
   COMPOSITION_PUBLIC
-  explicit MarkerSession(WorldModelWrapper::SharedPtr & world_model, rclcpp::Node &)
-  : SessionBase("marker", world_model)
+  explicit MarkerSession(WorldModelWrapper::SharedPtr & world_model, rclcpp::Node & node)
+  : SessionBase("marker", world_model), clock_(node.get_clock())
   {
   }
 
   std::pair<Status, std::vector<crane_msgs::msg::RobotCommand>> calculatePositionCommand(
     const std::vector<RobotIdentifier> & robots) override;
 
-  /// マークする敵と立ち方を決める。台数・機体選び・指令は、次の割当までこれを使う
+  /// マークする敵と立ち方を決める。台数・機体選び・指令は、どれもこれを使う
   void prepareAllocation(int max_robots) override;
 
   auto getRobotSuitabilityFunc() const
@@ -47,9 +48,19 @@ public:
   }
 
 private:
+  /// 割当が来ないまま時間がたったら、台数を変えずに、敵と立ち方を選び直す
+  void refreshWithoutAllocation();
+
+  auto selectMarkMode() const -> std::string;
+
+  rclcpp::Clock::SharedPtr clock_;
+
   std::vector<uint8_t> enemy_ids_;
 
   std::string mark_mode_ = "penalty_area";
+
+  /// 敵と立ち方を最後に決めた時刻
+  std::optional<rclcpp::Time> decided_at_;
 
   // 前フレームのマーカー割り当て（ヒステリシス用: enemy_id -> our_robot_id）
   std::unordered_map<uint8_t, uint8_t> prev_assignments_;

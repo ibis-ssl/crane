@@ -9,10 +9,12 @@
 #include <gtest/gtest.h>
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
+#include <chrono>
 #include <crane_session_coordinator/robot_allocator.hpp>
 #include <map>
 #include <memory>
 #include <set>
+#include <thread>
 #include <vector>
 
 namespace crane
@@ -119,6 +121,33 @@ TEST_F(MarkerAllocation, CommandsEveryAllocatedRobotUntilNextAllocation)
   msg.robot_info_theirs.pop_back();
   wm->update(msg);
   EXPECT_EQ(session->getPositionCommands().robot_commands.size(), 2u);
+}
+
+// 割当が一度しか来なくても（/session_injection だけで動かすとき）、マークする敵を選び直す
+TEST_F(MarkerAllocation, FollowsEnemiesWithoutReallocation)
+{
+  const auto session = allocateMarker();
+  ASSERT_NE(session, nullptr);
+  session->getPositionCommands();
+  std::this_thread::sleep_for(std::chrono::milliseconds(350));  // 選び直す間隔（0.3 秒）を空ける
+
+  // 右の敵が相手コートへ戻り、別の敵が左から来る
+  msg.robot_info_theirs[1].pose.x = 3.0;
+  msg.robot_info_theirs.push_back(makeRobot(2, {-3.0, 2.0}));
+  wm->update(msg);
+  // 守備ラインから離れた機体は、まず近い線に乗る。着いた先で判定する
+  for (int i = 0; i < 3; ++i) {
+    const auto commands = session->getPositionCommands().robot_commands;
+    ASSERT_EQ(commands.size(), 2u);
+    for (const auto & command : commands) {
+      const auto & target = command.position_target_mode.front();
+      msg.robot_info_ours[command.robot_id].pose.x = target.target_x;
+      msg.robot_info_ours[command.robot_id].pose.y = target.target_y;
+    }
+    wm->update(msg);
+  }
+  EXPECT_GT(msg.robot_info_ours[7].pose.y, 0.0);
+  EXPECT_GT(msg.robot_info_ours[8].pose.y, 0.0);
 }
 
 // 速いボールでは 2 台減らす
