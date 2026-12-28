@@ -45,4 +45,4 @@ SSL-Visionおよび内部世界モデルで使用される共通座標系です�
 - 幾何学演算・角度正規化: [geometry_operations.hpp](https://github.com/ibis-ssl/crane/blob/develop/utility/crane_geometry/include/crane_geometry/geometry_operations.hpp)
 - 可視化座標変換: [crane_visualizer_wrapper.hpp](https://github.com/ibis-ssl/crane/blob/develop/crane_visualization_interfaces/include/crane_visualization_interfaces/crane_visualizer_wrapper.hpp)
 - ロボット運動モデル: [robot_info.hpp](https://github.com/ibis-ssl/crane/blob/develop/utility/crane_physics/include/crane_physics/robot_info.hpp)
-- 関連ドキュメント: [可視化の設計契約](./visualizer.md) | [局所経路計画](./rvo2_local_planner.md)
+- 関連ドキュメント: [可視化の設計契約](./visualizer.md) | [局所経路計画](./local_planner.md)

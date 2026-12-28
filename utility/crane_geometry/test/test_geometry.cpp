@@ -54,15 +54,6 @@ TEST(GeometryOperationsTest, GetAngleDiff)
 
   // -πとπの間の差（境界を超える）
   EXPECT_NEAR(getAngleDiff(M_PI - 0.1, -M_PI + 0.1), -0.2, 1e-10);
-
-  // Pose2D間の角度差
-  Pose2D pose1{.pos = Point(0.0, 0.0), .theta = 0.5};
-  Pose2D pose2{.pos = Point(0.0, 0.0), .theta = -0.5};
-  EXPECT_DOUBLE_EQ(getAngleDiff(pose1, pose2), 1.0);
-
-  // Pose2DとDouble間の角度差
-  EXPECT_DOUBLE_EQ(getAngleDiff(pose1, 0.0), 0.5);
-  EXPECT_DOUBLE_EQ(getAngleDiff(0.0, pose1), -0.5);
 }
 
 TEST(GeometryOperationsTest, GetIntermediateAngle)
@@ -72,26 +63,6 @@ TEST(GeometryOperationsTest, GetIntermediateAngle)
 
   // -πとπの間の中間角度（境界を超える）
   EXPECT_NEAR(getIntermediateAngle(M_PI - 0.1, -M_PI + 0.1), M_PI, 1e-10);
-}
-
-TEST(GeometryOperationsTest, GetCircle)
-{
-  // 3点から円を作成
-  // (1,0)を中心とする半径1の円
-  Point p1(0.0, 0.0);
-  Point p2(2.0, 0.0);
-  Point p3(1.0, 1.0);
-  auto circle = getCircle(p1, p2, p3);
-
-  ASSERT_TRUE(circle.has_value());
-  EXPECT_NEAR(circle->center.x(), 1.0, 1e-10);
-  EXPECT_NEAR(circle->center.y(), 0.0, 1e-10);
-  EXPECT_NEAR(circle->radius, 1.0, 1e-10);
-
-  // 一直線上の3点からは円を作成できない
-  Point p4(3.0, 0.0);
-  auto invalid_circle = getCircle(p1, p2, p4);
-  EXPECT_FALSE(invalid_circle.has_value());
 }
 
 TEST(GeometryOperationsTest, AroundBallApproachTargetStaysWithinMaxOffsetOfBall)
@@ -180,31 +151,6 @@ TEST(GeometryOperationsTest, Deg2RadAndRad2Deg)
   constexpr float f_rad = deg2rad(f_deg);
   EXPECT_NEAR(f_rad, static_cast<float>(M_PI / 3.0), 1e-5f);
   EXPECT_NEAR(rad2deg(f_rad), f_deg, 1e-5f);
-}
-
-TEST(GeometryOperationsTest, RotateVector)
-{
-  Vector2 v(1.0, 0.0);
-
-  // 90度回転
-  auto v_90 = rotate(v, M_PI_2);
-  EXPECT_NEAR(v_90.x(), 0.0, 1e-10);
-  EXPECT_NEAR(v_90.y(), 1.0, 1e-10);
-
-  // 180度回転
-  auto v_180 = rotate(v, M_PI);
-  EXPECT_NEAR(v_180.x(), -1.0, 1e-10);
-  EXPECT_NEAR(v_180.y(), 0.0, 1e-10);
-
-  // -90度回転
-  auto v_neg90 = rotate(v, -M_PI_2);
-  EXPECT_NEAR(v_neg90.x(), 0.0, 1e-10);
-  EXPECT_NEAR(v_neg90.y(), -1.0, 1e-10);
-
-  // 0度回転
-  auto v_0 = rotate(v, 0.0);
-  EXPECT_DOUBLE_EQ(v_0.x(), 1.0);
-  EXPECT_DOUBLE_EQ(v_0.y(), 0.0);
 }
 
 TEST(GeometryOperationsTest, ClampNorm)
@@ -364,6 +310,35 @@ TEST(GeometryOperationsTest, GetIntersectionsCircleSegmentInvariants)
     ASSERT_LE(intersections.size(), 2u);
     expectOnCircleAndSegment(circle, segment, intersections);
   }
+}
+
+// 線分全長を separated_num + 1 等分した内分点が、始点側から順に並ぶ
+TEST(GeometryOperationsTest, GetSeparatedPointsDividesWholeSegment)
+{
+  Segment segment{Point(1.0, -2.0), Point(7.0, 1.0)};
+  auto points = getSeparatedPoints(segment, 2);
+  ASSERT_EQ(points.size(), 2u);
+  EXPECT_NEAR(points[0].x(), 3.0, 1e-9);
+  EXPECT_NEAR(points[0].y(), -1.0, 1e-9);
+  EXPECT_NEAR(points[1].x(), 5.0, 1e-9);
+  EXPECT_NEAR(points[1].y(), 0.0, 1e-9);
+
+  // goalie と同じ 20 点: 先頭と末尾が端点から 1/21 の位置にある
+  Segment long_segment{Point(0.0, 0.0), Point(4.2, 0.0)};
+  auto many = getSeparatedPoints(long_segment, 20);
+  ASSERT_EQ(many.size(), 20u);
+  EXPECT_NEAR(many.front().x(), 0.2, 1e-9);
+  EXPECT_NEAR(many.back().x(), 4.0, 1e-9);
+  for (size_t i = 1; i < many.size(); ++i) {
+    EXPECT_GT(many[i].x(), many[i - 1].x());
+  }
+}
+
+TEST(GeometryOperationsTest, GetSeparatedPointsEmptyForDegenerateInput)
+{
+  EXPECT_TRUE(getSeparatedPoints(Segment{Point(1.0, 1.0), Point(1.0, 1.0)}, 3).empty());
+  EXPECT_TRUE(getSeparatedPoints(Segment{Point(0.0, 0.0), Point(3.0, 0.0)}, 0).empty());
+  EXPECT_TRUE(getSeparatedPoints(Segment{Point(0.0, 0.0), Point(3.0, 0.0)}, -1).empty());
 }
 
 }  // namespace crane

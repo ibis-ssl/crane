@@ -8,6 +8,8 @@
  * 送ったりはしない（WebSocket が一瞬詰まると check_counter が止まり AI 断になる）。
  */
 
+import { voltageSeverity, temperatureSeverity } from '/shared/robot-health.js';
+
 const PUSH_DEBOUNCE_MS = 80;
 
 const state = {
@@ -17,7 +19,6 @@ const state = {
     robot_id: 0,
     rate_hz: 62.5,
     base: 'neutral',
-    broadcast: false,
     fields: {},
     raw_bytes: {},
   },
@@ -547,10 +548,6 @@ function setupSendBar() {
     state.spec.target = event.target.value;
     pushSpec();
   });
-  $('broadcast-check').addEventListener('change', (event) => {
-    state.spec.broadcast = event.target.checked;
-    pushSpec();
-  });
   $('rate-input').addEventListener('input', (event) => {
     const value = Number(event.target.value);
     if (value > 0) { state.spec.rate_hz = value; pushSpec(); }
@@ -692,19 +689,6 @@ function setupSteps() {
 
 // ===== フィードバック帯 =====
 
-function severityForVoltage(v) {
-  if (!v) return 'muted';
-  if (v < 21.0) return 'crit';
-  if (v < 22.5) return 'warn';
-  return 'ok';
-}
-
-function severityForTemperature(t) {
-  if (t >= 75) return 'crit';
-  if (t >= 60) return 'warn';
-  return 'ok';
-}
-
 function renderFeedback(feedback) {
   const stats = $('feedback-stats');
   const endpoint = $('feedback-endpoint');
@@ -727,14 +711,15 @@ function renderFeedback(feedback) {
     // 送った check_counter が返ってきているかを並べる。切り分けの起点になる。
     const sent = state.snapshot?.sender?.check_counter;
     const echo = sent === undefined ? String(last.counter) : `${last.counter} / 送信 ${sent}`;
+    cells.push(statCell('機種', last.machine_type === '4ws' ? '4WS' : 'Orion', 'ok'));
     cells.push(statCell('counter', echo, 'ok'));
-    cells.push(statCell('電圧', last.voltage.map((v) => v.toFixed(1)).join(' / '),
-      severityForVoltage(last.voltage[0])));
+    cells.push(statCell('電圧', last.voltage.map((v) => v?.toFixed(1) ?? '—').join(' / '),
+      voltageSeverity(last.voltage[0])));
     const maxTemp = Math.max(...last.temperature);
-    cells.push(statCell('温度max', `${maxTemp}°C`, severityForTemperature(maxTemp)));
+    cells.push(statCell('温度max', `${maxTemp}°C`, temperatureSeverity(maxTemp)));
     cells.push(statCell('ball', last.ball_detection.join(','), 'ok'));
     cells.push(statCell('kick', String(last.kick_state), 'ok'));
-    cells.push(statCell('odom', last.odom.map((v) => v.toFixed(2)).join(', '), 'ok'));
+    cells.push(statCell('odom', last.odom.map((v) => v?.toFixed(2) ?? '—').join(', '), 'ok'));
     if (last.error_id) cells.push(statCell('error', `${last.error_id}/${last.error_info}`, 'crit'));
     if (last.boot_like) cells.push(statCell('状態', 'BOOT_LIKE (リセット直後)', 'warn'));
   } else if (feedback.received === 0) {
@@ -773,7 +758,6 @@ function cliCommand() {
   const parts = ['crane-forge send'];
   parts.push(`--robot ${state.spec.robot_id}`);
   if (state.spec.target !== 'real') parts.push(`--target ${state.spec.target}`);
-  if (state.spec.broadcast) parts.push('--broadcast');
   if (state.spec.rate_hz !== 62.5) parts.push(`--rate-hz ${state.spec.rate_hz}`);
   if (state.spec.base !== 'neutral') parts.push(`--base ${state.spec.base}`);
   for (const [key, value] of Object.entries(state.spec.fields)) {
@@ -811,7 +795,6 @@ function syncBarFromSpec() {
   $('robot-select').value = String(state.spec.robot_id);
   $('rate-input').value = String(state.spec.rate_hz);
   $('base-select').value = state.spec.base;
-  $('broadcast-check').checked = Boolean(state.spec.broadcast);
   const known = ['real', 'sim'].includes(state.spec.target);
   $('target-select').value = known ? state.spec.target : 'custom';
   $('target-custom').style.display = known ? 'none' : '';
@@ -845,7 +828,6 @@ function normalizeSpec(spec) {
     robot_id: 0,
     rate_hz: 62.5,
     base: 'neutral',
-    broadcast: false,
     ...spec,
     fields: spec.fields || {},
     raw_bytes: spec.raw_bytes || {},

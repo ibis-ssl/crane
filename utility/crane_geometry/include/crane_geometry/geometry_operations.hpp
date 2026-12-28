@@ -61,20 +61,6 @@ constexpr auto rad2deg(T rad) noexcept -> T
 
 inline auto getAngle(const Vector2 & vec) -> double { return atan2(vec.y(), vec.x()); }
 
-/**
- * @brief 2Dベクトルを指定角度（ラジアン、反時計回り）だけ回転
- *
- * @param vec 回転対象の2Dベクトル
- * @param angle_rad 回転角度（ラジアン）
- * @return Vector2 回転後のベクトル
- */
-inline auto rotate(const Vector2 & vec, double angle_rad) -> Vector2
-{
-  const double c = std::cos(angle_rad);
-  const double s = std::sin(angle_rad);
-  return Vector2(vec.x() * c - vec.y() * s, vec.x() * s + vec.y() * c);
-}
-
 inline auto normalizeAngle(double angle_rad) -> double
 {
   while (angle_rad > M_PI) {
@@ -101,21 +87,6 @@ inline auto getAngleDiff(double angle_rad1, double angle_rad2) -> double
   }
 }
 
-inline auto getAngleDiff(const Pose2D & pose1, const Pose2D & pose2) -> double
-{
-  return getAngleDiff(pose1.theta, pose2.theta);
-}
-
-inline auto getAngleDiff(const Pose2D & pose1, const double angle_rad) -> double
-{
-  return getAngleDiff(pose1.theta, angle_rad);
-}
-
-inline auto getAngleDiff(const double angle_rad, const Pose2D & pose1) -> double
-{
-  return getAngleDiff(angle_rad, pose1.theta);
-}
-
 inline auto getIntermediateAngle(double angle_rad1, double angle_rad2) -> double
 {
   angle_rad1 = normalizeAngle(angle_rad1);
@@ -136,14 +107,6 @@ inline auto getVerticalVec(const Point & v) -> Point
   vertical_v.x() = v.y();
   vertical_v.y() = -v.x();
   return vertical_v;
-}
-
-inline auto getIntersections(const Segment & segment1, const Segment & segment2)
-  -> std::vector<Point>
-{
-  std::vector<Point> intersections;
-  bg::intersection(segment1, segment2, intersections);
-  return intersections;
 }
 
 /**
@@ -210,39 +173,21 @@ inline auto getClosestPointAndDistance(const Geometry1 & geometry1, const Geomet
   return result;
 }
 
-inline auto getCircle(const Point & p1, const Point & p2, const Point & p3) -> std::optional<Circle>
-{
-  // Using the formula from https://en.wikipedia.org/wiki/Circumscribed_circle#Cartesian_coordinates_2
-  double D =
-    2 * (p1.x() * (p2.y() - p3.y()) + p2.x() * (p3.y() - p1.y()) + p3.x() * (p1.y() - p2.y()));
-
-  if (std::fabs(D) < 1e-9) {  // Points are collinear
-    return std::nullopt;
-  }
-
-  Circle circle;
-  double p1_sq = p1.x() * p1.x() + p1.y() * p1.y();
-  double p2_sq = p2.x() * p2.x() + p2.y() * p2.y();
-  double p3_sq = p3.x() * p3.x() + p3.y() * p3.y();
-
-  circle.center.x() =
-    (p1_sq * (p2.y() - p3.y()) + p2_sq * (p3.y() - p1.y()) + p3_sq * (p1.y() - p2.y())) / D;
-  circle.center.y() =
-    (p1_sq * (p3.x() - p2.x()) + p2_sq * (p1.x() - p3.x()) + p3_sq * (p2.x() - p1.x())) / D;
-
-  circle.radius = std::sqrt(
-    (circle.center.x() - p1.x()) * (circle.center.x() - p1.x()) +
-    (circle.center.y() - p1.y()) * (circle.center.y() - p1.y()));
-  return circle;
-}
-
+/**
+ * @brief 線分を separated_num + 1 等分する、端点を含まない separated_num 個の内分点を返す
+ *
+ * 点は始点 segment1.first 側から終点 segment1.second 側へ順に並ぶ。
+ * separated_num が 0 以下のときと、線分の長さが 0 のときは空配列を返す。
+ */
 inline auto getSeparatedPoints(const Segment & segment1, int separated_num) -> std::vector<Point>
 {
   std::vector<Point> points;
-  Vector2 segment_vec = (segment1.second - segment1.first).normalized();
-  for (int i = 0; i < separated_num - 1; ++i) {
-    points.push_back(
-      segment1.first + segment_vec * (i + 1) / static_cast<double>(separated_num + 1));
+  Vector2 segment_vec = segment1.second - segment1.first;
+  if (segment_vec.isZero()) {
+    return points;
+  }
+  for (int i = 1; i <= separated_num; ++i) {
+    points.push_back(segment1.first + segment_vec * i / static_cast<double>(separated_num + 1));
   }
   return points;
 }
@@ -370,7 +315,7 @@ inline auto clampPoint(const Point & p, const Box & box) -> Point
 inline auto clampPoint(const Point & p, double min_x, double max_x, double min_y, double max_y)
   -> Point
 {
-  return Point(std::clamp(p.x(), min_x, max_x), std::clamp(p.y(), min_y, max_y));
+  return clampPoint(p, Point(min_x, min_y), Point(max_x, max_y));
 }
 
 /**
@@ -412,7 +357,7 @@ inline auto slideOntoCircleInsideBox(const Point & center, const Point & point, 
   constexpr int SAMPLES = 72;
   for (int i = 0; i < SAMPLES; ++i) {
     const double angle = base_angle + 2.0 * M_PI * i / SAMPLES;
-    const Point candidate = center + radius * Vector2(std::cos(angle), std::sin(angle));
+    const Point candidate = center + radius * getNormVec(angle);
     if (!isInBox(box, candidate)) {
       continue;
     }

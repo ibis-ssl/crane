@@ -5,7 +5,7 @@
 ## 準備と実行
 
 Docker Compose、Python 3.12のvenv、ビルド済みROS 2ワークスペースが必要。
-セットアップはPython依存を取得し、protocがなければsudoで導入する。ログ取得・失敗動画の生成にはネットワークアクセス、Go、ffmpegも必要となる。
+セットアップはPython依存を取得し、protocがなければsudoで導入する。イメージの取得にはレジストリへの接続が必要。失敗動画の生成にはGoとffmpegも必要となる。
 
 以下はリポジトリルートで実行する。
 
@@ -16,7 +16,7 @@ make scenario-test RX_DELAY_MS=30 RX_LOSS_RATE=0.02 TEST=STOP_ROBOT_SPEED
 make scenario-test
 ```
 
-経路には実機CM4に相当する `cm4-sim` が入る（`crane --12345 mode4--> cm4-sim --12346 mode3--> simulator-cli`）。位置制御ループは `cm4-sim` が閉じるため、既定のplannerは mode 4 を出す `visibility_graph`。`RX_DELAY_MS` などはCraneから `cm4-sim` への区間、すなわち無線に相当する部分に劣化を注入する。構成の詳細は[ネットワーク](../docs/network.md)を参照する。
+経路には実機CM4に相当する `cm4-sim` が入る（構成とポートは [specs のシミュレーション](https://github.com/ibis-ssl/specs/blob/main/pc/simulation.md)）。位置制御ループは `cm4-sim` が閉じるため、既定のplannerは mode 4 を出す `visibility_graph`。`RX_DELAY_MS` などはCraneから `cm4-sim` への区間、すなわち無線に相当する部分に劣化を注入する。Crane 側の設定は[ネットワーク](../docs/network.md#ロボット側の位置制御)を参照する。
 
 既定のローカルモードはホストでCraneを起動する。コード変更後はワークスペースルートで対象パッケージを再ビルドし、環境を再読み込みしてから再実行する。
 
@@ -34,6 +34,12 @@ USE_LOCAL=0 make scenario-test TEST=STOP_ROBOT_SPEED
 ```
 
 タグなどの選択は `make help` と[Makefile](https://github.com/ibis-ssl/crane/blob/develop/Makefile)を参照する。
+
+## SSLログの記録
+
+ローカルモード・イメージモード・CIは[同じレコーダーイメージ](../docker/README.md#sslログレコーダーを起動する経路)を使う。実行ごとにイメージを取得し、コンテナを起動せずに実行ファイルを取り出す。旧手順でリポジトリルートに置いた `ssl-log-recorder` は使わない。
+
+シナリオテストは従来どおり公式ログのみを記録する。テストが失敗したときにテスト名へ改名して保存するため、組でファイル名を保つ必要がある機体帰還ログは作らない。2ファイルの記録には[開発環境の録画設定](../docker/dev/README.md#sslログレコーダーの更新と機体帰還の録画)を使う。
 
 ## ネットワークと終了確認
 

@@ -12,19 +12,17 @@ TEST_NAME="${1:-all}"
 VISION_PORT="${VISION_PORT:-10020}"
 USE_LOCAL="${USE_LOCAL:-1}" # デフォルトはローカルモード
 CRANE_TAG="${CRANE_TAG:-local-scenario}"
-# mode 4（位置指令）を出すのは visibility_graph だけ。rvo2 は mode 3 を出す。
-PLANNER="${PLANNER:-visibility_graph}"
 
 # 標準構成のトポロジ:
-#   crane --12345 mode4--> cm4-sim --12346 mode3--> simulator-cli
+#   crane --12400+id mode4--> cm4-sim --12346 mode3--> simulator-cli
 # 位置制御ループは cm4-sim（実機 CM4 相当）が閉じる。
-# CRANE_TARGET_PORT が cm4-sim の入力、IBIS_PORT が simulator-cli の入力。
+# CRANE_SIM_PORT_BASE が cm4-sim の入力、IBIS_PORT が simulator-cli の入力。
 IBIS_PORT="${IBIS_PORT:-12346}"
 # simulator-cli の ibis チーム色。crane の team 引数と揃えること。
 # referee からの自動検出(--ibis-use-referee)は rcst/autoref 環境では
 # チーム名 ibis を引けず永久に解決せず、feedback が 1 パケットも出ない。
 IBIS_TEAM_COLOR="${IBIS_TEAM_COLOR:-yellow}"
-CRANE_TARGET_PORT="${CRANE_TARGET_PORT:-12345}"
+CRANE_SIM_PORT_BASE="${CRANE_SIM_PORT_BASE:-12400}"
 # feedback は実機と同じ multicast で受ける。true にすると crane と cm4-sim が
 # 127.0.0.1:50100+id を奪い合い、SO_REUSEPORT の振り分けは送信元を含む 4-tuple
 # ハッシュで決まるため片方が全パケットを取る。crane 側が当たると cm4-sim は
@@ -55,14 +53,10 @@ else
     MODE_NAME="リモート（イメージ）"
 fi
 
-# ログレコーダーのパス
-LOG_RECORDER="${REPO_ROOT}/ssl-log-recorder"
-
 echo "=== シナリオテストの実行 ==="
 echo "モード: ${MODE_NAME}"
 echo "テスト: ${TEST_NAME}"
-echo "プランナー: ${PLANNER}"
-echo "経路: crane(${CRANE_TARGET_PORT}) -> cm4-sim -> simulator-cli(${IBIS_PORT})"
+echo "経路: crane(${CRANE_SIM_PORT_BASE}+id) -> cm4-sim -> simulator-cli(${IBIS_PORT})"
 if [ "${FEEDBACK_SIM_MODE}" = "true" ]; then
     echo "feedback: unicast 127.0.0.1:50100+id"
 else
@@ -84,16 +78,14 @@ fi
 # shellcheck source=/dev/null
 source "${VENV_DIR}/bin/activate"
 
-# ssl-log-recorderをダウンロード（ログ記録用）
-if [ ! -f "${LOG_RECORDER}" ]; then
-    echo "ssl-log-recorderをダウンロード中..."
-    curl -L https://github.com/RoboCup-SSL/ssl-go-tools/releases/download/v1.5.2/ssl-log-recorder_v1.5.2_linux_amd64 -o "${LOG_RECORDER}"
-    chmod +x "${LOG_RECORDER}"
-    echo "ダウンロード完了"
-fi
+# RCST がホストの録画プロセスを SIGINT で終了し、公式ログをテスト名に改名する。
+RECORDER_DIR="$(mktemp -d "${VENV_DIR}/recorder.XXXXXXXX")"
+LOG_RECORDER="${RECORDER_DIR}/ssl-log-recorder"
+trap 'rm -f -- "$LOG_RECORDER"; rmdir -- "$RECORDER_DIR"' EXIT
+bash "${SCRIPT_DIR}/prepare_recorder.sh" "${LOG_RECORDER}"
 
 # 念のため前回の残存コンテナを停止・削除。
-# cm4-sim が 12345 を bind したまま残ると今回の構成と衝突する。
+# cm4-sim が 12400+id を bind したまま残ると今回の構成と衝突する。
 # --remove-orphans は旧 profile 構成の残骸も対象にする。
 docker compose -f "${COMPOSE_FILE}" down --remove-orphans 2>/dev/null || true
 
@@ -104,8 +96,8 @@ docker compose -f "${COMPOSE_FILE}" down --remove-orphans 2>/dev/null || true
 # Docker Composeでサービスを起動（simulator-cli / cm4-sim / auto-referee）
 echo "Docker Composeでサービスを起動中..."
 cd "${REPO_ROOT}"
-CRANE_TAG="${CRANE_TAG}" PLANNER="${PLANNER}" \
-    IBIS_PORT="${IBIS_PORT}" IBIS_TEAM_COLOR="${IBIS_TEAM_COLOR}" CRANE_TARGET_PORT="${CRANE_TARGET_PORT}" \
+CRANE_TAG="${CRANE_TAG}" \
+    IBIS_PORT="${IBIS_PORT}" IBIS_TEAM_COLOR="${IBIS_TEAM_COLOR}" CRANE_SIM_PORT_BASE="${CRANE_SIM_PORT_BASE}" \
     FEEDBACK_SIM_MODE="${FEEDBACK_SIM_MODE}" \
     RX_DELAY_MS="${RX_DELAY_MS}" RX_JITTER_MS="${RX_JITTER_MS}" RX_LOSS_RATE="${RX_LOSS_RATE}" \
     CM4_SIM_TAG="${CM4_SIM_TAG}" CM4_ROBOT_IDS="${CM4_ROBOT_IDS}" \
@@ -136,7 +128,7 @@ if [ "${USE_LOCAL}" = "1" ]; then
     # 後段の `kill -TERM -<pid>` が存在しないグループを狙って何も落とせない。
     # その結果 ros2 launch の子ノード群が毎回残り、実行を繰り返すと DDS domain 0 の
     # participant index を使い切って world_model_publisher が起動できなくなる。
-    setsid ros2 launch crane_bringup crane.launch.xml sim:=true speak:=false team:=Yellow planner:="${PLANNER}" >/tmp/crane_local.log 2>&1 &
+    CRANE_TRACKER_SOURCE=port setsid ros2 launch crane_bringup crane.launch.xml sim:=true speak:=false team:=Yellow >/tmp/crane_local.log 2>&1 &
     CRANE_PID=$!
     echo "craneプロセスID: ${CRANE_PID}"
 
@@ -153,6 +145,8 @@ echo "=== テストを実行中 ==="
 
 cd "${REPO_ROOT}"
 
+# シナリオの保存・改名対象は公式ログのみ。実機への購読も行わない。
+export SSL_LOG_RECORDER_FEEDBACK_ENABLED=false
 # pytestコマンドの構築（常にログ記録を有効化）
 PYTEST_ARGS=(
     "--vision_port=${VISION_PORT}"

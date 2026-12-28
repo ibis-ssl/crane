@@ -9,24 +9,18 @@
 
 #include <crane_geometry/boost_geometry.hpp>
 #include <crane_geometry/geometry_operations.hpp>
-#include <crane_physics/kicker_model.hpp>
 #include <memory>
 #include <vector>
 
 #include "command_wrapper_base.hpp"
 #include "delay_monitor_wrapper.hpp"
-#include "velocity_plan_tracker.hpp"
 #include "world_model_wrapper.hpp"
 
 namespace crane
 {
-class RobotCommandWrapper : public CommandWrapperBase<RobotCommandWrapper>,
-                            public DelayMonitorMixin<RobotCommandWrapper>,
-                            public VelocityPlanTraceMixin<RobotCommandWrapper>
+class RobotCommandWrapper : public DelayMonitorMixin<RobotCommandWrapper>
 {
-  friend class CommandWrapperBase<RobotCommandWrapper>;
   friend class DelayMonitorMixin<RobotCommandWrapper>;
-  friend class VelocityPlanTraceMixin<RobotCommandWrapper>;
 
 public:
   using SharedPtr = std::shared_ptr<RobotCommandWrapper>;
@@ -38,30 +32,19 @@ private:
 
   WorldModelWrapper::SharedPtr world_model;
 
-  auto getLatestMsg() -> crane_msgs::msg::RobotCommand & { return latest_msg; }
-  auto getLatestMsg() const -> const crane_msgs::msg::RobotCommand & { return latest_msg; }
   auto getDelayCheckpoints() -> crane_msgs::msg::DelayCheckpoints &
   {
     return latest_msg.delay_checkpoints;
   }
-  auto getDelayCheckpoints() const -> const crane_msgs::msg::DelayCheckpoints &
-  {
-    return latest_msg.delay_checkpoints;
-  }
-  auto getVelocityPlanTrace() -> decltype(latest_msg.velocity_plan_trace) &
-  {
-    return latest_msg.velocity_plan_trace;
-  }
-  auto getVelocityPlanTrace() const -> const decltype(latest_msg.velocity_plan_trace) &
-  {
-    return latest_msg.velocity_plan_trace;
-  }
 
-  // キッカーモデル（停止距離指定キック用）
-  std::shared_ptr<KickerModel> kicker_model;
-
-  // 現在のモード
-  uint8_t current_mode;
+  /// スキルとセッションの指令は、すべて位置目標で出す
+  auto initializePositionTarget() -> void
+  {
+    latest_msg.control_mode = crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE;
+    if (latest_msg.position_target_mode.empty()) {
+      latest_msg.position_target_mode.emplace_back();
+    }
+  }
 
   auto getID() const -> uint8_t { return latest_msg.robot_id; }
 
@@ -70,50 +53,70 @@ public:
 
   RobotCommandWrapper(
     std::string skill_name, uint8_t id, WorldModelWrapper::SharedPtr world_model_wrapper)
-  : robot(world_model_wrapper->getOurRobot(id)),
-    world_model(world_model_wrapper),
-    kicker_model(nullptr),
-    current_mode(crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE),
-    name(skill_name)
+  : robot(world_model_wrapper->getOurRobot(id)), world_model(world_model_wrapper), name(skill_name)
   {
     changeID(id);
-    // デフォルトでは位置モードを使用
-    usePositionMode();
+    initializePositionTarget();
   }
 
-  // モード切替関数
-  auto usePositionMode() -> RobotCommandWrapper &
+  auto getMsg() const -> const crane_msgs::msg::RobotCommand & { return latest_msg; }
+
+  auto getEditableMsg() -> crane_msgs::msg::RobotCommand & { return latest_msg; }
+
+  auto dribble(double power) -> RobotCommandWrapper &
   {
-    latest_msg.control_mode = crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE;
-    if (latest_msg.position_target_mode.empty()) {
-      latest_msg.position_target_mode.emplace_back();
-    }
-    latest_msg.local_planner_config.max_velocity_factors.clear();
-    latest_msg.local_planner_config.max_acceleration_factors.clear();
-    current_mode = crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE;
+    latest_msg.dribble_power = power;
+    latest_msg.kick_power = 0.0;
     return *this;
   }
 
-  auto usePolarVelocityMode() -> RobotCommandWrapper &
+  auto withDribble(double power) -> RobotCommandWrapper &
   {
-    latest_msg.control_mode = crane_msgs::msg::RobotCommand::POLAR_VELOCITY_TARGET_MODE;
-    if (latest_msg.polar_velocity_target_mode.empty()) {
-      latest_msg.polar_velocity_target_mode.emplace_back();
-    }
-    latest_msg.local_planner_config.max_velocity_factors.clear();
-    latest_msg.local_planner_config.max_acceleration_factors.clear();
-    current_mode = crane_msgs::msg::RobotCommand::POLAR_VELOCITY_TARGET_MODE;
+    latest_msg.dribble_power = power;
     return *this;
   }
 
-  // 現在のモードを返す
-  auto getCurrentMode() const -> uint8_t { return current_mode; }
+  auto stopEmergency(bool flag = true) -> RobotCommandWrapper &
+  {
+    latest_msg.stop_flag = flag;
+    return *this;
+  }
+
+  auto addPlanningFactor(const std::string & factor_name, const std::string & state) -> void
+  {
+    addOrUpdatePlanningFactor(latest_msg, factor_name, state);
+  }
+
+  auto clearPlanningFactors() -> void { latest_msg.planning_factors.clear(); }
 
   auto getRobot() const -> std::shared_ptr<RobotInfo> { return robot; }
 
   auto getWorldModel() const -> WorldModelWrapper::SharedPtr { return world_model; }
 
-  // ===== 位置操作関数 =====
+  /// 周期の始めに、前の周期の指令を消す。
+  ///
+  /// 指令のオブジェクトは周期をまたいで使い回すので、消さないと回避の無効化・速度の上限・
+  /// キック・ドリブルなどが、それを設定した状態を抜けたあとも残る。
+  /// 呼ぶのは指令を所有する側だけ（スキルなら最上位のスキル、直接持つならセッション）。
+  /// 指令を共有する子スキルが呼ぶと、親がその周期に設定した内容を消してしまう。
+  ///
+  /// 目標の位置と向きは残す。設定しない周期では、前の目標へ向かい続ける。
+  auto beginCycle() -> RobotCommandWrapper &
+  {
+    crane_msgs::msg::RobotCommand fresh;
+    fresh.target_theta = latest_msg.target_theta;
+    if (!latest_msg.position_target_mode.empty()) {
+      const auto & previous = latest_msg.position_target_mode.front();
+      auto & target = fresh.position_target_mode.emplace_back();
+      target.target_x = previous.target_x;
+      target.target_y = previous.target_y;
+      target.position_tolerance = previous.position_tolerance;
+    }
+    const uint8_t id = latest_msg.robot_id;
+    latest_msg = fresh;
+    initializePositionTarget();
+    return changeID(id);
+  }
 
   // ===== 共通操作関数 =====
   auto changeID(uint8_t id) -> RobotCommandWrapper &
@@ -174,53 +177,6 @@ public:
     return *this;
   }
 
-  auto kickStraightToStopAt(double stop_distance) -> RobotCommandWrapper &
-  {
-    if (world_model->isPracticeKickProhibitedFor(name)) {
-      latest_msg.kick_power = 0.0;
-      return *this;
-    }
-    if (!kicker_model) {
-      throw std::runtime_error(
-        "KickerModelが設定されていません。setKickerModelを呼び出してください。");
-    }
-
-    double kick_power = kicker_model->calculateKickPowerForStopDistance(stop_distance);
-    latest_msg.local_planner_config.kick_power_override = false;
-    latest_msg.chip_enable = false;
-    latest_msg.kick_power = kick_power;
-    return *this;
-  }
-
-  auto kickStraightWithInitialSpeed(double initial_speed) -> RobotCommandWrapper &
-  {
-    if (world_model->isPracticeKickProhibitedFor(name)) {
-      latest_msg.kick_power = 0.0;
-      return *this;
-    }
-    if (!kicker_model) {
-      throw std::runtime_error(
-        "KickerModelが設定されていません。setKickerModelを呼び出してください。");
-    }
-
-    double kick_power = kicker_model->calculateStraightKickPower(initial_speed);
-    latest_msg.local_planner_config.kick_power_override = false;
-    latest_msg.chip_enable = false;
-    latest_msg.kick_power = kick_power;
-    return *this;
-  }
-
-  auto predictStraightKickStopDistance(double initial_speed) const -> double
-  {
-    if (!kicker_model) {
-      throw std::runtime_error(
-        "KickerModelが設定されていません。setKickerModelを呼び出してください。");
-    }
-
-    double kick_power = kicker_model->calculateStraightKickPower(initial_speed);
-    return kicker_model->predictStopDistance(kick_power);
-  }
-
   auto setTargetTheta(double theta, double tolerance = 0.0) -> RobotCommandWrapper &
   {
     latest_msg.target_theta = theta;
@@ -228,27 +184,12 @@ public:
     return *this;
   }
 
-  auto setThetaTolerance(double tolerance) -> RobotCommandWrapper &
-  {
-    latest_msg.local_planner_config.theta_tolerance = tolerance;
-    return *this;
-  }
-
-  // 停止関数（現在のモードに応じた適切な停止を実行）
+  // 現在位置を目標にして、回転も止める
   auto stopHere() -> RobotCommandWrapper &
   {
     addPlanningFactor("CommandAction", "STOP_HERE");
     addPlanningFactor("CommandSource", name);
-    switch (current_mode) {
-      case crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE:
-        return setTargetPosition(robot->pose.pos, 0.001).setOmegaLimit(0.);
-      case crane_msgs::msg::RobotCommand::POLAR_VELOCITY_TARGET_MODE:
-        return setVelocityNorm(0.);
-      default:
-        // 不明なモードの場合は位置モードで停止
-        usePositionMode();
-        return setTargetPosition(robot->pose.pos, 0.001).setOmegaLimit(0.);
-    }
+    return setTargetPosition(robot->pose.pos, 0.001).setOmegaLimit(0.);
   }
 
   auto disablePlacementAvoidance() -> RobotCommandWrapper &
@@ -266,12 +207,6 @@ public:
   auto disableCollisionAvoidance() -> RobotCommandWrapper &
   {
     latest_msg.local_planner_config.disable_collision_avoidance = true;
-    return *this;
-  }
-
-  auto enableCollisionAvoidance() -> RobotCommandWrapper &
-  {
-    latest_msg.local_planner_config.disable_collision_avoidance = false;
     return *this;
   }
 
@@ -305,24 +240,6 @@ public:
     return *this;
   }
 
-  auto enableFieldBoundary() -> RobotCommandWrapper &
-  {
-    latest_msg.local_planner_config.disable_field_boundary = false;
-    return *this;
-  }
-
-  auto enableRotationStopOnAccel() -> RobotCommandWrapper &
-  {
-    latest_msg.local_planner_config.enable_rotation_stop_on_accel = true;
-    return *this;
-  }
-
-  auto disableRotationStopOnAccel() -> RobotCommandWrapper &
-  {
-    latest_msg.local_planner_config.enable_rotation_stop_on_accel = false;
-    return *this;
-  }
-
   auto disableAnyAreaAvoidance() -> RobotCommandWrapper &
   {
     return disableGoalAreaAvoidance()
@@ -331,41 +248,9 @@ public:
       .disableFieldBoundary();
   }
 
-  auto enableAnyAreaAvoidance() -> RobotCommandWrapper &
-  {
-    return enableGoalAreaAvoidance()
-      .enableBallAvoidance()
-      .enablePlacementAvoidance()
-      .enableFieldBoundary();
-  }
-
   auto disableBasicAvoidances() -> RobotCommandWrapper &
   {
     return disableCollisionAvoidance().disableBallAvoidance();
-  }
-
-  auto enableBasicAvoidances() -> RobotCommandWrapper &
-  {
-    return enableCollisionAvoidance().enableBallAvoidance();
-  }
-
-  auto setGoalieDefault() -> RobotCommandWrapper &
-  {
-    disableCollisionAvoidance();
-    disableGoalAreaAvoidance();
-    return *this;
-  }
-
-  auto enableBallCenteringControl() -> RobotCommandWrapper &
-  {
-    latest_msg.enable_ball_centering_control = true;
-    return *this;
-  }
-
-  auto enableLocalGoalie() -> RobotCommandWrapper &
-  {
-    latest_msg.local_goalie_enable = true;
-    return *this;
   }
 
   auto setMaxVelocity(const std::string & factor_name, double max_velocity) -> RobotCommandWrapper &
@@ -407,12 +292,6 @@ public:
     return *this;
   }
 
-  // auto setLatencyMs(double latency_ms) -> RobotCommandWrapper &
-  // {
-  //   latest_msg.latency_ms = latency_ms;
-  //   return *this;
-  // }
-
   auto lookAt(Point pos, double tolerance = 0.0) -> RobotCommandWrapper &
   {
     return setTargetTheta(getAngle(pos - robot->pose.pos), tolerance);
@@ -433,28 +312,20 @@ public:
     return setTargetTheta(getAngle(at - from), tolerance);
   }
 
-  // ===== KickerModel管理メソッド =====
-
-  auto setKickerModel(std::shared_ptr<KickerModel> kicker) -> RobotCommandWrapper &
-  {
-    kicker_model = kicker;
-    return *this;
-  }
-
-  auto getKickerModel() const -> std::shared_ptr<KickerModel> { return kicker_model; }
-
-  // ===== PositionTargetMode固有の関数 =====
+  // ===== 位置目標 =====
 
   auto setTargetPosition(double x, double y, double tolerance = 0.01) -> RobotCommandWrapper &
   {
-    // 必要に応じてモードを切り替え
-    if (current_mode != crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE) {
-      usePositionMode();
-    }
-
-    latest_msg.position_target_mode.front().target_x = x;
-    latest_msg.position_target_mode.front().target_y = y;
-    latest_msg.position_target_mode.front().position_tolerance = tolerance;
+    auto & target = latest_msg.position_target_mode.front();
+    target.target_x = x;
+    target.target_y = y;
+    target.position_tolerance = tolerance;
+    // 先読み頂点は前の目標の続きなので、目標を置き直したら捨てる。command は周期やスキルをまたいで
+    // 使い回されるため、残すと次の動作が古い頂点へ向かう。使うときはこの関数の後に入れる
+    target.path_valid = false;
+    target.path_vertex_x.clear();
+    target.path_vertex_y.clear();
+    target.path_vertex_tolerance.clear();
 
     return *this;
   }
@@ -481,44 +352,8 @@ public:
 
   auto getTargetDistance() -> double
   {
-    if (current_mode == crane_msgs::msg::RobotCommand::POSITION_TARGET_MODE) {
-      return std::hypot(
-        latest_msg.position_target_mode.front().target_x - robot->pose.pos.x(),
-        latest_msg.position_target_mode.front().target_y - robot->pose.pos.y());
-    } else {
-      return 0.;
-    }
-  }
-
-  // ===== PolarVelocityTargetMode固有の関数 =====
-
-  auto setVelocity(Velocity velocity) -> RobotCommandWrapper &
-  {
-    return setVelocityNorm(velocity.norm()).setVelocityAngle(getAngle(velocity));
-  }
-
-  auto setVelocity(double x, double y) -> RobotCommandWrapper & { return setVelocity({x, y}); }
-
-  auto setVelocityNorm(double r) -> RobotCommandWrapper &
-  {
-    // 必要に応じてモードを切り替え
-    if (current_mode != crane_msgs::msg::RobotCommand::POLAR_VELOCITY_TARGET_MODE) {
-      usePolarVelocityMode();
-    }
-
-    latest_msg.polar_velocity_target_mode.front().target_velocity_r = r;
-    return *this;
-  }
-
-  auto setVelocityAngle(double theta) -> RobotCommandWrapper &
-  {
-    // 必要に応じてモードを切り替え
-    if (current_mode != crane_msgs::msg::RobotCommand::POLAR_VELOCITY_TARGET_MODE) {
-      usePolarVelocityMode();
-    }
-
-    latest_msg.polar_velocity_target_mode.front().target_velocity_theta = theta;
-    return *this;
+    const auto & target = latest_msg.position_target_mode.front();
+    return std::hypot(target.target_x - robot->pose.pos.x(), target.target_y - robot->pose.pos.y());
   }
 };
 }  // namespace crane

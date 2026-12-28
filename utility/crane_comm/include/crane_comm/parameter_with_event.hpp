@@ -34,43 +34,32 @@ struct ParameterWithEvent
     }())
   {
     node.declare_parameter(name, default_value);
-    fetchParameter(node);
+    value = fromParameter(node.get_parameter(name));
 
     parameter_subscriber = std::make_shared<rclcpp::ParameterEventHandler>(&node);
     parameter_callback_handle =
       parameter_subscriber->add_parameter_callback(name, [&](const rclcpp::Parameter & p) {
         if (p.get_type() != PARAMETER_TYPE) return;
-        if constexpr (std::is_same_v<T, bool>) {
-          value = p.as_bool();
-        } else if constexpr (std::is_same_v<T, int>) {
-          value = p.as_int();
-        } else if constexpr (std::is_same_v<T, double>) {
-          value = p.as_double();
-        } else if constexpr (std::is_same_v<T, std::string>) {
-          value = p.as_string();
-        }
-        if (callback) callback(value);
+        value = fromParameter(p);
       });
   }
 
-  auto fetchParameter(rclcpp::Node & node) -> void
+  static auto fromParameter(const rclcpp::Parameter & p) -> T
   {
     if constexpr (std::is_same_v<T, bool>) {
-      value = node.get_parameter(name).as_bool();
+      return p.as_bool();
     } else if constexpr (std::is_same_v<T, int>) {
-      value = node.get_parameter(name).as_int();
+      return p.as_int();
     } else if constexpr (std::is_same_v<T, double>) {
-      value = node.get_parameter(name).as_double();
+      return p.as_double();
     } else if constexpr (std::is_same_v<T, std::string>) {
-      value = node.get_parameter(name).as_string();
+      return p.as_string();
     }
   }
 
   std::shared_ptr<rclcpp::ParameterEventHandler> parameter_subscriber;
 
   std::shared_ptr<rclcpp::ParameterCallbackHandle> parameter_callback_handle;
-
-  std::function<void(T)> callback;
 
   auto getValue() const -> T { return value; }
 

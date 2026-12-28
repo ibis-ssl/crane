@@ -67,7 +67,8 @@ class Capture:
             except OSError:
                 break
             if len(data) == L.PACKET_SIZE:
-                self.packets.append(split_datagram(data)[self.robot_id])
+                _, command = split_datagram(data)
+                self.packets.append(command)
 
 
 def run_session(

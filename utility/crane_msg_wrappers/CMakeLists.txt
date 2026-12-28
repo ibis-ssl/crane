@@ -38,8 +38,32 @@ if(BUILD_TESTING)
   ament_auto_add_gtest(test_world_model_wrapper_robot_id
     test/test_world_model_wrapper_robot_id.cpp
   )
+  ament_auto_add_gtest(test_slack_time
+    test/test_slack_time.cpp
+  )
   ament_auto_add_gtest(test_ball_side_hysteresis
     test/test_ball_side_hysteresis.cpp
+  )
+  ament_auto_add_gtest(test_goal_angle_range
+    test/test_goal_angle_range.cpp
+  )
+  ament_auto_add_gtest(test_robot_command_lookahead
+    test/test_robot_command_lookahead.cpp
+  )
+  ament_auto_add_gtest(test_pass_rating
+    test/test_pass_rating.cpp
+  )
+  ament_auto_add_gtest(test_pass_planner
+    test/test_pass_planner.cpp
+  )
+  ament_auto_add_gtest(test_world_model_physics_config
+    test/test_world_model_physics_config.cpp
+  )
+  ament_auto_add_gtest(test_penalty_area_margin
+    test/test_penalty_area_margin.cpp
+  )
+  ament_auto_add_gtest(test_slack_utils
+    test/test_slack_utils.cpp
   )
 endif()
 

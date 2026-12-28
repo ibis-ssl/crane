@@ -11,7 +11,6 @@
 #include <crane_msgs/msg/named_int.hpp>
 #include <crane_msgs/msg/play_situation.hpp>
 #include <string>
-#include <vector>
 
 namespace crane
 {
@@ -19,34 +18,25 @@ auto getStageText(uint32_t id) -> std::string;
 
 auto getStageNamedInt(uint32_t id) -> crane_msgs::msg::NamedInt;
 
-auto getStageTextList() -> std::vector<std::string>;
-
 auto getRefereeCommandText(uint32_t id) -> std::string;
 
 auto getRefereeCommandNamedInt(uint32_t id) -> crane_msgs::msg::NamedInt;
-
-auto getRefereeCommandTextList() -> std::vector<std::string>;
 
 auto getSituationCommandText(uint32_t id) -> std::string;
 
 auto getSituationCommandNamedInt(uint32_t id) -> crane_msgs::msg::NamedInt;
 
-auto getSituationCommandTextList() -> std::vector<std::string>;
-
-// STOP/セットプレイ中（INPLAY/HALT/HALF_TIME/POST_GAME以外）に相手PAへの拡大マージンが必要か
-// SSL Rule 5.2.4: STOP・フリーキック中は攻撃側ロボットが相手PAから0.2m以上離れていなければならない
-inline auto needsExpandedPenaltyAreaOffset(uint8_t cmd) -> bool
+/// ペナルティエリアから離れる距離 [m]
+struct PenaltyAreaMargin
 {
-  using PS = crane_msgs::msg::PlaySituation;
-  switch (cmd) {
-    case PS::INPLAY:
-    case PS::HALT:
-    case PS::HALF_TIME:
-    case PS::POST_GAME:
-      return false;
-    default:
-      return true;
-  }
-}
+  double ours;
+  double theirs;
+};
+
+/// 局所経路計画がペナルティエリアの周りに取る余白。目標を置く側も、これより内側へ置かない。
+///
+/// 自陣側は STOP のときだけ広げる。相手側は、ボールが動き出すまで 0.2 m 以上離れる規則
+/// （SSL Rule 5.2.4）があるので、STOP に加えてセットプレー中も広げる。
+auto getPenaltyAreaMargin(const crane_msgs::msg::PlaySituation & situation) -> PenaltyAreaMargin;
 }  // namespace crane
 #endif  // CRANE_MSG_WRAPPERS__PLAY_SITUATION_WRAPPER_HPP_

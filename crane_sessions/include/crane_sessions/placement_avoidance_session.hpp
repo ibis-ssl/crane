@@ -38,7 +38,6 @@ public:
   {
     auto wm = world_model;
     return [wm](const std::shared_ptr<RobotInfo> & robot) {
-      // ボール配置エリアへの距離（近いほど優先）
       if (auto placement_area = wm->getBallPlacementArea(); placement_area) {
         return bg::distance(robot->pose.pos, placement_area.value());
       }
@@ -62,10 +61,15 @@ public:
     const auto cmd_value = world_model->getMsg().play_situation.command.value;
     const bool is_their_placement =
       cmd_value == crane_msgs::msg::PlaySituation::THEIR_BALL_PLACEMENT;
-    const double pa_offset = needsExpandedPenaltyAreaOffset(cmd_value) ? 0.35 : 0.15;
+    const double pa_offset =
+      std::max(0.15, getPenaltyAreaMargin(world_model->getMsg().play_situation).theirs);
     auto isInEnemyPA = [&](const Point & p) -> bool {
       if (!is_their_placement) return false;
       return world_model->point_checker.isEnemyPenaltyArea(p, pa_offset);
+    };
+    auto isValidTarget = [&](const Point & p) -> bool {
+      return world_model->point_checker.isFieldInside(p, 0.2) && not isInPlacementArea(p, 0.1) &&
+             not isInEnemyPA(p);
     };
 
     for (const auto & robot_id : robots) {
@@ -83,7 +87,6 @@ public:
       if (isInPlacementArea(current_position, 0.2)) {
         auto [distance, closest_point] =
           getClosestPointAndDistance(placement_area_opt.value().segment, current_position);
-        // 0.8m離れる
         target_position = closest_point + (current_position - closest_point).normalized() * 0.8;
 
         if (
@@ -103,14 +106,7 @@ public:
               closest_point + vertical_vec, closest_point - vertical_vec};
 
             if (
-              auto target = std::ranges::find_if(
-                target_candidates,
-                [&](const auto & target_candidate) {
-                  return (
-                    world_model->point_checker.isFieldInside(target_candidate, 0.2) &&
-                    not isInPlacementArea(target_candidate, 0.1) &&
-                    not isInEnemyPA(target_candidate));
-                });
+              auto target = std::ranges::find_if(target_candidates, isValidTarget);
               target != target_candidates.end()) {
               target_position = *target;
             } else {
@@ -121,10 +117,7 @@ public:
                 radial_candidates[i] =
                   closest_point + Point(std::cos(angle), std::sin(angle)) * 0.8;
               }
-              auto valid = std::ranges::find_if(radial_candidates, [&](const auto & c) {
-                return world_model->point_checker.isFieldInside(c, 0.2) &&
-                       not isInPlacementArea(c, 0.1) && not isInEnemyPA(c);
-              });
+              auto valid = std::ranges::find_if(radial_candidates, isValidTarget);
               if (valid != radial_candidates.end()) {
                 target_position = *valid;
               } else {

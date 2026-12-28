@@ -11,8 +11,12 @@
 #include <crane_msg_wrappers/play_situation_wrapper.hpp>
 #include <crane_utils/parameter.hpp>
 #include <crane_utils/time.hpp>
+#include <optional>
 #include <rclcpp/rclcpp.hpp>
+#include <utility>
 #include <vector>
+
+#include "crane_play_switcher/referee_command_transition.hpp"
 
 namespace crane
 {
@@ -39,12 +43,21 @@ PlaySwitcher::PlaySwitcher(const rclcpp::NodeOptions & options)
     std::chrono::duration<double>(REFEREE_WATCHDOG_PERIOD_SEC),
     [this]() { check_referee_timeout(); });
 
+  // 実機の単体試験向け。起動直後から ROBOT_TEST を注入した状態にする
+  if (crane::get_or_declare_parameter(this, "initial_session", "HALT") == "ROBOT_TEST") {
+    is_test_mode_injected_ = true;
+    is_startup_test_mode_ = true;
+    play_situation_msg.command =
+      getSituationCommandNamedInt(crane_msgs::msg::PlaySituation::INJECTION);
+  }
+
   session_injection_sub = create_subscription<std_msgs::msg::String>(
     "/session_injection", 1, [&](const std_msgs::msg::String & msg) {
       // イベント注入（次のレフェリーイベント発生まで有効。
       // ROBOT_TEST の場合は明示的解除またはHALTまで保持）
       RCLCPP_INFO_STREAM(this->get_logger(), "[SESSION_INJECTION] " << msg.data);
       is_test_mode_injected_ = (msg.data == "ROBOT_TEST");
+      is_startup_test_mode_ = is_startup_test_mode_ && is_test_mode_injected_;
       play_situation_msg.command =
         getSituationCommandNamedInt(crane_msgs::msg::PlaySituation::INJECTION);
       play_situation_msg.header.stamp = now();
@@ -52,40 +65,31 @@ PlaySwitcher::PlaySwitcher(const rclcpp::NodeOptions & options)
     });
 }
 
-#define NORMAL_START_MAPPING(PRE_CMD, CMD)                                        \
-  start_command_map[PlaySituation::THEIR_##PRE_CMD] = PlaySituation::THEIR_##CMD; \
-  start_command_map[PlaySituation::OUR_##PRE_CMD] = PlaySituation::OUR_##CMD
-
-#define REDIRECT_MAPPING(RAW_CMD, CMD)                                                       \
-  command_map[robocup_ssl_msgs::msg::RefereeCommand::RAW_CMD##_YELLOW] = PlaySituation::CMD; \
-  command_map[robocup_ssl_msgs::msg::RefereeCommand::RAW_CMD##_BLUE] = PlaySituation::CMD;
-
-#define CMD_MAPPING(is_yellow, RAW_CMD, CMD)                                 \
-  if (is_yellow) {                                                           \
-    command_map[robocup_ssl_msgs::msg::RefereeCommand::RAW_CMD##_YELLOW] = { \
-      PlaySituation::OUR_##CMD};                                             \
-    command_map[robocup_ssl_msgs::msg::RefereeCommand::RAW_CMD##_BLUE] = {   \
-      PlaySituation::THEIR_##CMD};                                           \
-  } else {                                                                   \
-    command_map[robocup_ssl_msgs::msg::RefereeCommand::RAW_CMD##_YELLOW] = { \
-      PlaySituation::THEIR_##CMD};                                           \
-    command_map[robocup_ssl_msgs::msg::RefereeCommand::RAW_CMD##_BLUE] = {   \
-      PlaySituation::OUR_##CMD};                                             \
-  }
-
 auto PlaySwitcher::referee_callback(const robocup_ssl_msgs::msg::Referee & msg) -> void
 {
   ScopedTimer process_timer(process_time_pub);
   last_referee_recv_time_ = now();
-  if (referee_timeout_active_) {
+  // タイムアウト中は STOP に強制遷移しているので、復帰時はタイムアウト前の状態を起点に判定し直す
+  const std::optional<int> play_situation_before_timeout =
+    std::exchange(play_situation_before_timeout_, std::nullopt);
+  if (play_situation_before_timeout) {
     RCLCPP_WARN(get_logger(), "レフェリーメッセージの受信が復帰しました");
-    referee_timeout_active_ = false;
   }
 
-  // ROBOT_TEST 注入中は、緊急停止（HALT）以外の外部レフェリーコマンドによる自動上書きを抑制
+  // ROBOT_TEST 注入中は、新しく出された緊急停止（HALT）以外の外部レフェリーコマンドによる
+  // 自動上書きを抑制する。出続けているだけの HALT では解除しない（解除すると、HALT の次の
+  // コマンドで勝手に試合状況へ移る）。定期再送は command_counter が変わらない
+  const bool is_new_halt = has_received_referee_ &&
+                           msg.command.value == robocup_ssl_msgs::msg::RefereeCommand::HALT &&
+                           (latest_raw_referee.command.value != msg.command.value ||
+                            latest_raw_referee.command_counter != msg.command_counter);
+  has_received_referee_ = true;
+  bool releases_test_mode = false;
   if (is_test_mode_injected_) {
-    if (msg.command.value == robocup_ssl_msgs::msg::RefereeCommand::HALT) {
+    if (is_new_halt) {
       is_test_mode_injected_ = false;
+      is_startup_test_mode_ = false;
+      releases_test_mode = true;
     } else {
       latest_raw_referee = msg;
       return;
@@ -101,6 +105,7 @@ auto PlaySwitcher::referee_callback(const robocup_ssl_msgs::msg::Referee & msg) 
   const bool is_yellow = msg.yellow.name == team_name;
 
   std::optional<int> next_play_situation = std::nullopt;
+  bool keeps_command_changed_state = false;
 
   // TODO(HansRobo): robocup_ssl_msgs/msg/Refereeをもう少しわかりやすい形式にする必要あり
   play_situation_msg.stage = getStageNamedInt(msg.stage.value);
@@ -126,73 +131,13 @@ auto PlaySwitcher::referee_callback(const robocup_ssl_msgs::msg::Referee & msg) 
   } else if (msg.stage.value == robocup_ssl_msgs::msg::RefereeStage::POST_GAME) {
     next_play_situation = PlaySituation::POST_GAME;
   } else {
-    // 更新があれば判定
-    if (latest_raw_referee.command.value != msg.command.value) {
-      std::map<int, int> start_command_map;
-      NORMAL_START_MAPPING(KICKOFF_PREPARATION, KICKOFF_START);
-      NORMAL_START_MAPPING(PENALTY_PREPARATION, PENALTY_START);
-
-      if (msg.command.value == robocup_ssl_msgs::msg::RefereeCommand::NORMAL_START) {
-        next_play_situation = start_command_map[play_situation_msg.command.value];
-        inplay_command_info.reason =
-          "RAWコマンド変化＆NORMAL_START：KICKOFF/"
-          "PENALTYはPREPARATIONからSTARTに移行";
-      } else if (msg.command.value == robocup_ssl_msgs::msg::RefereeCommand::FORCE_START) {
-        // FORCE_STARTはインプレイをONにするだけ
-        next_play_situation = PlaySituation::INPLAY;
-        inplay_command_info.reason = "RAWコマンド変化＆FORCE_START：強制的にINPLAYに突入";
-      } else if (msg.command.value == robocup_ssl_msgs::msg::RefereeCommand::STOP) {
-        std::map<int, int> stop_command_map = [&]() {
-#define NEXT_CMD_MAPPING(is_yellow, NEXT_RAW_CMD, CMD)                            \
-  if (is_yellow) {                                                                \
-    command_map[robocup_ssl_msgs::msg::RefereeCommand::NEXT_RAW_CMD##_YELLOW] = { \
-      PlaySituation::STOP_PRE_OUR_##CMD};                                         \
-    command_map[robocup_ssl_msgs::msg::RefereeCommand::NEXT_RAW_CMD##_BLUE] = {   \
-      PlaySituation::STOP_PRE_THEIR_##CMD};                                       \
-  } else {                                                                        \
-    command_map[robocup_ssl_msgs::msg::RefereeCommand::NEXT_RAW_CMD##_YELLOW] = { \
-      PlaySituation::STOP_PRE_THEIR_##CMD};                                       \
-    command_map[robocup_ssl_msgs::msg::RefereeCommand::NEXT_RAW_CMD##_BLUE] = {   \
-      PlaySituation::STOP_PRE_OUR_##CMD};                                         \
-  }
-          std::map<int, int> command_map;
-          NEXT_CMD_MAPPING(is_yellow, PREPARE_PENALTY, PENALTY_PREPARATION);
-          NEXT_CMD_MAPPING(is_yellow, PREPARE_KICKOFF, KICKOFF_PREPARATION);
-          NEXT_CMD_MAPPING(is_yellow, DIRECT_FREE, DIRECT_FREE);
-
-#undef NEXT_CMD_MAPPING
-
-          command_map[robocup_ssl_msgs::msg::RefereeCommand::FORCE_START] = {
-            PlaySituation::STOP_PRE_FORCE_START};
-
-          return command_map;
-        }();
-
-        if (
-          (msg.has_field & msg.NEXT_COMMAND_FIELD_SET) &&
-          stop_command_map.find(msg.next_command.value) != stop_command_map.end()) {
-          next_play_situation = stop_command_map.find(msg.next_command.value)->second;
-          inplay_command_info.reason = "RAWコマンド変化 & STOP：STOPの場合分け";
-        } else {
-          next_play_situation = PlaySituation::STOP;
-        }
-      } else {
-        std::map<int, int> command_map;
-
-        command_map[robocup_ssl_msgs::msg::RefereeCommand::HALT] = PlaySituation::HALT;
-        command_map[robocup_ssl_msgs::msg::RefereeCommand::STOP] = PlaySituation::STOP;
-
-        REDIRECT_MAPPING(GOAL, HALT)
-
-        CMD_MAPPING(is_yellow, PREPARE_KICKOFF, KICKOFF_PREPARATION)
-        CMD_MAPPING(is_yellow, PREPARE_PENALTY, PENALTY_PREPARATION)
-        CMD_MAPPING(is_yellow, DIRECT_FREE, DIRECT_FREE)
-        CMD_MAPPING(is_yellow, BALL_PLACEMENT, BALL_PLACEMENT)
-        CMD_MAPPING(is_yellow, TIMEOUT, TIMEOUT)
-
-        next_play_situation = command_map[msg.command.value];
-        inplay_command_info.reason = "RAWコマンド変化：コマンド転送";
-      }
+    const auto transition = decideCommandTransition(
+      play_situation_msg.command.value, latest_raw_referee, msg, is_yellow,
+      play_situation_before_timeout);
+    if (transition) {
+      next_play_situation = transition->next_play_situation;
+      inplay_command_info.reason = transition->reason;
+      keeps_command_changed_state = transition->restored_before_timeout;
     } else {
       if (play_situation_msg.command.value != PlaySituation::INPLAY) {
         // INPLAY突入判定(ルール5.4)
@@ -232,6 +177,12 @@ auto PlaySwitcher::referee_callback(const robocup_ssl_msgs::msg::Referee & msg) 
     }
   }
 
+  // HALT が出ている状態で出し直された HALT は RAW コマンドが変化しないので、ここで反映する
+  if (releases_test_mode && !next_play_situation) {
+    next_play_situation = PlaySituation::HALT;
+    inplay_command_info.reason = "HALT：テストモードを解除";
+  }
+
   if (
     next_play_situation != std::nullopt &&
     next_play_situation.value() != static_cast<int>(play_situation_msg.command.value)) {
@@ -247,8 +198,10 @@ auto PlaySwitcher::referee_callback(const robocup_ssl_msgs::msg::Referee & msg) 
                       << "REASON       : " << inplay_command_info.reason << "\n"
                       << "PREV_CMD_TIME: " << (now() - last_command_changed_state.stamp).seconds());
 
-    last_command_changed_state.stamp = now();
-    last_command_changed_state.ball_position = world_model->ball().pos;
+    if (not keeps_command_changed_state) {
+      last_command_changed_state.stamp = now();
+      last_command_changed_state.ball_position = world_model->ball().pos;
+    }
 
     if (msg.has_field & msg.DESIGNATED_POSITION_FIELD_SET) {
       play_situation_msg.placement_position.x = msg.designated_position.x;
@@ -262,14 +215,18 @@ auto PlaySwitcher::referee_callback(const robocup_ssl_msgs::msg::Referee & msg) 
   latest_raw_referee = msg;
 }
 
-#undef NORMAL_START_MAPPING
-#undef REDIRECT_MAPPING
-#undef CMD_MAPPING
-
 void PlaySwitcher::check_referee_timeout()
 {
   using crane_msgs::msg::PlaySituation;
   constexpr double REFEREE_TIMEOUT_SEC = 1.0;
+
+  // 起動時指定の ROBOT_TEST はレフェリー不在でも STOP に移さない。起動時は受信側の接続前に
+  // 配信しても届かないので、解除されるまで繰り返し配信する
+  if (is_startup_test_mode_) {
+    play_situation_msg.header.stamp = now();
+    play_situation_pub->publish(play_situation_msg);
+    return;
+  }
 
   const rclcpp::Time current_time = now();
   const double elapsed_sec = crane::getElapsedSec(last_referee_recv_time_, current_time);
@@ -285,14 +242,14 @@ void PlaySwitcher::check_referee_timeout()
     return;
   }
 
-  if (referee_timeout_active_) {
+  if (play_situation_before_timeout_) {
     return;
   }
 
   RCLCPP_WARN(
     get_logger(), "レフェリーメッセージが%.1f秒受信できていません。安全のためSTOPに遷移します。",
     elapsed_sec);
-  referee_timeout_active_ = true;
+  play_situation_before_timeout_ = current_cmd;
 
   play_situation_msg.command = getSituationCommandNamedInt(PlaySituation::STOP);
   play_situation_msg.reason_text = "レフェリーメッセージタイムアウト：安全のためSTOPに遷移";

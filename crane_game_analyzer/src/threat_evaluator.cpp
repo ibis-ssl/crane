@@ -11,12 +11,32 @@
 #include <crane_geometry/geometry_operations.hpp>
 #include <crane_physics/travel_time.hpp>
 #include <range/v3/algorithm/sort.hpp>
-#include <range/v3/range/conversion.hpp>
-#include <range/v3/view/filter.hpp>
-#include <range/v3/view/transform.hpp>
 
 namespace crane
 {
+
+namespace
+{
+auto setThreatLines(
+  crane_msgs::msg::ThreatInfo & msg, const Segment & threat_line,
+  const std::optional<Segment> & protection_line) -> void
+{
+  msg.threat_line_start.x = threat_line.first.x();
+  msg.threat_line_start.y = threat_line.first.y();
+  msg.threat_line_end.x = threat_line.second.x();
+  msg.threat_line_end.y = threat_line.second.y();
+
+  if (protection_line) {
+    msg.has_protection_line = true;
+    msg.protection_line_start.x = protection_line->first.x();
+    msg.protection_line_start.y = protection_line->first.y();
+    msg.protection_line_end.x = protection_line->second.x();
+    msg.protection_line_end.y = protection_line->second.y();
+  } else {
+    msg.has_protection_line = false;
+  }
+}
+}  // namespace
 
 ThreatEvaluator::ThreatEvaluator(const ThreatEvaluatorConfig & config) : config_(config) {}
 
@@ -57,11 +77,6 @@ auto ThreatEvaluator::calculateRobotThreats(
 
     threat.protection_line = calculateProtectionLine(threat.threat_line, 0.3, world_model);
 
-    // 守備戦略推奨（ボールアクセススコアで判定）
-    threat.recommended_strategy = (threat.rating_detail.score_ball_access > 0.5)
-                                    ? RobotThreat::DefenseStrategy::MAN_TO_MAN
-                                    : RobotThreat::DefenseStrategy::CENTER_BACK;
-
     threats.push_back(threat);
   }
 
@@ -101,8 +116,7 @@ auto ThreatEvaluator::rateRobotThreat(
 }
 
 auto ThreatEvaluator::calculateRecommendedDefenders(
-  [[maybe_unused]] const BallThreat & ball_threat, const std::vector<RobotThreat> & robot_threats,
-  int available_robots) -> int
+  const std::vector<RobotThreat> & robot_threats, int available_robots) -> int
 {
   // 基本: 脅威数に応じて守備者を割り当て
   // 最低1人、最大で利用可能ロボット数の半分
@@ -131,20 +145,7 @@ auto ThreatEvaluator::toThreatInfoMsg(const BallThreat & threat) const
   msg.source_position.y = threat.source_position.y();
   msg.source_position.z = 0.0;
 
-  msg.threat_line_start.x = threat.threat_line.first.x();
-  msg.threat_line_start.y = threat.threat_line.first.y();
-  msg.threat_line_end.x = threat.threat_line.second.x();
-  msg.threat_line_end.y = threat.threat_line.second.y();
-
-  if (threat.protection_line) {
-    msg.has_protection_line = true;
-    msg.protection_line_start.x = threat.protection_line->first.x();
-    msg.protection_line_start.y = threat.protection_line->first.y();
-    msg.protection_line_end.x = threat.protection_line->second.x();
-    msg.protection_line_end.y = threat.protection_line->second.y();
-  } else {
-    msg.has_protection_line = false;
-  }
+  setThreatLines(msg, threat.threat_line, threat.protection_line);
 
   msg.velocity.x = threat.velocity.x();
   msg.velocity.y = threat.velocity.y();
@@ -178,20 +179,7 @@ auto ThreatEvaluator::toThreatInfoMsg(const RobotThreat & threat) const
   msg.source_position.y = threat.robot->pose.pos.y();
   msg.source_position.z = 0.0;
 
-  msg.threat_line_start.x = threat.threat_line.first.x();
-  msg.threat_line_start.y = threat.threat_line.first.y();
-  msg.threat_line_end.x = threat.threat_line.second.x();
-  msg.threat_line_end.y = threat.threat_line.second.y();
-
-  if (threat.protection_line) {
-    msg.has_protection_line = true;
-    msg.protection_line_start.x = threat.protection_line->first.x();
-    msg.protection_line_start.y = threat.protection_line->first.y();
-    msg.protection_line_end.x = threat.protection_line->second.x();
-    msg.protection_line_end.y = threat.protection_line->second.y();
-  } else {
-    msg.has_protection_line = false;
-  }
+  setThreatLines(msg, threat.threat_line, threat.protection_line);
 
   msg.velocity.x = threat.robot->vel.linear.x();
   msg.velocity.y = threat.robot->vel.linear.y();
@@ -246,7 +234,7 @@ auto ThreatEvaluator::calcBallAccessScore(
   const Point & ball_pos, const std::shared_ptr<RobotInfo> & robot) const -> double
 {
   double travel_time =
-    getTravelTimeTrapezoidal(robot->pose.pos, robot->vel.linear, ball_pos, 3.0, 2.0);
+    getTravelTime(robot->pose.pos, robot->vel.linear, ball_pos, motion_profiles::ENEMY_SHORT_MOVE);
 
   // 2秒以内でアクセス可能なら高スコア（1秒以内で最大）
   return std::clamp(1.0 - travel_time / 2.0, 0.0, 1.0);

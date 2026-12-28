@@ -116,12 +116,14 @@ def parse_hex(text: str) -> bytes:
     return bytes(int(token, 16) for token in tokens)
 
 
-def split_datagram(data: bytes) -> dict[int, bytes]:
-    """715 バイトのデータグラムをスロットごとに分解する。"""
+def split_datagram(data: bytes) -> tuple[int, bytes]:
+    """65 バイトのデータグラムを CHECK_COUNTER と 64B の指令に分ける。
+
+    先頭バイトが指令本体の CHECK_COUNTER と一致しないものは CM4 が採用しないので拒否する。
+    """
     if len(data) != L.PACKET_SIZE:
         raise ValueError(f"データグラムは {L.PACKET_SIZE} バイト: {len(data)}")
-    out = {}
-    for slot in range(L.SLOTS):
-        base = slot * L.SLOT_SIZE
-        out[data[base]] = data[base + 1 : base + 1 + L.CMD_SIZE]
-    return out
+    command = data[1:]
+    if data[0] != command[L.CHECK_COUNTER]:
+        raise ValueError("先頭バイトが指令本体の CHECK_COUNTER と一致しない")
+    return data[0], command

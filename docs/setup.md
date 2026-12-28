@@ -2,6 +2,8 @@
 
 Ubuntu 24.04 と ROS 2 Jazzy を使用します。ROS本体の導入は [公式手順](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)を参照してください。GitHubのSSH認証、`vcs`、`rosdep`、`colcon` を利用できる状態にします。rosdep は初回に初期化・更新が必要です。
 
+Crane と Duck の両方をソースから編集する場合は、[Linux で Crane と Duck を開発する](linux-crane-duck-development.md)を参照してください。シミュレーションと実機の切り替えも扱います。
+
 ## 取得・ビルド
 
 ```bash

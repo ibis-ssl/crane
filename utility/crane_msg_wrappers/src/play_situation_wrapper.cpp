@@ -7,11 +7,8 @@
 #include "crane_msg_wrappers/play_situation_wrapper.hpp"
 
 #include <map>
-#include <range/v3/range/conversion.hpp>
-#include <range/v3/view/transform.hpp>
 #include <string>
 
-#include "crane_msg_wrappers/world_model_wrapper.hpp"
 #include "robocup_ssl_msgs/msg/referee.hpp"
 
 namespace crane
@@ -97,12 +94,6 @@ auto getStageNamedInt(uint32_t id) -> crane_msgs::msg::NamedInt
   return named_int;
 }
 
-auto getStageTextList() -> std::vector<std::string>
-{
-  return stage_map | ranges::views::transform([](const auto & elem) { return elem.second; }) |
-         ranges::to<std::vector>();
-}
-
 auto getRefereeCommandText(uint32_t id) -> std::string
 {
   auto it = referee_command_map.find(id);
@@ -115,13 +106,6 @@ auto getRefereeCommandNamedInt(uint32_t id) -> crane_msgs::msg::NamedInt
   named_int.name = getRefereeCommandText(id);
   named_int.value = id;
   return named_int;
-}
-
-auto getRefereeCommandTextList() -> std::vector<std::string>
-{
-  return referee_command_map |
-         ranges::views::transform([](const auto & elem) { return elem.second; }) |
-         ranges::to<std::vector>();
 }
 
 auto getSituationCommandText(uint32_t id) -> std::string
@@ -138,11 +122,25 @@ auto getSituationCommandNamedInt(uint32_t id) -> crane_msgs::msg::NamedInt
   return named_int;
 }
 
-auto getSituationCommandTextList() -> std::vector<std::string>
+auto getPenaltyAreaMargin(const crane_msgs::msg::PlaySituation & situation) -> PenaltyAreaMargin
 {
-  return situation_command_map |
-         ranges::views::transform([](const auto & elem) { return elem.second; }) |
-         ranges::to<std::vector>();
+  using crane_msgs::msg::PlaySituation;
+  constexpr double NORMAL = 0.1;
+  constexpr double EXPANDED = 0.4;
+  const bool is_stop =
+    situation.referee_raw.command.value == robocup_ssl_msgs::msg::RefereeCommand::STOP;
+  const bool is_set_play = [&]() {
+    switch (situation.command.value) {
+      case PlaySituation::INPLAY:
+      case PlaySituation::HALT:
+      case PlaySituation::HALF_TIME:
+      case PlaySituation::POST_GAME:
+        return false;
+      default:
+        return true;
+    }
+  }();
+  return {
+    .ours = is_stop ? EXPANDED : NORMAL, .theirs = is_stop || is_set_play ? EXPANDED : NORMAL};
 }
-
 }  // namespace crane

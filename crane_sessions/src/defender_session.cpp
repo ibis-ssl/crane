@@ -16,7 +16,9 @@ DefenderSession::calculatePositionCommand(const std::vector<RobotIdentifier> & r
   }
 
   const auto & ball = world_model->ball();
-  Segment ball_line(ball.pos, ball.pos + ball.vel.normalized() * 20.f);
+  // 減速して止まる位置までを軌道とする。等速で遠くまで伸ばすと、
+  // ゴールに届かない弱いボールまでシュートとして扱ってしまう。
+  Segment ball_line = ball.getTrajectorySegmentByDistance(20.0);
   {
     // シュート判定
     auto goal_posts = world_model->getOurGoalPosts();
@@ -57,8 +59,8 @@ DefenderSession::calculatePositionCommand(const std::vector<RobotIdentifier> & r
         } else {
           command->disableAnyAreaAvoidance();
           // INPLAY時のみPA回避を有効化
-          // INPLAY: PA回避offset=0.1m < defense_offset=0.2m → 有効で安全
-          // STOP/セットプレイ: PA回避offset=0.3m > defense_offset=0.2m → 競合するため無効
+          // 自陣側の余白（getPenaltyAreaMargin）は、STOP では守備ラインの 0.2 m より広いので
+          // 競合する。セットプレー中は INPLAY と同じ余白で競合しないが、今は無効のままにしている
           if (
             world_model->getMsg().play_situation.command.value ==
             crane_msgs::msg::PlaySituation::INPLAY) {

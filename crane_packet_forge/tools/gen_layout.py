@@ -8,7 +8,7 @@
 """robot_packet.h と ibis_sender_node.cpp から layout.py を生成する。
 
 このツールが存在する理由: 同じバイトオフセット表が既に crane の robot_packet.h、
-Orion_CM4 の packet_codec.py、scenario_test/dump_ibis_packets.py に散らばっている。
+機体側のデコーダ（仕様は specs/common/control_packet.md）、scenario_test/dump_ibis_packets.py に散らばっている。
 4 つ目を手書きで増やすと、ヘッダが動いたときに黙ってずれる。
 
 特に注意するのは「レンジ」で、これは enum ではなく serialize 本体の
@@ -43,6 +43,7 @@ FEEDBACK = (
     / "robot_feedback_protocol.hpp"
 )
 RECEIVER = CRANE_ROOT / "crane_robot_receiver" / "src" / "robot_receiver_node.cpp"
+PING = CRANE_ROOT / "crane_robot_receiver" / "src" / "ping_status_node.cpp"
 
 LICENSE_HEADER = """\
 # Copyright (c) 2026 ibis-ssl
@@ -62,6 +63,7 @@ BANNER = '''"""robot_packet.h から自動生成したパケットレイアウ�
     crane_sender/src/ibis_sender_node.cpp   (CommConfig の framing 定数)
     crane_robot_receiver/include/crane_robot_receiver/robot_feedback_protocol.hpp
     crane_robot_receiver/src/robot_receiver_node.cpp   (multicast の既定値)
+    crane_robot_receiver/src/ping_status_node.cpp   (実機の IP アドレス規則)
 
 test/test_layout_sync.py が生成をやり直してこのファイルと突き合わせるので、
 ヘッダが動いたらテストが落ちる。
@@ -205,7 +207,7 @@ def parse_feedback(feedback_text: str) -> tuple[dict[str, object], dict[str, int
     ):
         out[name] = int(value)
     for name, value in re.findall(
-        r"constexpr\s+uint8_t\s+(\w+)\s*=\s*(0[xX][0-9a-fA-F]+|\d+)", clean
+        r"constexpr\s+(?:uint8_t|uint16_t)\s+(\w+)\s*=\s*(0[xX][0-9a-fA-F]+|\d+)", clean
     ):
         out[name] = int(value, 0)
     for name, value in re.findall(
@@ -243,8 +245,20 @@ def parse_receiver_defaults(receiver_text: str) -> dict[str, object]:
     return out
 
 
+def parse_robot_ip_rule(ping_text: str) -> tuple[str, int]:
+    """実機 CM4 のアドレス規則 (`std::format("192.168.20.{}", 100 + id)`)。"""
+    match = re.search(r'std::format\("([0-9.]+)\.\{\}",\s*(\d+)\s*\+\s*id\)', ping_text)
+    if match is None:
+        raise SystemExit(f"実機の IP アドレス規則が {PING} に見つからない")
+    return match.group(1), int(match.group(2))
+
+
 def render(
-    header_text: str, sender_text: str, feedback_text: str, receiver_text: str
+    header_text: str,
+    sender_text: str,
+    feedback_text: str,
+    receiver_text: str,
+    ping_text: str,
 ) -> str:
     defines = parse_defines(header_text)
     address = parse_enum(header_text, "enum", "Address", defines)
@@ -254,20 +268,20 @@ def render(
     comm = parse_comm_config(sender_text)
 
     cmd_size = comm["AI_CMD_V2_SIZE"]
-    slots = comm["AI_CMD_V2_ROBOT_NUM"]
+    robot_num = comm["AI_CMD_V2_ROBOT_NUM"]
 
     lines: list[str] = [LICENSE_HEADER, BANNER, ""]
     lines.append("import math")
     lines.append("")
     lines.append("# --- framing (ibis_sender_node.cpp CommConfig) ---")
     lines.append(f"CMD_SIZE = {cmd_size}")
-    lines.append(f"SLOTS = {slots}")
-    lines.append("SLOT_SIZE = CMD_SIZE + 1")
-    lines.append("PACKET_SIZE = SLOT_SIZE * SLOTS")
-    lines.append(f"DEFAULT_PORT = {comm['DEFAULT_PORT']}")
-    lines.append(f"BROADCAST_ADDRESS = {comm['BROADCAST_ADDRESS']!r}")
+    lines.append(f"ROBOT_NUM = {robot_num}")
     lines.append(
-        f"MAX_ROBOT_ID = SLOTS - 1  # {slots} スロット固定。{slots} 番以上は符号化できない"
+        "PACKET_SIZE = CMD_SIZE + 1  # 機体ごとに [CHECK_COUNTER][64B] を 1 データグラム"
+    )
+    lines.append(f"DEFAULT_PORT = {comm['DEFAULT_PORT']}")
+    lines.append(
+        f"MAX_ROBOT_ID = ROBOT_NUM - 1  # {robot_num} 台固定。{robot_num} 番以上は CM4 が受け付けない"
     )
     lines.append(f"CHECK_COUNTER_MAX = {parse_counter_max(sender_text)}")
     lines.append(f"MODE_ARGS_SIZE = {defines['MODE_ARGS_SIZE']}")
@@ -313,14 +327,16 @@ def render(
     lines.append(
         f"FEEDBACK_SYNC = (0x{fb['SYNC_0_VALUE']:02X}, 0x{fb['SYNC_1_VALUE']:02X})"
     )
-    lines.append(f"FEEDBACK_TX_VALUE_COUNT = {fb['TX_VALUE_COUNT']}")
+    lines.append(
+        f"FEEDBACK_SYNC_4WS = (0x{fb['SYNC_0_VALUE']:02X}, 0x{fb['SYNC_1_4WS']:02X})"
+    )
+    lines.append(f"STEERING_ANGLE_INVALID = 0x{fb['STEERING_ANGLE_INVALID']:04X}")
     lines.append(f"MOTOR_CURRENT_SCALE = {fb['MOTOR_CURRENT_SCALE']}")
     lines.append(f"KICK_STATE_SCALE = {fb['KICK_STATE_SCALE']}")
     lines.append(f"FLOAT_SIZE = {fb['FLOAT_SIZE']}")
     lines.append(
-        "# byte 2 は CRC ではない。G474 は定数 10 を書くだけなので検証に使わない"
+        "# byte 2 は CRC-8/ATM（byte 3..127 対象）。判定は sync と CRC の両方。"
     )
-    lines.append("# (robot_feedback_protocol.hpp のコメントを参照)。判定は sync のみ。")
     lines.append("FEEDBACK_OFFSETS = {")
     for name, value in sorted(fb_offsets.items(), key=lambda kv: (kv[1], kv[0])):
         lines.append(f"    {name!r}: {value},")
@@ -330,6 +346,11 @@ def render(
     lines.append(f"MULTICAST_IP_BASE = {rx['MULTICAST_IP_BASE']!r}")
     lines.append(f"FEEDBACK_PORT_BASE = {rx['FEEDBACK_PORT_BASE']}")
     lines.append(f"IP_OCTET_OFFSET = {rx['IP_OCTET_OFFSET']}")
+    lines.append("")
+    robot_ip_base, robot_ip_octet_offset = parse_robot_ip_rule(ping_text)
+    lines.append("# --- 実機の IP アドレス規則 (ping_status_node.cpp) ---")
+    lines.append(f"ROBOT_IP_BASE = {robot_ip_base!r}")
+    lines.append(f"ROBOT_IP_OCTET_OFFSET = {robot_ip_octet_offset}")
     lines.append("")
     return "\n".join(lines)
 
@@ -347,6 +368,7 @@ def main() -> int:
     parser.add_argument("--sender", type=Path, default=SENDER)
     parser.add_argument("--feedback", type=Path, default=FEEDBACK)
     parser.add_argument("--receiver", type=Path, default=RECEIVER)
+    parser.add_argument("--ping", type=Path, default=PING)
     args = parser.parse_args()
 
     text = render(
@@ -354,6 +376,7 @@ def main() -> int:
         args.sender.read_text(),
         args.feedback.read_text(),
         args.receiver.read_text(),
+        args.ping.read_text(),
     )
     if args.stdout:
         sys.stdout.write(text)

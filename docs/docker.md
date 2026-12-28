@@ -8,6 +8,6 @@ host network のシミュレーションでは、起動前のマルチキャス�
 
 - [開発・シミュレーション・実機](https://github.com/ibis-ssl/crane/blob/develop/docker/dev/README.md)
 - [シナリオテスト](https://github.com/ibis-ssl/crane/blob/develop/scenario_test/README.md)
-- [TIGERs対戦テスト](https://github.com/ibis-ssl/crane/blob/develop/docker/match-vs-tigers/README.md)
+- [対戦テスト](https://github.com/ibis-ssl/crane/blob/develop/docker/match/README.md)
 
 Docker側のツール群を起動した後、ホスト側のCraneは[環境構築・起動](setup.md#起動)に従って起動します。

@@ -42,7 +42,8 @@ def resolve_shared_root(explicit: Path | None = None) -> Path | None:
     """crane_web_debugger の web/shared を探す。
 
     docker では compose が bind mount する。直接起動のときは ament の share か、
-    ソースツリーの隣から拾う。見つからなければテーマ無しで動かす（致命的ではない）。
+    ソースツリーの隣から拾う。forge.js は /shared/robot-health.js を import するので、
+    見つからないとテーマだけでなくページ全体が動かない。
     """
     candidates: list[Path] = []
     if explicit:
@@ -57,7 +58,7 @@ def resolve_shared_root(explicit: Path | None = None) -> Path | None:
             Path(get_package_share_directory("crane_web_debugger")) / "web" / "shared"
         )
     except Exception:  # noqa: BLE001, S110 - docker や素の python では ament が無い。
-        # 共有テーマが見つからなくても GUI 自体は動くので、ここは握りつぶしてよい。
+        # 残りの候補（ソースツリーの隣）で見つかりうるので、ここは握りつぶしてよい。
         pass
     candidates.append(
         PACKAGE_DIR.parent.parent / "crane_web_debugger" / "web" / "shared"
@@ -141,7 +142,7 @@ class ForgeState:
             stats = self.watcher.stats
             feedback = {
                 "robot_id": self.watcher.robot_id,
-                "group": self.watcher.group,
+                "group": self.watcher.cm4_host,  # 購読先 CM4（旧: multicast group）
                 "port": self.watcher.port,
                 "received": stats.received,
                 "bad_sync": stats.bad_sync,
@@ -239,11 +240,10 @@ def create_app(
             {
                 "cmd_size": L.CMD_SIZE,
                 "packet_size": L.PACKET_SIZE,
-                "slots": L.SLOTS,
+                "robot_num": L.ROBOT_NUM,
                 "max_robot_id": L.MAX_ROBOT_ID,
                 "check_counter_max": L.CHECK_COUNTER_MAX,
                 "default_port": L.DEFAULT_PORT,
-                "broadcast_address": L.BROADCAST_ADDRESS,
                 "control_modes": L.CONTROL_MODES,
                 "group_labels": F.GROUP_LABELS,
                 "fields": [

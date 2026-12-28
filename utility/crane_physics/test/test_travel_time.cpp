@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <crane_geometry/geometry_operations.hpp>
 #include <crane_physics/robot_info.hpp>
 #include <crane_physics/travel_time.hpp>
@@ -24,7 +25,8 @@ TEST(TravelTimeTrapezoidalTest, getTravelTimeTrapezoidal_Stop_NoCruise)
   // 2秒加速(0~2m/s, 2m)
   // 2秒減速(2~0m/s, 2m)
   // 期待出力時間: 4.0(4m進む)
-  double time = crane::getTravelTimeTrapezoidal(stopped_robot, target, 1., 4.);
+  double time = crane::getTravelTimeTrapezoidal(
+    stopped_robot->pose.pos, stopped_robot->vel.linear, target, 1., 4.);
 
   EXPECT_DOUBLE_EQ(time, 4.0);
 }
@@ -41,7 +43,8 @@ TEST(TravelTimeTrapezoidalTest, getTravelTimeTrapezoidal_Stop_Cruise)
   // 2秒等速(2m/s, 4m)
   // 2秒減速(2~0m/s, 2m)
   // 期待出力時間: 6.0(8m進む)
-  double time = crane::getTravelTimeTrapezoidal(stopped_robot, target, 1., 2.);
+  double time = crane::getTravelTimeTrapezoidal(
+    stopped_robot->pose.pos, stopped_robot->vel.linear, target, 1., 2.);
 
   EXPECT_DOUBLE_EQ(time, 6.0);
 }
@@ -58,7 +61,8 @@ TEST(TravelTimeTrapezoidalTest, getTravelTimeTrapezoidal_Moving_NoCruise)
   // 1秒加速(1~2m/s, 1.5m): 2^2 - 1^2 = 2 * 1 * x, 3 = 2x, x = 1.5
   // 2秒減速(2~0m/s, 2m): 2^2 - 0^2 = 2 * 1 * x, 4 = 2x, x = 2
   // 期待出力時間: 3.0(3.5m進む)
-  double time = crane::getTravelTimeTrapezoidal(stopped_robot, target, 1., 4.);
+  double time = crane::getTravelTimeTrapezoidal(
+    stopped_robot->pose.pos, stopped_robot->vel.linear, target, 1., 4.);
   EXPECT_DOUBLE_EQ(time, 3.0);
 }
 
@@ -75,7 +79,8 @@ TEST(TravelTimeTrapezoidalTest, getTravelTimeTrapezoidal_Moving_Cruise)
   // 2秒等速(2m/s, 4m)
   // 2秒減速(2~0m/s, 2m)
   // 期待出力時間: 5.0(7.5m進む)
-  double time = crane::getTravelTimeTrapezoidal(stopped_robot, target, 1., 2.);
+  double time = crane::getTravelTimeTrapezoidal(
+    stopped_robot->pose.pos, stopped_robot->vel.linear, target, 1., 2.);
   EXPECT_DOUBLE_EQ(time, 5.0);
 }
 
@@ -288,6 +293,56 @@ TEST(ApproachPenaltyTest, ApproachFromSide_NoPenalty)
   double straight_time = crane::getTravelTimeTrapezoidal(robot_pos, robot_vel, intercept, 1.0, 4.0);
 
   EXPECT_DOUBLE_EQ(penalty_time, straight_time);
+}
+
+// 用途ごとのプロファイルは、置き換える前に直書きされていた値を保つ。
+TEST(RobotMotionProfileTest, NamedProfilesKeepPreviousValues)
+{
+  EXPECT_DOUBLE_EQ(motion_profiles::FRIEND_INTERCEPT.max_acceleration, 2.5);
+  EXPECT_DOUBLE_EQ(motion_profiles::FRIEND_INTERCEPT.max_velocity, 5.0);
+  EXPECT_DOUBLE_EQ(motion_profiles::PASS_RECEIVER.max_acceleration, 5.0);
+  EXPECT_DOUBLE_EQ(motion_profiles::PASS_RECEIVER.max_velocity, 5.0);
+  EXPECT_DOUBLE_EQ(motion_profiles::ENEMY_INTERCEPT.max_acceleration, 3.0);
+  EXPECT_DOUBLE_EQ(motion_profiles::ENEMY_INTERCEPT.max_velocity, 5.5);
+  EXPECT_DOUBLE_EQ(motion_profiles::ENEMY_SHORT_MOVE.max_acceleration, 3.0);
+  EXPECT_DOUBLE_EQ(motion_profiles::ENEMY_SHORT_MOVE.max_velocity, 2.0);
+  EXPECT_DOUBLE_EQ(motion_profiles::GOALIE_ADVANCE.max_acceleration, 0.5);
+  EXPECT_DOUBLE_EQ(motion_profiles::GOALIE_ADVANCE.max_velocity, 2.0);
+}
+
+// プロファイルを受ける入口は、同じ値を直接渡したときと同じ結果を返す。
+TEST(RobotMotionProfileTest, ProfileOverloadsMatchExplicitArguments)
+{
+  const Point pos(0.0, 0.0);
+  const Vector2 vel(0.5, 0.2);
+  const Point target(3.0, 1.0);
+  const auto & profile = motion_profiles::ENEMY_SHORT_MOVE;
+
+  EXPECT_DOUBLE_EQ(
+    getTravelTime(pos, vel, target, profile), getTravelTimeTrapezoidal(pos, vel, target, 3.0, 2.0));
+
+  const Point predicted = getPredictedPosition(pos, vel, target, 0.7, profile);
+  const Point expected = getPredictedPositionTrapezoidal(pos, vel, target, 0.7, 3.0, 2.0);
+  EXPECT_DOUBLE_EQ(predicted.x(), expected.x());
+  EXPECT_DOUBLE_EQ(predicted.y(), expected.y());
+}
+
+// 減速の上限を別に指定すると、減速区間だけが変わる。未指定（0）は加速と同じ値になる。
+TEST(RobotMotionProfileTest, SeparateDecelerationChangesTravelTime)
+{
+  const Point pos(0.0, 0.0);
+  const Vector2 vel(0.0, 0.0);
+  const Point target(1.0, 0.0);
+
+  const double symmetric = getTravelTime(pos, vel, target, RobotMotionProfile{2.0, 10.0});
+  const double same = getTravelTime(pos, vel, target, RobotMotionProfile{2.0, 10.0, 2.0});
+  const double hard_brake = getTravelTime(pos, vel, target, RobotMotionProfile{2.0, 10.0, 8.0});
+
+  EXPECT_DOUBLE_EQ(symmetric, same);
+  EXPECT_LT(hard_brake, symmetric);
+  // 加速 2、減速 8 の三角形プロファイル: 頂点速度 v は v^2/(2*2) + v^2/(2*8) = 1 から求まる
+  const double peak = std::sqrt(1.0 / (1.0 / 4.0 + 1.0 / 16.0));
+  EXPECT_NEAR(hard_brake, peak / 2.0 + peak / 8.0, 1e-9);
 }
 
 }  // namespace crane

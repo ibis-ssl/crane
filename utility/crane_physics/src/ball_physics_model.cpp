@@ -19,66 +19,6 @@ BallPhysicsModel::BallPhysicsModel() : config_({}) {}
 
 BallPhysicsModel::BallPhysicsModel(const Config & config) : config_(config) {}
 
-auto BallPhysicsModel::getStateTransitionMatrix(Ball::State state, double dt) const
-  -> Eigen::Matrix<double, 6, 6>
-{
-  Eigen::Matrix<double, 6, 6> F = Eigen::Matrix<double, 6, 6>::Identity();
-
-  // 位置更新 (x = x + v*dt)
-  F(0, 3) = dt;
-  F(1, 4) = dt;
-  F(2, 5) = dt;
-
-  switch (state) {
-    case Ball::State::STOPPED:
-      // 停止状態では速度は0のまま（デフォルトの単位行列）
-      break;
-
-    case Ball::State::ROLLING:
-      // 転がっているときは減速
-      {
-        double deceleration_factor = std::exp(-config_.deceleration * dt);
-        F(3, 3) = deceleration_factor;  // vx減速
-        F(4, 4) = deceleration_factor;  // vy減速
-        F(5, 5) = 0.0;                  // vzは0
-      }
-      break;
-
-    case Ball::State::FLYING:
-      // 飛んでいるときはXY速度は一定、Z速度は重力の影響
-      F(5, 5) = 1.0;  // Z速度は連続（重力は制御入力で処理）
-      break;
-  }
-
-  return F;
-}
-
-auto BallPhysicsModel::getControlInput(Ball::State state, double dt) const
-  -> Eigen::Matrix<double, 6, 1>
-{
-  Eigen::Matrix<double, 6, 1> control_input = Eigen::Matrix<double, 6, 1>::Zero();
-
-  switch (state) {
-    case Ball::State::STOPPED:
-    case Ball::State::ROLLING:
-      // 停止・転がり状態では制御入力なし（地面に接触）
-      break;
-
-    case Ball::State::FLYING:
-      // 飛行状態では重力の影響
-      {
-        double gravity_pos_effect = 0.5 * config_.gravity * dt * dt;
-        double gravity_vel_effect = config_.gravity * dt;
-
-        control_input(2) = gravity_pos_effect;  // Z位置への重力効果
-        control_input(5) = gravity_vel_effect;  // Z速度への重力効果
-      }
-      break;
-  }
-
-  return control_input;
-}
-
 auto BallPhysicsModel::estimateStateFromMeasurement(
   const Vector3 & position, const Vector3 & velocity) const -> Ball::State
 {
@@ -140,27 +80,7 @@ auto BallPhysicsModel::predictPosition(
       Point3D initial_pos(position.x(), position.y(), pos_z);
       Point3D initial_vel(velocity.x(), velocity.y(), vel_z);
 
-      // 着地時間計算
-      double a = 0.5 * config_.gravity;
-      double b = vel_z;
-      double c = pos_z;
-
-      double discriminant = b * b - 4 * a * c;
-      double landing_time = 0.0;
-
-      if (discriminant >= 0) {
-        double sqrt_discriminant = std::sqrt(discriminant);
-        double t1 = (-b + sqrt_discriminant) / (2 * a);
-        double t2 = (-b - sqrt_discriminant) / (2 * a);
-
-        if (t1 > 1e-6 && t2 > 1e-6) {
-          landing_time = std::min(t1, t2);
-        } else if (t1 > 1e-6) {
-          landing_time = t1;
-        } else if (t2 > 1e-6) {
-          landing_time = t2;
-        }
-      }
+      const double landing_time = getFlyingLandingTime(pos_z, vel_z);
 
       if (time_ahead <= landing_time) {
         // まだ空中
@@ -198,27 +118,7 @@ auto BallPhysicsModel::predictVelocity(
       return getRollingPredictedVelocity(velocity, time_ahead);
 
     case Ball::State::FLYING: {
-      // 独立した放物運動計算
-      double a = 0.5 * config_.gravity;
-      double b = vel_z;
-      double c = pos_z;
-
-      double discriminant = b * b - 4 * a * c;
-      double landing_time = 0.0;
-
-      if (discriminant >= 0) {
-        double sqrt_discriminant = std::sqrt(discriminant);
-        double t1 = (-b + sqrt_discriminant) / (2 * a);
-        double t2 = (-b - sqrt_discriminant) / (2 * a);
-
-        if (t1 > 1e-6 && t2 > 1e-6) {
-          landing_time = std::min(t1, t2);
-        } else if (t1 > 1e-6) {
-          landing_time = t1;
-        } else if (t2 > 1e-6) {
-          landing_time = t2;
-        }
-      }
+      const double landing_time = getFlyingLandingTime(pos_z, vel_z);
 
       if (time_ahead <= landing_time) {
         // まだ空中（XY速度は一定）
@@ -233,8 +133,8 @@ auto BallPhysicsModel::predictVelocity(
   return {0, 0};
 }
 
-auto BallPhysicsModel::getStopTime(const Point & velocity, Ball::State state, double vel_z) const
-  -> double
+auto BallPhysicsModel::getStopTime(
+  const Point & velocity, Ball::State state, double pos_z, double vel_z) const -> double
 {
   switch (state) {
     case Ball::State::STOPPED:
@@ -244,11 +144,8 @@ auto BallPhysicsModel::getStopTime(const Point & velocity, Ball::State state, do
       return getRollingStopTime(velocity);
 
     case Ball::State::FLYING: {
-      // 簡単な着地時間計算（pos_z=0と仮定）
-      double landing_time = 0.0;
-      if (vel_z != 0) {
-        landing_time = std::max(0.0, -2.0 * vel_z / config_.gravity);
-      }
+      // 現在高度 pos_z を考慮した着地時間を計算する。
+      double landing_time = getFlyingLandingTime(pos_z, vel_z);
 
       double rolling_stop_time = getRollingStopTime(velocity);
       return landing_time + rolling_stop_time;
@@ -258,7 +155,7 @@ auto BallPhysicsModel::getStopTime(const Point & velocity, Ball::State state, do
 }
 
 auto BallPhysicsModel::getMaxDistance(
-  const Point & position, const Point & velocity, Ball::State state, [[maybe_unused]] double pos_z,
+  const Point & position, const Point & velocity, Ball::State state, double pos_z,
   double vel_z) const -> double
 {
   switch (state) {
@@ -269,11 +166,8 @@ auto BallPhysicsModel::getMaxDistance(
       return getRollingMaxDistance(velocity);
 
     case Ball::State::FLYING: {
-      // 着地位置計算
-      double landing_time = 0.0;
-      if (vel_z != 0) {
-        landing_time = std::max(0.0, -2.0 * vel_z / config_.gravity);
-      }
+      // 現在高度 pos_z を考慮した着地時間から着地位置を計算する。
+      double landing_time = getFlyingLandingTime(pos_z, vel_z);
 
       Point landing_pos;
       landing_pos.x() = position.x() + velocity.x() * landing_time;
@@ -286,6 +180,12 @@ auto BallPhysicsModel::getMaxDistance(
     }
   }
   return 0.0;
+}
+
+auto BallPhysicsModel::getFlyingLandingTime(double pos_z, double vel_z) const -> double
+{
+  // 地面に届かない場合（pos_z < 0 のまま上がりきらない）は、すでに着地しているものとして扱う
+  return parabolicLandingTime(pos_z, vel_z, config_.gravity).value_or(0.0);
 }
 
 auto BallPhysicsModel::getRollingStopTime(const Point & velocity) const -> double
@@ -379,21 +279,7 @@ auto BallPhysicsModel::loadConfigFromYAML(const std::string & yaml_file_path) ->
   return config;
 }
 
-// 静的ファクトリーメソッドの実装
-auto BallPhysicsModel::getDefaultConfig() -> Config
-{
-  Config config;
-  // ER-Force シミュレータ実測値。Config の既定値・erforce_ball_physics.yaml・
-  // pass_kick::kDefaultDeceleration と揃えること。片方だけ更新すると
-  // 経路（yaml 経由か既定値か）によって物理が変わる。
-  config.deceleration = 0.36;      // 転がり時の減速度 (m/s²)
-  config.gravity = -9.81;          // 重力加速度 (m/s²)
-  config.air_resistance = 0.0;     // 空気抵抗係数
-  config.height_threshold = 0.05;  // 飛行判定の高度閾値 (m)
-  config.speed_threshold = 0.1;    // 移動判定の速度閾値 (m/s)
-  config.stop_threshold = 0.05;    // 停止判定の速度閾値 (m/s)
-  return config;
-}
+auto BallPhysicsModel::getDefaultConfig() -> Config { return Config{}; }
 
 auto BallPhysicsModel::createDefault() -> BallPhysicsModel
 {

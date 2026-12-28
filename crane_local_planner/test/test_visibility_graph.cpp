@@ -201,6 +201,79 @@ TEST(VisibilityGraphTest, TrimPathFromCurrentInsertsProjectionAndDropsPassedWayp
   EXPECT_TRUE(trimPathFromCurrent(Point(0.0, 0.0), {Point(0.0, 0.0)}).empty());
 }
 
+TEST(VisibilityGraphTest, IsLeadingStubDetectsProjectionBehindRobot)
+{
+  // 2026-12-19 の実機ログ: 機体 (0.91, 0.59)、頂点 1 は背後の (0.96, 0.61)、
+  // 頂点 2 は角 (0.74, 0.40)
+  EXPECT_TRUE(isLeadingStub({Point(0.91, 0.59), Point(0.96, 0.61), Point(0.74, 0.40)}));
+  // 過去の始点が背後へ連なる場合（機体 (0.47,-0.50)、背後に 2 点、その先が角 (0.74, 0.40)）。
+  // 先頭の頂点 1 から順に突起と判定され、除いた後も次の頂点 1 が突起と判定される
+  const std::vector<Point> trail{
+    Point(0.47, -0.50), Point(0.45, -0.54), Point(0.42, -0.59), Point(0.74, 0.40)};
+  EXPECT_TRUE(isLeadingStub(trail));
+  // 2026-12-19 の走行で出た、約 0.25 m 背後まで連なる足跡（4 点）。先頭の頂点 1 から順に突起
+  const std::vector<Point> long_trail{Point(0.54, -0.40), Point(0.51, -0.46), Point(0.47, -0.51),
+                                      Point(0.44, -0.56), Point(0.74, 0.40),  Point(1.0, 0.65)};
+  EXPECT_TRUE(isLeadingStub(long_trail));
+  EXPECT_TRUE(
+    isLeadingStub({long_trail[0], long_trail[2], long_trail[3], long_trail[4], long_trail[5]}));
+  EXPECT_TRUE(isLeadingStub({long_trail[0], long_trail[3], long_trail[4], long_trail[5]}));
+  EXPECT_FALSE(isLeadingStub({long_trail[0], long_trail[4], long_trail[5]}));
+  EXPECT_TRUE(isLeadingStub({trail[0], trail[2], trail[3]}));
+  EXPECT_FALSE(isLeadingStub({trail[0], trail[3]}));
+  // 進行方向にある通常の頂点 1 は突起ではない
+  EXPECT_FALSE(isLeadingStub({Point(0.0, 0.0), Point(0.1, 0.0), Point(1.0, 0.0)}));
+  // 直角に折れる（内積 0）角は突起としない
+  EXPECT_FALSE(isLeadingStub({Point(0.0, 0.0), Point(0.1, 0.0), Point(0.1, 1.0)}));
+  // 十分離れた頂点が逆向きに折れる場合（折り返し経路）は突起ではない
+  EXPECT_FALSE(isLeadingStub({Point(0.0, 0.0), Point(1.5, 0.0), Point(0.0, 0.13)}));
+}
+
+TEST(VisibilityGraphTest, RemoveProjectionPointDropsOnlySyntheticVertex)
+{
+  using crane::visibility_graph::removeProjectionPoint;
+  using crane::visibility_graph::trimPathFromCurrent;
+  const std::vector<Point> original{Point(0.74, 0.31), Point(0.74, 0.40), Point(1.0, 0.65)};
+  // 機体が経路から少しずれて進むと射影点が頂点 1 に入る。これは本物の頂点ではない
+  const auto trimmed = trimPathFromCurrent(Point(0.75, 0.34), original);
+  ASSERT_EQ(trimmed.size(), 4u);
+  const auto stored = removeProjectionPoint(trimmed, original);
+  ASSERT_EQ(stored.size(), 3u);
+  EXPECT_NEAR(stored[1].x(), 0.74, 1e-9);
+  EXPECT_NEAR(stored[1].y(), 0.40, 1e-9);
+  // 本物の頂点が頂点 1 のとき（射影点なし）は何も除かない
+  const std::vector<Point> no_projection{Point(0.74, 0.31), Point(0.74, 0.40), Point(1.0, 0.65)};
+  EXPECT_EQ(removeProjectionPoint(no_projection, original).size(), 3u);
+}
+
+TEST(VisibilityGraphTest, StoredPathDoesNotAccumulateProjectionPoints)
+{
+  using crane::visibility_graph::removeProjectionPoint;
+  using crane::visibility_graph::trimPathFromCurrent;
+  // 機体が経路上を前後しても、保存経路へ射影点・過去の始点が積み重ならない
+  std::vector<Point> stored{Point(0.74, 0.31), Point(0.74, 0.40), Point(1.0, 0.65)};
+  const std::vector<Point> positions{
+    Point(0.75, 0.34), Point(0.75, 0.33), Point(0.75, 0.34), Point(0.76, 0.35), Point(0.75, 0.34)};
+  for (const auto & pos : positions) {
+    auto retained = trimPathFromCurrent(pos, stored);
+    retained.front() = pos;
+    stored = removeProjectionPoint(retained, stored);
+    EXPECT_LE(stored.size(), 3u);
+    EXPECT_NEAR(stored[1].y(), 0.40, 1e-9);
+  }
+}
+
+TEST(VisibilityGraphTest, DistanceToPathUsesNearestClampedSegment)
+{
+  const std::vector<Point> path{Point(0.0, 0.0), Point(1.0, 0.0), Point(1.0, 1.0)};
+  // 2 区間目のほうが近い
+  EXPECT_NEAR(distanceToPath(Point(1.2, 0.5), path), 0.2, 1e-9);
+  // 区間の延長上ではなく端点までの距離
+  EXPECT_NEAR(distanceToPath(Point(-0.3, 0.4), path), 0.5, 1e-9);
+  // 2 点未満の経路は無限大
+  EXPECT_TRUE(std::isinf(distanceToPath(Point(0.0, 0.0), {Point(0.0, 0.0)})));
+}
+
 TEST(VisibilityGraphTest, PointAtDistanceClampsToGoal)
 {
   const std::vector<Point> path{Point(0.0, 0.0), Point(1.0, 0.0), Point(1.0, 1.0)};
@@ -334,6 +407,286 @@ TEST(VisibilityGraphTest, SelectSubgoalDoesNotCutBoxCornerWhenSkippingProjection
   EXPECT_NEAR(choice.point.x(), -0.02, 1e-9);
   EXPECT_NEAR(choice.point.y(), 1.01, 1e-9);
   EXPECT_TRUE(graph.isPathVisible({current, choice.point}, obstacles));
+}
+
+TEST(VisibilityGraphTest, TrimPathFromCurrentAdvancesPastCornerWhenOvershooting)
+{
+  const std::vector<Point> path{Point(0.0, 0.0), Point(1.0, 0.0), Point(1.0, 1.0)};
+  // 角 (1.0, 0.0) の外側にふくらんだ位置 (1.05, -0.05) は区間1・区間2の
+  // どちらにも等距離 (1.0, 0.0) に射影される。後ろの区間を優先することで
+  // 通過済み頂点 (1.0, 0.0) の重複残留を防ぐ。
+  const auto trimmed = trimPathFromCurrent(Point(1.05, -0.05), path);
+  ASSERT_EQ(trimmed.size(), 3U);
+  EXPECT_NEAR(trimmed[0].x(), 1.05, 1e-9);
+  EXPECT_NEAR(trimmed[1].x(), 1.0, 1e-9);
+  EXPECT_NEAR(trimmed[1].y(), 0.0, 1e-9);
+  EXPECT_NEAR(trimmed[2].x(), 1.0, 1e-9);
+  EXPECT_NEAR(trimmed[2].y(), 1.0, 1e-9);
+}
+
+TEST(VisibilityGraphTest, ComputeCornerLimitedSpeedSlowsBeforeSharpCorner)
+{
+  // 直線経路では制限なし
+  const std::vector<Point> straight{Point(0.0, 0.0), Point(1.0, 0.0), Point(2.0, 0.0)};
+  EXPECT_NEAR(computeCornerLimitedSpeed(straight, 0.3, 1.2, 1.3, 0.10, 5.0), 5.0, 1e-9);
+
+  // 90度角の手前 0.3m（頂点まで残り 0.7m）での速度上限
+  const std::vector<Point> corner_90{Point(0.0, 0.0), Point(1.0, 0.0), Point(1.0, 1.0)};
+  const double limited_far = computeCornerLimitedSpeed(corner_90, 0.3, 1.2, 1.3, 0.10, 5.0);
+  const double limited_near = computeCornerLimitedSpeed(corner_90, 0.9, 1.2, 1.3, 0.10, 5.0);
+  EXPECT_LT(limited_far, 5.0);
+  EXPECT_LT(limited_near, limited_far);
+  EXPECT_GT(limited_near, 0.3);
+
+  // 175度折り返しでは頂点速度 0 扱い
+  const std::vector<Point> hairpin{Point(0.0, 0.0), Point(1.0, 0.0), Point(0.0, 0.05)};
+  const double hairpin_at_corner = computeCornerLimitedSpeed(hairpin, 1.0, 1.2, 1.3, 0.10, 5.0);
+  EXPECT_NEAR(hairpin_at_corner, 0.0, 0.05);
+}
+
+TEST(VisibilityGraphTest, AppendLookaheadVerticesExtendsPathAndLimitsCornerSpeed)
+{
+  const VisibilityGraph graph;
+  const std::vector<Obstacle> no_obstacles;
+
+  // 先読みなし: 経路は変わらない（単一目標の挙動を保つ）
+  std::vector<Point> path{Point(0.0, 0.0), Point(1.0, 0.0)};
+  appendLookaheadVertices(graph, path, {}, no_obstacles, 0.05);
+  EXPECT_EQ(path.size(), 2U);
+
+  // 先読みあり: 目標の後ろへ足す。直線なら制限なし、鋭い角なら目標手前で減速する
+  std::vector<Point> straight{Point(0.0, 0.0), Point(1.0, 0.0)};
+  appendLookaheadVertices(graph, straight, {Point(2.0, 0.0)}, no_obstacles, 0.05);
+  ASSERT_EQ(straight.size(), 3U);
+  EXPECT_NEAR(computeCornerLimitedSpeed(straight, 0.5, 1.2, 1.3, 0.10, 5.0), 5.0, 1e-9);
+
+  std::vector<Point> corner{Point(0.0, 0.0), Point(1.0, 0.0)};
+  appendLookaheadVertices(graph, corner, {Point(0.2, 0.55)}, no_obstacles, 0.05);
+  ASSERT_EQ(corner.size(), 3U);
+  EXPECT_LT(computeCornerLimitedSpeed(corner, 0.5, 1.2, 1.3, 0.10, 5.0), 5.0);
+}
+
+TEST(VisibilityGraphTest, AppendLookaheadVerticesSkipsShortSegmentsAndStopsAtBlockedView)
+{
+  const VisibilityGraph graph;
+  const std::vector<Obstacle> no_obstacles;
+
+  // 5 cm 未満の区間になる点は足さない（経路パケットで無効になるため）
+  std::vector<Point> path{Point(0.0, 0.0), Point(1.0, 0.0)};
+  appendLookaheadVertices(graph, path, {Point(1.02, 0.0), Point(2.0, 0.0)}, no_obstacles, 0.05);
+  ASSERT_EQ(path.size(), 3U);
+  EXPECT_NEAR(path.back().x(), 2.0, 1e-9);
+
+  // 2 頂点に満たない経路には足さない
+  std::vector<Point> single{Point(0.0, 0.0)};
+  appendLookaheadVertices(graph, single, {Point(1.0, 0.0)}, no_obstacles, 0.05);
+  EXPECT_EQ(single.size(), 1U);
+}
+
+TEST(VisibilityGraphTest, GenerationIgnoresProjectionKeptByVisibility)
+{
+  // 実機 bag（fast_on1）の頂点列: 機体の真横の射影点 (0.74, y) が頂点 1 に残る
+  const Point corner(0.74, 0.40);
+  const Point goal(1.0, 0.65);
+  std::vector<Point> previous;
+  int advances = 0;
+  for (double y : {0.07, 0.11, 0.13, 0.19, 0.22, 0.25, 0.29}) {
+    const std::vector<Point> tx{Point(0.76, y), Point(0.74, y), corner, goal};
+    const auto g = generationVertices(tx, true);
+    ASSERT_EQ(g.size(), 1U);
+    if (shouldAdvanceGeneration(g, previous)) {
+      ++advances;
+    }
+    previous = g;
+  }
+  EXPECT_EQ(advances, 1);  // 初回（直線→迂回）のみ
+
+  // 射影点を除いた形でも、機体近傍 (5cm 以内) の頂点 1 でも結果は同じ
+  EXPECT_EQ(
+    generationVertices({Point(0.75, 0.27), Point(0.74, 0.27), corner, goal}, false).size(), 1U);
+  EXPECT_FALSE(shouldAdvanceGeneration(
+    generationVertices({Point(0.75, 0.27), Point(0.74, 0.27), corner, goal}, false),
+    generationVertices({Point(0.74, 0.25), corner, goal}, false)));
+}
+
+TEST(VisibilityGraphTest, GenerationAdvancesWhenRealVertexMoves)
+{
+  const std::vector<Point> prev{Point(0.74, 0.40)};
+  // 本物の頂点が 2cm 以上動いたら進める（射影点の有無に依らない）
+  EXPECT_TRUE(shouldAdvanceGeneration(
+    generationVertices(
+      {Point(0.77, 0.38), Point(0.74, 0.38), Point(0.77, 0.40), Point(1.0, 0.65)}, true),
+    prev));
+  // 同じ頂点なら進めない。先頭通過による除去・終点側の追加は許容
+  EXPECT_FALSE(shouldAdvanceGeneration(prev, prev));
+  EXPECT_FALSE(shouldAdvanceGeneration({}, prev));
+  // 直線→迂回は進める
+  EXPECT_TRUE(shouldAdvanceGeneration(prev, {}));
+  // 本物の頂点は頂点 1 でも射影扱いにしない（フラグなし・機体から遠い）
+  EXPECT_EQ(
+    generationVertices({Point(0.5, -0.65), Point(0.74, 0.40), Point(1.0, 0.65)}, false).size(), 1U);
+}
+
+TEST(VisibilityGraphTest, DecelerationNeverExceedsWhatMainAllows)
+{
+  EXPECT_DOUBLE_EQ(achievableDeceleration(4.0, 5.0), 4.0);  // 通常値では計画減速度のまま
+  EXPECT_DOUBLE_EQ(achievableDeceleration(4.0, 3.5), 3.5);  // スキルが上限を下げたとき
+  EXPECT_DOUBLE_EQ(achievableDeceleration(4.0, 1.0), 3.0);  // Main は 3.0 未満を 3.0 に置き換える
+  EXPECT_DOUBLE_EQ(achievableDeceleration(1.2, 1.0), 1.2);
+}
+
+TEST(VisibilityGraphTest, ProjectionRemovalCanBreakVisibility)
+{
+  // 射影点経由では見通せるが、射影点を削って機体から次の頂点へ短絡すると障害物に当たる経路。
+  // 保持経路の保存では、この場合に射影点を削ってはならない（planner の storeRetained が判定する）
+  VisibilityGraph graph;
+  const std::vector<Obstacle> obstacles = {Obstacle::makeCircle(Point(0.0, 0.0), 0.3)};
+  const std::vector<Point> original{Point(-0.4, 0.8), Point(0.5, 0.0), Point(1.0, 0.0)};
+  const std::vector<Point> trimmed{
+    Point(-0.4, 0.5), Point(0.0, 0.5), Point(0.5, 0.0), Point(1.0, 0.0)};
+  EXPECT_TRUE(graph.isPathVisible(trimmed, obstacles));
+  const auto removed = removeProjectionPoint(trimmed, original);
+  ASSERT_EQ(removed.size(), 3U);
+  EXPECT_FALSE(graph.isPathVisible({removed[0], removed[1]}, obstacles));
+}
+
+TEST(FieldBoundaryTest, GoalOutsideFieldStillHasPath)
+{
+  // 境界の障害物は x = 5 から外側。目標は場外の x = 8
+  constexpr double HALF_WIDTH = 5.0;
+  constexpr double HALF_HEIGHT = 4.0;
+  const std::vector<Obstacle> obstacles = {
+    Obstacle::makeBox(Box(Point(HALF_WIDTH, -20.0), Point(20.0, 20.0)))};
+  VisibilityGraph graph;
+
+  // 境界ちょうどに丸めると、接触を交差とみなすので経路が見つからない
+  EXPECT_FALSE(graph.plan(Point(0.0, 0.0), Point(HALF_WIDTH, 0.0), obstacles).has_value());
+
+  const Point goal = clampInsideFieldBoundary(Point(8.0, 0.0), HALF_WIDTH, HALF_HEIGHT);
+  const auto path = graph.plan(Point(0.0, 0.0), goal, obstacles);
+  ASSERT_TRUE(path.has_value());
+  EXPECT_NEAR(path->back().x(), HALF_WIDTH, 0.01);
+}
+
+TEST(CrashAvoidanceTest, NoLimitWhenFarOrMovingAway)
+{
+  const CrashAvoidanceConfig config;
+  const Point origin(0.0, 0.0);
+  const Vector2 still = Vector2::Zero();
+  EXPECT_DOUBLE_EQ(
+    crashAvoidanceSpeedLimit(origin, Vector2(1, 0), Point(1.5, 0.0), still, 5.0, config), 5.0);
+  EXPECT_DOUBLE_EQ(
+    crashAvoidanceSpeedLimit(origin, Vector2(-1, 0), Point(0.4, 0.0), still, 5.0, config), 5.0);
+  EXPECT_DOUBLE_EQ(
+    crashAvoidanceSpeedLimit(origin, Vector2::Zero(), Point(0.4, 0.0), still, 5.0, config), 5.0);
+}
+
+TEST(CrashAvoidanceTest, LimitsApproachComponentNearEnemy)
+{
+  const CrashAvoidanceConfig config;
+  const Point origin(0.0, 0.0);
+  const Point enemy(0.4, 0.0);
+  const Vector2 still = Vector2::Zero();
+  // 正面: 許す接近速度 1.5 - 0.3 = 1.2 m/s がそのまま上限になる
+  EXPECT_NEAR(
+    crashAvoidanceSpeedLimit(origin, Vector2(1, 0), enemy, still, 5.0, config), 1.2, 1e-9);
+  // 斜め 60 度: 敵へ向かう成分は半分なので、上限は 2 倍
+  const Vector2 oblique(std::cos(M_PI / 3), std::sin(M_PI / 3));
+  EXPECT_NEAR(crashAvoidanceSpeedLimit(origin, oblique, enemy, still, 5.0, config), 2.4, 1e-9);
+  // もともと遅ければ制限しない
+  EXPECT_DOUBLE_EQ(crashAvoidanceSpeedLimit(origin, Vector2(1, 0), enemy, still, 1.0, config), 1.0);
+}
+
+TEST(CrashAvoidanceTest, KeepsMinimumApproachWhenEnemyRushes)
+{
+  const CrashAvoidanceConfig config;
+  // 敵が 3 m/s で迫る: 引き算では負になるが、敵へ向かう成分は下限まで許す
+  EXPECT_DOUBLE_EQ(
+    crashAvoidanceSpeedLimit(
+      Point(0.0, 0.0), Vector2(1, 0), Point(0.4, 0.0), Vector2(-3.0, 0.0), 5.0, config),
+    config.min_approach_speed);
+}
+
+TEST(CrashAvoidanceTest, LimitIsContinuousAcrossPerpendicular)
+{
+  const CrashAvoidanceConfig config;
+  // 敵のほぼ真横を通る向き。敵が速く迫っていても、直角の前後で上限が跳ばない
+  for (const double angle : {M_PI_2 - 0.02, M_PI_2 + 0.02}) {
+    EXPECT_DOUBLE_EQ(
+      crashAvoidanceSpeedLimit(
+        Point(0.0, 0.0), Vector2(std::cos(angle), std::sin(angle)), Point(0.4, 0.0),
+        Vector2(-3.0, 0.0), 5.0, config),
+      5.0);
+  }
+}
+
+TEST(CrashAvoidanceTest, BlendsFromResolvedLimit)
+{
+  const CrashAvoidanceConfig config;
+  // 0.75 m は制限の効き始めと最大の中間。1.5 m/s と 1.2 m/s の平均になる
+  EXPECT_NEAR(
+    crashAvoidanceSpeedLimit(
+      Point(0.0, 0.0), Vector2(1, 0), Point(0.75, 0.0), Vector2::Zero(), 1.5, config),
+    1.35, 1e-9);
+}
+
+TEST(StaticObstacleTest, HoldingInsideStaticObstacleIsDetectedAndEscapes)
+{
+  const Point robot(0.1, 0.0);
+  const std::vector<Obstacle> ball = {Obstacle::makeCircle(Point(0.0, 0.0), 0.5)};
+  EXPECT_TRUE(isInsideStaticObstacle(robot, ball));
+  EXPECT_FALSE(isInsideStaticObstacle(Point(0.6, 0.0), ball));
+
+  // 目標が現在位置と同じでも、経路探索は外へ出る経路を返す
+  VisibilityGraph graph;
+  const auto path = graph.plan(robot, robot, ball);
+  ASSERT_TRUE(path.has_value());
+  EXPECT_GT(path->back().x(), 0.5);
+
+  // 移動ロボットは専用の退避判定が扱うので、対象にしない
+  const std::vector<Obstacle> other = {
+    Obstacle::makeCapsule(Capsule{Segment(Point(0.0, 0.0), Point(0.0, 0.0)), 0.5}, true)};
+  EXPECT_FALSE(isInsideStaticObstacle(robot, other));
+}
+
+TEST(CrashAvoidanceTest, LimitIsContinuousAtOuterDistance)
+{
+  const CrashAvoidanceConfig config;
+  const double limit = crashAvoidanceSpeedLimit(
+    Point(0.0, 0.0), Vector2(1, 0), Point(config.distance - 1e-6, 0.0), Vector2::Zero(), 5.0,
+    config);
+  EXPECT_NEAR(limit, 5.0, 1e-4);
+}
+
+TEST(BoxApproachTest, RobotStopsBeforeTheBox)
+{
+  const Box box(Point(3.4, -1.1), Point(20.0, 1.1));
+  constexpr double DECELERATION = 4.0;
+  constexpr double LAG = 0.2;
+  const Point position(2.4, 0.2);
+  const Vector2 heading = Vector2(3.0, 0.5).normalized();
+  const double limit = boxApproachSpeedLimit(position, heading * 3.0, box, DECELERATION, LAG, 5.0);
+  EXPECT_LT(limit, 3.0);
+  // 遅れのあいだ進んでから減速しても、面までの 1.0 m に収まる
+  const double normal_speed = limit * heading.x();
+  EXPECT_NEAR(normal_speed * LAG + normal_speed * normal_speed / (2.0 * DECELERATION), 1.0, 1e-6);
+}
+
+TEST(BoxApproachTest, DoesNotLimitMotionThatMissesTheBox)
+{
+  const Box box(Point(3.4, -1.1), Point(20.0, 1.1));
+  // 面に沿う、離れる、横を通り過ぎる、止まっている、すでに中にいる
+  EXPECT_EQ(boxApproachSpeedLimit(Point(3.3, 0.0), Vector2(0.0, 2.0), box, 4.0, 0.2, 5.0), 5.0);
+  EXPECT_EQ(boxApproachSpeedLimit(Point(3.3, 0.0), Vector2(-2.0, 0.0), box, 4.0, 0.2, 5.0), 5.0);
+  EXPECT_EQ(boxApproachSpeedLimit(Point(2.0, 1.5), Vector2(2.0, 0.0), box, 4.0, 0.2, 5.0), 5.0);
+  EXPECT_EQ(boxApproachSpeedLimit(Point(3.3, 0.0), Vector2::Zero(), box, 4.0, 0.2, 5.0), 5.0);
+  EXPECT_EQ(boxApproachSpeedLimit(Point(4.0, 0.0), Vector2(1.0, 0.0), box, 4.0, 0.2, 5.0), 5.0);
+}
+
+TEST(BoxApproachTest, SmallDriftWhileFollowingTheFaceDoesNotStopTheRobot)
+{
+  const Box box(Point(3.4, -1.1), Point(20.0, 1.1));
+  EXPECT_GT(boxApproachSpeedLimit(Point(3.4, 0.0), Vector2(0.05, 2.0), box, 4.0, 0.2, 5.0), 2.0);
 }
 
 }  // namespace crane::visibility_graph

@@ -90,11 +90,10 @@ std::string section_world_model(const BagData & data, double interval)
     double t = tm->t(data.info.start_time_ns);
     const auto & ball = tm->msg.ball_info;
     double bx = ball.position.x, by = ball.position.y;
-    double bvx = ball.velocity.x, bvy = ball.velocity.y;
-    double bspeed = std::sqrt(bvx * bvx + bvy * bvy);
 
     std::snprintf(
-      buf, sizeof(buf), "  t=%.2f: ball=%s speed=%.2fm/s\n", t, fmt_pos(bx, by).c_str(), bspeed);
+      buf, sizeof(buf), "  t=%.2f: ball=%s speed=%.2fm/s\n", t, fmt_pos(bx, by).c_str(),
+      ball_speed(ball));
     oss << buf;
 
     for (const auto & r : tm->msg.robot_info_ours) {
@@ -220,9 +219,13 @@ std::string section_game_analysis(const BagData & data, double interval)
   for (const auto * tm : BagData::sample(data.game_analyses, interval)) {
     double t = tm->t(data.info.start_time_ns);
     std::snprintf(
-      buf, sizeof(buf), "  t=%.2f: attacker=%d (score=%.2f), pass_target=%d\n", t,
-      tm->msg.recommended_attacker_id, tm->msg.attacker_suitability_score, tm->msg.pass_target_id);
+      buf, sizeof(buf), "  t=%.2f: attacker=%d (score=%.2f)", t, tm->msg.recommended_attacker_id,
+      tm->msg.attacker_suitability_score);
     oss << buf;
+    if (!data.records_pass_plan()) {
+      oss << ", pass_target=" << tm->msg.pass_target_id;
+    }
+    oss << "\n";
   }
   return oss.str();
 }

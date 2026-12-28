@@ -2,19 +2,18 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>crane_teleop</name>
-  <version>1.0.506</version>
+  <version>1.0.690</version>
   <description>Joystick teleoperation node for crane robots</description>
   <maintainer email="macakasit@gmail.com">akshota</maintainer>
   <license>MIT</license>
 
   <buildtool_depend>ament_cmake_auto</buildtool_depend>
 
+  <depend>crane_comm</depend>
   <depend>crane_msgs</depend>
-  <depend>crane_utils</depend>
   <depend>rclcpp</depend>
   <depend>rclcpp_components</depend>
   <depend>sensor_msgs</depend>
-  <depend>std_msgs</depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>crane_lint_common</test_depend>

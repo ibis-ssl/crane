@@ -6,8 +6,13 @@
 
 #include "bag_reader.hpp"
 
+#include <zstd.h>
+
+#include <cstdio>
 #include <filesystem>
+#include <map>
 #include <mcap/reader.hpp>
+#include <memory>
 #include <optional>
 #include <regex>
 #include <rosx_introspection/deserializer.hpp>
@@ -16,6 +21,7 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "msg_extractors.hpp"
 
@@ -29,15 +35,98 @@ namespace
 std::string resolve_mcap_path(const std::string & bag_path)
 {
   std::filesystem::path p(bag_path);
+  const auto throw_file_compressed = [](const std::filesystem::path & path) {
+    throw std::runtime_error(
+      "ファイル全体を圧縮した bag は読めません。先に展開してください: zstd -d " + path.string());
+  };
+  if (p.extension() == ".zstd") {
+    throw_file_compressed(p);
+  }
   if (std::filesystem::is_directory(p)) {
+    std::filesystem::path compressed;
     for (const auto & entry : std::filesystem::directory_iterator(p)) {
       if (entry.path().extension() == ".mcap") {
         return entry.path().string();
       }
+      if (entry.path().extension() == ".zstd") {
+        compressed = entry.path();
+      }
+    }
+    if (!compressed.empty()) {
+      throw_file_compressed(compressed);
     }
     throw std::runtime_error("ディレクトリ内に .mcap ファイルが見つかりません: " + bag_path);
   }
   return bag_path;
+}
+
+/// メッセージの本体を CDR にする。`ros2 bag record --compression-mode message` の bag では
+/// 本体が 1 件ずつ zstd で圧縮されている。圧縮の有無は metadata.yaml ではなく中身で見分ける。
+/// 途中で止まった記録には metadata.yaml が無く、.mcap を直接渡されることもあるため。
+/// CDR は必ず 0x00 で始まるので、zstd の先頭（0x28）と取り違えることはない。
+class PayloadDecoder
+{
+public:
+  RosMsgParser::Span<const uint8_t> decode(const uint8_t * data, size_t size)
+  {
+    if (size == 0) {
+      throw std::runtime_error("本体が空です");
+    }
+    if (data[0] == 0x00) {
+      return {data, size};
+    }
+    const auto content_size = ZSTD_getFrameContentSize(data, size);
+    if (content_size == ZSTD_CONTENTSIZE_ERROR) {
+      throw std::runtime_error("CDR でも zstd でもない形式です");
+    }
+    if (content_size == ZSTD_CONTENTSIZE_UNKNOWN) {
+      throw std::runtime_error("zstd の展開後の大きさが記録されていません");
+    }
+    // 壊れた大きさのまま巨大な領域を確保しないための上限
+    if (content_size > kMaxMessageSize) {
+      throw std::runtime_error("zstd の展開後の大きさが異常です");
+    }
+    buffer_.resize(content_size);
+    const size_t written =
+      ZSTD_decompressDCtx(context_.get(), buffer_.data(), buffer_.size(), data, size);
+    if (ZSTD_isError(written)) {
+      throw std::runtime_error(std::string("zstd を展開できません: ") + ZSTD_getErrorName(written));
+    }
+    return {buffer_.data(), written};
+  }
+
+private:
+  static constexpr size_t kMaxMessageSize = 256 * 1024 * 1024;  // [byte]
+  std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> context_{ZSTD_createDCtx(), &ZSTD_freeDCtx};
+  std::vector<uint8_t> buffer_;
+};
+
+/// トピックごとの、読めなかったメッセージの数と最初の理由
+struct TopicReadResult
+{
+  size_t attempted = 0;
+  size_t failed = 0;
+  std::string first_error;
+};
+
+/// 読めなかったメッセージを stderr に知らせる。1 件も読めなければ例外にする
+void report_failures(const std::map<std::string, TopicReadResult> & results)
+{
+  bool any_read = results.empty();
+  std::string summary;
+  for (const auto & [topic, result] : results) {
+    any_read |= result.failed < result.attempted;
+    if (result.failed > 0) {
+      summary += "\n  " + topic + ": " + std::to_string(result.attempted) + " 件中 " +
+                 std::to_string(result.failed) + " 件 (" + result.first_error + ")";
+    }
+  }
+  if (!any_read) {
+    throw std::runtime_error("bag のメッセージを読めません:" + summary);
+  }
+  if (!summary.empty()) {
+    std::fprintf(stderr, "警告: 読めないメッセージを除いて解析します:%s\n", summary.c_str());
+  }
 }
 
 std::string schema_data_to_string(const mcap::Schema & schema)
@@ -48,11 +137,36 @@ std::string schema_data_to_string(const mcap::Schema & schema)
 const std::unordered_set<std::string> & target_topics()
 {
   static const std::unordered_set<std::string> s = {
-    "/play_situation",       "/world_model",   "/control_targets",
-    "/robot_commands",       "/game_analysis", "/rosout",
-    "/robot_select_results", "/referee",       "/kick_prediction_traces",
+    "/play_situation",         "/world_model", "/control_targets",      "/robot_commands",
+    "/game_analysis",          "/rosout",      "/robot_select_results", "/referee",
+    "/kick_prediction_traces", "/pass_plan",
   };
   return s;
+}
+
+/// bag を開いて要約まで読む。開けないか 1 件も読めなければ、理由を付けて例外にする
+void open_bag(mcap::McapReader & reader, const std::string & bag_path)
+{
+  const std::string mcap_path = resolve_mcap_path(bag_path);
+  auto status = reader.open(mcap_path);
+  if (!status.ok()) {
+    throw std::runtime_error(
+      "mcapファイルを開けません: " + mcap_path + " (" + status.message + ")");
+  }
+  status = reader.readSummary(mcap::ReadSummaryMethod::AllowFallbackScan);
+  if (!status.ok()) {
+    throw std::runtime_error("bag を読めません: " + mcap_path + " (" + status.message + ")");
+  }
+  // 末尾の footer は、記録が正常に終わったときだけ書かれる
+  if (!reader.footer()) {
+    const auto & stats = reader.statistics();
+    if (!stats || stats->messageCount == 0) {
+      throw std::runtime_error(
+        "記録が正常に終わっていない bag で、読めるメッセージがありません: " + mcap_path);
+    }
+    std::fprintf(
+      stderr, "警告: 記録が正常に終わっていない bag です。残っている範囲だけを読みます\n");
+  }
 }
 
 /// readSummary 済みの McapReader から BagInfo を構築する共通ロジック
@@ -100,16 +214,8 @@ BagInfo populate_bag_info(const std::string & bag_path, const mcap::McapReader &
 
 BagInfo BagReader::read_info(const std::string & bag_path)
 {
-  const std::string mcap_path = resolve_mcap_path(bag_path);
-
   mcap::McapReader reader;
-  auto status = reader.open(mcap_path);
-  if (!status.ok()) {
-    throw std::runtime_error(
-      "mcapファイルを開けません: " + mcap_path + " (" + status.message + ")");
-  }
-
-  (void)reader.readSummary(mcap::ReadSummaryMethod::AllowFallbackScan);
+  open_bag(reader, bag_path);
   BagInfo info = populate_bag_info(bag_path, reader);
   reader.close();
   return info;
@@ -117,16 +223,8 @@ BagInfo BagReader::read_info(const std::string & bag_path)
 
 BagData BagReader::read(const std::string & bag_path, const ReadOptions & opts)
 {
-  const std::string mcap_path = resolve_mcap_path(bag_path);
-
   mcap::McapReader reader;
-  auto open_status = reader.open(mcap_path);
-  if (!open_status.ok()) {
-    throw std::runtime_error(
-      "mcapファイルを開けません: " + mcap_path + " (" + open_status.message + ")");
-  }
-
-  (void)reader.readSummary(mcap::ReadSummaryMethod::AllowFallbackScan);
+  open_bag(reader, bag_path);
 
   BagData data;
   data.info = populate_bag_info(bag_path, reader);
@@ -163,7 +261,13 @@ BagData BagReader::read(const std::string & bag_path, const ReadOptions & opts)
   }
 
   // --- メッセージをワンパスで読み込み ---
-  for (const auto & view : reader.readMessages(start_ts, end_ts)) {
+  std::string first_problem;
+  const auto on_problem = [&first_problem](const mcap::Status & problem) {
+    if (first_problem.empty()) first_problem = problem.message;
+  };
+  PayloadDecoder payload_decoder;
+  std::map<std::string, TopicReadResult> results;
+  for (const auto & view : reader.readMessages(on_problem, start_ts, end_ts)) {
     const std::string & topic = view.channel->topic;
     if (targets.find(topic) == targets.end()) continue;
 
@@ -211,23 +315,24 @@ BagData BagReader::read(const std::string & bag_path, const ReadOptions & opts)
 
     const uint8_t * raw = reinterpret_cast<const uint8_t *>(view.message.data);
     size_t raw_size = view.message.dataSize;
-    if (raw_size == 0) continue;
 
-    // ROS2_Deserializer (CDR) が encapsulation header（00 01 00 00）を自前で読み込む。
-    // スキップせずそのまま渡す。
-    RosMsgParser::Span<const uint8_t> buf(raw, raw_size);
-
+    auto & result = results[topic];
+    ++result.attempted;
     try {
+      // ROS2_Deserializer (CDR) が encapsulation header（00 01 00 00）を自前で読み込む。
+      // スキップせずそのまま渡す。
+      const auto buf = payload_decoder.decode(raw, raw_size);
       const RosMsgParser::FlatMessage * flat = nullptr;
       if (ball_only_wm) {
-        if (!wm_ball_only_parser) continue;
-        // 配列破棄により false が返るが、ball_info/field_info は抽出済み。
-        wm_ball_only_parser->deserialize(buf, &wm_ball_only_flat, &wm_ball_only_deser);
-        flat = &wm_ball_only_flat;
+        if (wm_ball_only_parser) {
+          // 配列破棄により false が返るが、ball_info/field_info は抽出済み。
+          wm_ball_only_parser->deserialize(buf, &wm_ball_only_flat, &wm_ball_only_deser);
+          flat = &wm_ball_only_flat;
+        }
       } else {
         flat = parsers.deserialize(topic, buf);
       }
-      if (!flat) continue;
+      if (!flat) throw std::runtime_error("bag に ros2msg 形式の型定義がありません");
 
       // opts.topics に含めるトピックは必ず下のいずれかの分岐で push すること。
       // 分岐の無いトピックを追加すると、格納せずに ds_candidate のカーソルだけ進み
@@ -242,6 +347,8 @@ BagData BagReader::read(const std::string & bag_path, const ReadOptions & opts)
         data.robot_commands.push_back({ts, extract_robot_commands(*flat)});
       } else if (topic == "/game_analysis") {
         data.game_analyses.push_back({ts, extract_game_analysis(*flat)});
+      } else if (topic == "/pass_plan") {
+        data.pass_plans.push_back({ts, extract_pass_plan(*flat)});
       } else if (topic == "/robot_select_results") {
         data.robot_select_results.push_back({ts, extract_robot_select_results(*flat)});
       } else if (topic == "/rosout") {
@@ -254,13 +361,23 @@ BagData BagReader::read(const std::string & bag_path, const ReadOptions & opts)
 
       // 格納に成功したフレームでのみダウンサンプルのカーソルを進める。
       if (ds_candidate) last_kept_ns[topic] = ts;
-    } catch (const std::exception &) {
-      // デシリアライズ失敗は静かにスキップ（古いbagでのフィールド不足等）。
+    } catch (const std::exception & e) {
+      // 読めないメッセージは飛ばして数え、最後にまとめて知らせる。
       // last_kept は進めないため、次フレームが同じ間隔基準で再評価される。
+      if (result.failed++ == 0) result.first_error = e.what();
     }
   }
 
   reader.close();
+  if (!first_problem.empty()) {
+    if (results.empty()) {
+      throw std::runtime_error("bag が壊れていて、対象のメッセージを読めません: " + first_problem);
+    }
+    std::fprintf(
+      stderr, "警告: bag に壊れた部分があります。読めた範囲だけを解析します: %s\n",
+      first_problem.c_str());
+  }
+  report_failures(results);
   return data;
 }
 

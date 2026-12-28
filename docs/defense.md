@@ -23,4 +23,4 @@
 - 統合守備セッション: [total_defense_session.hpp](https://github.com/ibis-ssl/crane/blob/develop/crane_sessions/include/crane_sessions/total_defense_session.hpp)
 - キーパースキル: [goalie.hpp](https://github.com/ibis-ssl/crane/blob/develop/crane_robot_skills/include/crane_robot_skills/goalie.hpp)
 - マークスキル: [marker.hpp](https://github.com/ibis-ssl/crane/blob/develop/crane_robot_skills/include/crane_robot_skills/marker.hpp)
-- 局所回避: [局所経路計画（Local Planner）](./rvo2_local_planner.md)
+- 局所回避: [局所経路計画（Local Planner）](./local_planner.md)

@@ -14,6 +14,7 @@
 #include <crane_msgs/msg/practice_mode.hpp>
 #include <crane_msgs/msg/world_model.hpp>
 #include <crane_physics/ball_info.hpp>
+#include <crane_physics/intercept.hpp>
 #include <crane_physics/robot_info.hpp>
 #include <crane_physics/slack_time_config.hpp>
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
@@ -31,19 +32,6 @@
 namespace crane
 {
 using RobotList = std::vector<std::shared_ptr<RobotInfo>>;
-
-// Forward declaration for PImpl
-class BallOwnerCalculator;
-
-// ボール所有者計算の結果を表す構造体
-struct BallOwnerScore
-{
-  std::shared_ptr<RobotInfo> robot = nullptr;
-  double min_slack = 100.;
-  double min_slack_pos_distance = 100.;
-  double max_slack = -100.;
-  double score = 0.0;
-};
 
 struct TeamInfo
 {
@@ -81,18 +69,6 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
   auto update(const crane_msgs::msg::WorldModel & world_model) -> void;
 
   auto update(const crane_msgs::msg::GameAnalysis & msg) -> void { latest_msg.game_analysis = msg; }
-
-  // @deprecated メイン値を書き換えてはならない。
-  // ボールセンサ等の補完情報は BallInfo.fallback_* フィールドを使用すること。
-  // この関数は下位互換のために残されているが、新規コードからは呼び出さないこと。
-  [[deprecated("Use BallInfo fallback fields instead of overwriting main ball position")]] auto
-  overwriteBallPos(Point pos, double z = 0.0) -> void
-  {
-    ball_.pos = pos;
-    ball_.pos_z = z;
-    // Ball構造体からBallInfoメッセージに同期
-    ball_.toMsg(latest_msg.ball_info);
-  }
 
   [[nodiscard]] const auto & getMsg() const { return latest_msg; }
 
@@ -189,8 +165,6 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
 
   [[nodiscard]] auto getTheirMaxAllowedBots() const { return theirs_.max_allowed_bots; }
 
-  [[nodiscard]] auto generateFieldPoints(float grid_size) const;
-
   struct RobotWithDistance
   {
     RobotInfo::SharedPtr robot;
@@ -258,14 +232,6 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
     return {post1, post2};
   }
 
-  /// @brief ボールが自ゴールに向かっているかを判定
-  /// @return ボール軌道が自ゴールラインと交差する場合true
-  [[nodiscard]] auto isShootingTowardsOurGoal() const -> bool;
-
-  /// @brief ボールが敵ゴールに向かっているかを判定
-  /// @return ボール軌道が敵ゴールラインと交差する場合true
-  [[nodiscard]] auto isShootingTowardsTheirGoal() const -> bool;
-
   [[nodiscard]] auto getBallPlacementTarget() const -> std::optional<Point>;
 
   // rule 8.4.3
@@ -315,30 +281,33 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
 
   struct SlackTimeResult
   {
+    /// 先着の余裕 [s]。ball_time − robot_time + margin。正ならロボットが先に着く。
     double slack_time;
 
     Point intercept_point;
 
     std::shared_ptr<RobotInfo> robot;
+
+    /// ボールが intercept_point に着くまでの時間 [s]
+    double ball_time = 0.0;
+
+    /// ロボットが intercept_point に着くまでの時間 [s]
+    double robot_time = 0.0;
+
+    /// slack_time に足した余裕 [s]。軌道上の候補を並べる経路
+    /// （getSlackInterceptPointAndSlackTimeArray）は slack_time_offset を足す。
+    /// 余裕を含まない値が要るときは ball_time − robot_time を使う。
+    double margin = 0.0;
   };
 
   [[nodiscard]] auto getBallSequence(double t_horizon, double t_step)
     -> std::vector<std::pair<Point, double>>;
 
-  [[nodiscard]] auto getBallSlackTime(
-    const Point & ball_origin, const Vector2 & ball_velocity, double time, const RobotList & robots,
-    const SlackTimeConfig & config) -> std::optional<SlackTimeResult>;
-
-  /// @brief 事前計算済みのインターセプト地点からスラックタイムを計算するオーバーロード
-  /// @details 減速モデルで生成したボールシーケンスと組み合わせて使用する。
-  ///          ボール位置の再計算を行わず、robot到達時間のみを計算する。
-  [[nodiscard]] auto getBallSlackTime(
-    const Point & intercept_point, double time, const RobotList & robots,
-    const SlackTimeConfig & config) -> std::optional<SlackTimeResult>;
-
-  [[nodiscard]] auto getBallSlackTime(
-    double time, const RobotList & robots, const SlackTimeConfig & config)
-    -> std::optional<SlackTimeResult>;
+  /// @brief ボールが time 秒後に intercept_point を ball_velocity で通るときの slack を計算する
+  /// @details ball_velocity が 0 でなければ、ボールの後ろから追う機体に回り込みの時間を足す。
+  [[nodiscard]] auto getSlackTimeAt(
+    const Point & intercept_point, const Vector2 & ball_velocity, double time,
+    const RobotList & robots, const SlackTimeConfig & config) -> std::optional<SlackTimeResult>;
 
   [[nodiscard]] auto getSlackInterceptPointAndSlackTimeArray(
     const RobotList & robots, const SlackTimeConfig & config) -> std::vector<SlackTimeResult>;
@@ -346,12 +315,6 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
   [[nodiscard]] auto getMinMaxSlackInterceptPointAndSlackTime(
     const RobotList & robots, const SlackTimeConfig & config)
     -> std::pair<std::optional<SlackTimeResult>, std::optional<SlackTimeResult>>;
-
-  [[nodiscard]] auto getBallSlackTime(double time, const RobotList & robots)
-    -> std::optional<SlackTimeResult>
-  {
-    return getBallSlackTime(time, robots, slack_config_);
-  }
 
   [[nodiscard]] auto getSlackInterceptPointAndSlackTimeArray(const RobotList & robots)
     -> std::vector<SlackTimeResult>
@@ -369,7 +332,6 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
   [[nodiscard]] auto getSlackConfig() const -> const SlackTimeConfig & { return slack_config_; }
   auto setSlackConfig(const SlackTimeConfig & config) -> void { slack_config_ = config; }
 
-  // Getter methods for accessing member variables
   [[nodiscard]] auto ours() const -> const TeamInfo & { return ours_; }
   [[nodiscard]] auto theirs() const -> const TeamInfo & { return theirs_; }
   [[nodiscard]] auto ball() const -> const Ball & { return ball_; }
@@ -378,20 +340,8 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
   [[nodiscard]] auto goalSize() const -> const Point & { return goal_size_; }
   [[nodiscard]] auto goal() const -> const Point & { return goal_; }
 
-private:
-  std::unique_ptr<BallOwnerCalculator> ball_owner_calculator_;
-  bool ball_owner_calculator_enabled_ = false;
-
-public:
-  auto setBallOwnerCalculatorEnabled(bool enabled = true) -> void;
-
-  [[nodiscard]] auto getOurFrontier() const -> std::optional<BallOwnerScore>;
-
-  [[nodiscard]] auto getTheirFrontier() const -> std::optional<BallOwnerScore>;
-
   auto getPenaltyAreaCorners(double offset_x, double offset_y) const
     -> std::tuple<Point, Point, Point, Point>;
-  auto getOurAreaCorners() const -> std::tuple<Point, Point, Point, Point>;
 
   auto getIntersectionOurPenaltyArea(
     const Segment & target_segment, double offset_x, double offset_y) const -> std::optional<Point>;

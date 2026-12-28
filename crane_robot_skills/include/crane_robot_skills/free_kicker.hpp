@@ -13,7 +13,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace crane::skills
 {
@@ -25,6 +24,14 @@ enum class FreeKickerState {
   FINISH,
 };
 
+struct FreeKickAction
+{
+  Point target = Point::Zero();
+  double speed = 5.0;                                  // 直進で蹴るときの初速 [m/s]
+  std::optional<double> chip_distance = std::nullopt;  // 入っていれば、この距離のチップで蹴る [m]
+};
+
+/// 止まったボールの後ろへ回り込み、action のとおりに 1 回だけ蹴る
 class FreeKicker : public SkillBaseWithState
 {
 public:
@@ -36,6 +43,13 @@ public:
   {
     initialize();
   }
+
+  /// どこへどう蹴るか。攻撃セッションが決める。KICK に入った後の target の変更は使わない
+  FreeKickAction action;
+
+  /// false の間は ALIGN で待つ。KICK はボールへ進むので、入った後にキックだけを止めると
+  /// ボールを押してしまう
+  bool can_kick = true;
 
   FreeKickerState getCurrentState() const
   {
@@ -55,15 +69,6 @@ private:
 
   void resetInternalState();
 
-  // ターゲット選定
-  Point selectKickTarget();
-  bool tryShoot(Point & out_target);
-  std::optional<Point> selectPassTarget();
-  double calculatePassScore(
-    const Point & target, const std::vector<std::shared_ptr<RobotInfo>> & enemies,
-    double best_enemy_slack) const;
-  Point computeFallbackTarget();
-
   // APPROACH の周回目標をフィールド内に保つための補助
   auto fieldBoxWithMargin() const -> Box;
   auto orbitRadiusLimit(const Point & ball, double interval) const -> double;
@@ -79,11 +84,6 @@ private:
   bool approach_final_latched_ = false;
   Point latched_ball_pos_{Point::Zero()};
   Point latched_standoff_{Point::Zero()};
-  bool use_chip_ = false;
-  bool last_chose_shoot_ = false;
-  std::optional<uint8_t> last_pass_receiver_id_;
-
-  double chip_distance_ = 2.5;
 
   bool kick_started_ = false;
   std::chrono::steady_clock::time_point kick_started_time_{};

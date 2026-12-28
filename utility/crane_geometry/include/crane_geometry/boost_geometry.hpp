@@ -12,8 +12,6 @@
 #include <boost/geometry.hpp>
 #include <boost/geometry/extensions/algorithms/closest_point.hpp>
 #include <boost/geometry/geometries/box.hpp>
-#include <boost/geometry/geometries/linestring.hpp>
-#include <boost/geometry/geometries/polygon.hpp>
 #include <boost/geometry/geometries/segment.hpp>
 #include <crane_geometry/capsule.hpp>
 #include <crane_geometry/circle.hpp>
@@ -28,11 +26,7 @@ using Vector3 = Eigen::Vector3d;
 using Point = Eigen::Vector2d;
 using Point3D = Eigen::Vector3d;
 using Velocity = Eigen::Vector2d;
-using Velocity3D = Eigen::Vector3d;
-using Accel = Eigen::Vector2d;
 using Segment = bg::model::segment<Point>;
-using Polygon = bg::model::polygon<Point>;
-using LineString = bg::model::linestring<Point>;
 using Box = bg::model::box<Point>;
 using ClosestPoint = bg::closest_point_result<Point>;
 using Circle = crane::geometry::model::Circle<Point>;

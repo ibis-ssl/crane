@@ -274,7 +274,7 @@ FIELDS: tuple[FieldDef, ...] = (
         ui_max=65535,
         ui_step=1,
         size=2,
-        note="crane は uint8 へキャストして送るバグがあり 256ms 以上が折り返す。ここは素の uint16。",
+        note="素の uint16。crane は RobotCommand.latency_ms を 0〜65535 に寄せて送る。",
     ),
     FieldDef(
         "elapsed_time_ms_since_last_vision",
@@ -381,8 +381,6 @@ FLAG_FIELDS: tuple[FieldDef, ...] = _flag_fields()
 ALL_FIELDS: tuple[FieldDef, ...] = FIELDS + FLAG_FIELDS
 BY_KEY: dict[str, FieldDef] = {f.key: f for f in ALL_FIELDS}
 
-MODE_ARGS_SIZE = L.MODE_ARGS_SIZE
-
 GROUP_LABELS = {
     "identity": "識別・カウンタ",
     "vision": "vision 位置",
@@ -419,7 +417,7 @@ def describe_byte(index: int) -> str:
     owner = owner_of_byte(index)
     if owner is not None:
         return f"byte {index} — {owner.key}"
-    args_end = L.CONTROL_MODE_ARGS + MODE_ARGS_SIZE
+    args_end = L.CONTROL_MODE_ARGS + L.MODE_ARGS_SIZE
     if L.CONTROL_MODE_ARGS <= index < args_end:
         return (
             f"byte {index} — mode_args 領域だが、既知のモードはどちらも"

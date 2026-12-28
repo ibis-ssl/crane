@@ -50,7 +50,7 @@ protected:
   std::shared_ptr<WorldModelWrapper> world_model;
 };
 
-// 未検出スロットのIDが0に化けると、ID経由でスロットを参照する側（RVOのエージェント番号など）が
+// 未検出スロットのIDが0に化けると、ID経由でスロットを参照する側（配列の添字に使うプランナーなど）が
 // すべて0番ロボットを指してしまい、0番ロボットだけが異常挙動になる。
 TEST_F(WorldModelWrapperRobotIdTest, IdIsAssignedOnConstruction)
 {

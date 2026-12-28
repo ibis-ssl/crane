@@ -21,21 +21,19 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   endif()
 endif()
 
-add_definitions("-DBOOST_ALLOW_DEPRECATED_HEADERS")
-
 # find dependencies
 find_package(ament_cmake_auto REQUIRED)
 ament_auto_find_build_dependencies()
-
-ament_export_include_directories(
-  include
-)
 
 ament_export_dependencies(diagnostic_updater)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
+  find_package(ament_cmake_gtest REQUIRED)
+  find_package(rclcpp REQUIRED)
   ament_lint_auto_find_test_dependencies()
+  ament_auto_add_gtest(test_async_udp_receiver test/test_async_udp_receiver.cpp)
+  ament_target_dependencies(test_async_udp_receiver rclcpp)
 endif()
 
 ament_auto_package(USE_SCOPED_HEADER_INSTALL_DIR)
