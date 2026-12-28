@@ -161,7 +161,7 @@ if [[ $COMPOSE_COMMAND == "up" ]] && [[ $MODE == "sim" ]]; then
     echo "     iptablesによる遮断も併用して確実に漏洩を防ぎます)" >&2
     echo "    未設定の項目があれば sudo パスワードの入力が必要です..." >&2
     echo "======================================================================" >&2
-    if sudo "$REPO_ROOT/scripts/setup-multicast.sh"; then
+    if "$REPO_ROOT/scripts/setup-multicast.sh" --check >&2 || sudo "$REPO_ROOT/scripts/setup-multicast.sh"; then
         echo "" >&2
     else
         echo "❌ マルチキャスト隔離設定に失敗したため、ネットワーク保護のため起動を中断します。" >&2
@@ -240,5 +240,29 @@ if [[ $MINIMAL == "true" ]] && [[ $COMPOSE_COMMAND == "up" ]]; then
         DOCKER_ARGS+=("duck-tracker")
     fi
 fi
+
+# 録画は <保存先>/<日本時間の日付>/{ssl,duck}/ に置く（rosbag は crane.launch.xml が rosbag/ に作る）。
+LOG_ROOT="${IBIS_LOG_DIR:-$HOME/ibis_logs}"
+LOG_DAY_DIR="$LOG_ROOT/$(TZ=Asia/Tokyo date +%F)"
+export CRANE_SSL_LOG_DIR="$LOG_DAY_DIR/ssl" CRANE_DUCK_LOG_DIR="$LOG_DAY_DIR/duck"
+
+# Duck の標準出力は、コンテナが消える操作の前にファイルへ残す。名前はコンテナの起動時刻（UTC）で、
+# 公式ログ（.log.gz）と同じ書式。同じコンテナを何度保存しても同じファイルを上書きする。
+save_duck_logs() {
+    local started name dir
+    started=$(docker inspect -f '{{.State.StartedAt}}' crane-duck-tracker 2>/dev/null) || return 0
+    name=$(date -u -d "$started" +%Y-%m-%d_%H-%M-%S 2>/dev/null) || return 0
+    dir="$LOG_ROOT/$(TZ=Asia/Tokyo date -d "$started" +%F)/duck"
+    mkdir -p "$dir"
+    docker logs --timestamps crane-duck-tracker >"$dir/$name.duck.log" 2>&1 || true
+}
+
+case "$COMPOSE_COMMAND" in
+up | down | stop | restart | rm | kill | run | create) save_duck_logs ;;
+esac
+# bind mount 元が無いと Docker が root で作り、UID 1000 のコンテナが書けなくなる。
+case "$COMPOSE_COMMAND" in
+up | run | create) mkdir -p "$CRANE_SSL_LOG_DIR" "$CRANE_DUCK_LOG_DIR" ;;
+esac
 
 "${compose[@]}" "${DOCKER_ARGS[@]}"

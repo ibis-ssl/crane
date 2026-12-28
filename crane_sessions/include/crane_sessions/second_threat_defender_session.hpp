@@ -33,8 +33,7 @@ public:
     // セカンド脅威守備位置に近いロボットを優先
     auto wm = world_model;
     return [wm](const std::shared_ptr<RobotInfo> & robot) {
-      constexpr double offset = 0.3;
-      auto target = skills::SecondThreatDefender::getDefaultPoint(wm, offset);
+      auto target = skills::SecondThreatDefender::getDefaultPoint(wm);
       return estimatePenaltyAwareDistance(
         robot->pose.pos, target, wm->getOurPenaltyArea(), wm->getOurGoalCenter(),
         wm->getTheirPenaltyArea(), wm->getTheirGoalCenter(), wm->penaltyAreaSize());

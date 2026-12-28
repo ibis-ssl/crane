@@ -13,8 +13,8 @@ PASS_BUILDUP_STATIC は vision だけを見るので「キック後に最初に�
 2. 実接触点が計画 `receive_point` から `RECEIVE_POINT_TOLERANCE` 以内か（予定地点か）
 
 配置は setup_pass_plan_pair を使う。PASS_BUILDUP_STATIC の5機配置では
-pass_receive セッションにロボットが回らず（defender が使い切る）、受け手役が
-自陣へ戻って受領点が攻撃ハーフから消えるため、このテストには使えない。
+defender がロボットを使い切り、受け手役が自陣へ戻って受領点が攻撃ハーフから
+消えるため、このテストには使えない。
 理由と実測値は setup_pass_plan_pair の docstring に書いた。
 
 フレーキー対策として 3 試行し 2 回以上で pass とする（既存パステストと同じ方針）。
@@ -22,15 +22,15 @@ pass_receive セッションにロボットが回らず（defender が使い切�
 
 import dataclasses
 import math
+import time
 
 from field_helpers import Field
 from pass_helpers import run_pass_trial, setup_pass_plan_pair
 
 # 実接触点と計画受領点の許容差 [m]。
 #
-# 現行設計と整合させた値。PassReceiverSession はボールが動き出すと
-# 受領点を捨てて実測軌道への最近接点へ切り替える
-# （pass_receiver_session.hpp の分岐順。docs/pass.md にも設計意図として明記）。
+# 受け手は、キック後は受領点ではなく実際のボールの軌道に合わせて受ける
+# （AttackSession の KICKED）。
 # そのため実接触点は計画受領点からずれるのが正常で、実測では
 # 「計画どおりに実行されたパス」でも 0.27〜1.59 m（中央値およそ0.5m）ばらついた。
 # 1.0 m は「計画した地点の近傍で受け取った」と言える上限として置いている。
@@ -38,8 +38,7 @@ from pass_helpers import run_pass_trial, setup_pass_plan_pair
 RECEIVE_POINT_TOLERANCE = 1.0
 
 # キック検出時刻から何秒さかのぼって「根拠になった計画」を探すか。
-# キックでボールが動き出すと計画は即座に解除される一方、pytest 側の
-# キック検出はボール速度がしきい値を超えてからなので遅れる。詳細は
+# pytest 側のキック検出はボール速度がしきい値を超えてからなので遅れる。詳細は
 # PassPlanLog.plan_acted_on の docstring。
 PLAN_LOOKBACK_SEC = 1.0
 
@@ -72,9 +71,6 @@ def _verdict(trial, plan) -> tuple[str, float]:
     """
     if trial.outcome != "SUCCESS":
         return trial.outcome, float("nan")
-    # 出し手・受け手が実際に採用するのは PLANNING / BALL_IN_FLIGHT だけ
-    # （isUsablePassPlan）。INACTIVE や ABORTED を「計画あり」と数えると、
-    # 計画が無いまま蹴った試行を WRONG_RECEIVER と誤分類する。
     if plan is None:
         return "NO_PLAN", float("nan")
     error = math.hypot(
@@ -95,6 +91,7 @@ def _verdict(trial, plan) -> tuple[str, float]:
 def test_pass_plan_as_planned(field: Field, pass_plan_log):
     verdicts = []
     for i in range(1, TRIALS + 1):
+        trial_started = time.time()
         trial = run_pass_trial(
             field, setup_pass_plan_pair, kick_detect_speed=KICK_DETECT_SPEED
         )
@@ -139,6 +136,11 @@ def test_pass_plan_as_planned(field: Field, pass_plan_log):
         verdicts.append(verdict)
 
         print(f"試行{i}: {verdict}")
+        trial_ended = time.time()
+        print(
+            f"  パスの終わり方: {pass_plan_log.pass_endings(trial_started, trial_ended)} "
+            f"確定後の変更={pass_plan_log.committed_changes(trial_started, trial_ended)}回"
+        )
         print(
             f"  観測: outcome={trial.outcome} kicker={trial.kicker_id} "
             f"receiver={trial.receiver_id} 接触点=({trial.end_pos[0]:.2f},{trial.end_pos[1]:.2f}) "
@@ -171,10 +173,6 @@ def test_pass_plan_as_planned(field: Field, pass_plan_log):
                 f"score={plan['score']:.2f} 到達時間={plan['ball_travel_time']:.2f}s"
             )
             print(f"  受領点誤差: {error:.2f} m (許容 {RECEIVE_POINT_TOLERANCE})")
-            ng = pass_plan_log.failing_gates(plan)
-            if ng:
-                print(f"  NGゲート: {ng}")
-            print(f"  可用性: {plan['availability']}")
         assign = (
             pass_plan_log.assign_at(trial.kick_wall_time)
             if trial.kick_wall_time

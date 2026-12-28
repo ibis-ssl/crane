@@ -35,7 +35,8 @@ x-erforce-tracking: &erforce-tracking
     stop_signal: SIGINT
     stop_grace_period: 30s
     volumes:
-      - ../../:/logs
+      # docker-dev.sh は ~/ibis_logs/<日本時間の日付>/ssl を渡す。
+      - ${CRANE_SSL_LOG_DIR:-${HOME}/ibis_logs/unsorted/ssl}:/logs
       - type: bind
         source: ../config/ssl-recorder-feedback.${CRANE_RECORDER_MODE:-sim}.json
         target: /recorder/feedback.json
@@ -62,7 +63,21 @@ x-duck-tracking: &duck-tracking
     pull_policy: always
     container_name: crane-duck-tracker
     network_mode: host
+    # ssl-log-recorder と同じ UID 1000 で書く。
+    user: "1000:1000"
+    # 標準出力は docker-dev.sh が停止・再作成の前に *.duck.log へ保存する。
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
+    volumes:
+      - ${CRANE_DUCK_LOG_DIR:-${HOME}/ibis_logs/unsorted/duck}:/duck-logs
     environment:
+      # 稼働中に match-<UTC>-<id>.mcap を 1 つ記録する（Vision 原文と追跡結果）。
+      RuntimeHost__MatchRecording__DirectoryPath: /duck-logs
+      # 診断 MCAP。既定の /app/diagnostic-logs は UID 1000 で書けず、起動に失敗する。
+      Tracker__Diagnostics__DirectoryPath: /duck-logs
       VisionReceiver__Port: "${VISION_PORT:-10020}"
       Tracker__SourceName: duck-crane
       Tracker__ActiveProfileName: ${DUCK_TRACKER_PROFILE:-sim}
@@ -138,18 +153,22 @@ services:
     restart: unless-stopped
 
   erforce-sim:
-    image: ghcr.io/ibis-ssl/framework-simulatorcli:${SIMULATOR_CLI_TAG:-c7a7f7d}
+    image: ghcr.io/ibis-ssl/framework-simulatorcli:${SIMULATOR_CLI_TAG:-6b0f852}
     container_name: erforce-sim
     network_mode: host
-    entrypoint: ["tini", "--"]
-    command: >
-      ./bin/simulator-cli
-      -g 2023
-      --realism Realistic
-      --ibis-port ${IBIS_PORT:-12346}
-      --ibis-use-referee
-      --ibis-feedback-team-name ${IBIS_FEEDBACK_TEAM_NAME:-ibis}
-      --ibis-referee-port ${REFEREE_PORT:-11003}
+    # SIM_ROBOT_MODEL で機体・Vision・CM4 の設定をまとめて切り替える（docs/erforce_sim.md）
+    entrypoint: ["tini", "--", "sh", "-c"]
+    command:
+      - |
+        case "${SIM_ROBOT_MODEL:-orion}" in
+          legacy) set -- --realism Realistic ;;
+          *) set -- --realism Orion --ibis-robot-model "${SIM_ROBOT_MODEL:-orion}" ;;
+        esac
+        exec ./bin/simulator-cli -g 2023 "$$@" \
+          --ibis-port ${IBIS_PORT:-12346} \
+          --ibis-use-referee \
+          --ibis-feedback-team-name ${IBIS_FEEDBACK_TEAM_NAME:-ibis} \
+          --ibis-referee-port ${REFEREE_PORT:-11003}
     # simulator-cli の log() は flush しないため、TTY が無いと stdout が
     # ブロックバッファリングされ、コンテナ停止時にログが丸ごと失われる。
     # ibis の警告（mode 4 受信、指令の位置照合失敗など）は切り分けの要なので、
@@ -205,7 +224,7 @@ services:
   #
   # 位置制御ループは cm4-sim が閉じる。crane 本体は dev では docker ではなく
   # ホスト上で起動するので、あわせて次のように起動すること:
-  #   ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph
+  #   ros2 launch crane_bringup crane.launch.xml sim:=true
   #
   # feedback は購読 unicast（specs/common/feedback_subscription.md）。crane は
   # sim:=true のとき cm4-sim の購読ポート 127.0.0.1:(12360+id) へ購読を送り、
@@ -218,23 +237,29 @@ services:
   # イメージは docker/scenario/docker-compose.yaml と同じ commit SHA に固定する。
   # 詳細: framework/docs/robot-side-position-control.md
   cm4-sim:
-    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-5bd75c01a3bdb1aeacdf6a7e76524c623d841ba6}
+    image: ghcr.io/ibis-ssl/orion-cm4-sim:${CM4_SIM_TAG:-ff1c40aa6c5fb446231bb2e2e528780897889643}
     container_name: cm4-sim
     network_mode: host
-    entrypoint: ["tini", "--"]
-    command: >
-      cm4_sim
-      --robot-ids ${CM4_ROBOT_IDS:-0,1,2,3,4,5,6,7,8,9,10}
-      --in-port-base ${CRANE_SIM_PORT_BASE:-12400}
-      --out-addr 127.0.0.1
-      --out-port ${IBIS_PORT:-12346}
-      --feedback-port-base 50100
-      --multicast-if 127.0.0.1
-      --rate-hz ${CM4_RATE_HZ:-1000}
-      --rx-delay-ms ${RX_DELAY_MS:-0}
-      --rx-jitter-ms ${RX_JITTER_MS:-0}
-      --rx-loss-rate ${RX_LOSS_RATE:-0.0}
-      --seed ${CM4_SEED:-0}
+    entrypoint: ["tini", "--", "sh", "-c"]
+    command:
+      - |
+        case "${SIM_ROBOT_MODEL:-orion}" in
+          legacy) set -- ;;
+          orion8) set -- --path-follow --path-brake-lag-ms 100 --body-map 0.993,0.089,0.102,0.88 ;;
+          *) set -- --path-follow --path-brake-lag-ms 100 ;;
+        esac
+        exec cm4_sim "$$@" \
+          --robot-ids ${CM4_ROBOT_IDS:-0,1,2,3,4,5,6,7,8,9,10} \
+          --in-port-base ${CRANE_SIM_PORT_BASE:-12400} \
+          --out-addr 127.0.0.1 \
+          --out-port ${IBIS_PORT:-12346} \
+          --feedback-port-base 50100 \
+          --multicast-if 127.0.0.1 \
+          --rate-hz ${CM4_RATE_HZ:-1000} \
+          --rx-delay-ms ${RX_DELAY_MS:-0} \
+          --rx-jitter-ms ${RX_JITTER_MS:-0} \
+          --rx-loss-rate ${RX_LOSS_RATE:-0.0} \
+          --seed ${CM4_SEED:-0}
     tty: true
     stdin_open: true
     restart: "no"

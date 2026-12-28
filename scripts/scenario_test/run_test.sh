@@ -12,8 +12,6 @@ TEST_NAME="${1:-all}"
 VISION_PORT="${VISION_PORT:-10020}"
 USE_LOCAL="${USE_LOCAL:-1}" # デフォルトはローカルモード
 CRANE_TAG="${CRANE_TAG:-local-scenario}"
-# mode 4（位置指令）を出すのは visibility_graph だけ。rvo2 は mode 3 を出す。
-PLANNER="${PLANNER:-visibility_graph}"
 
 # 標準構成のトポロジ:
 #   crane --12400+id mode4--> cm4-sim --12346 mode3--> simulator-cli
@@ -58,7 +56,6 @@ fi
 echo "=== シナリオテストの実行 ==="
 echo "モード: ${MODE_NAME}"
 echo "テスト: ${TEST_NAME}"
-echo "プランナー: ${PLANNER}"
 echo "経路: crane(${CRANE_SIM_PORT_BASE}+id) -> cm4-sim -> simulator-cli(${IBIS_PORT})"
 if [ "${FEEDBACK_SIM_MODE}" = "true" ]; then
     echo "feedback: unicast 127.0.0.1:50100+id"
@@ -99,7 +96,7 @@ docker compose -f "${COMPOSE_FILE}" down --remove-orphans 2>/dev/null || true
 # Docker Composeでサービスを起動（simulator-cli / cm4-sim / auto-referee）
 echo "Docker Composeでサービスを起動中..."
 cd "${REPO_ROOT}"
-CRANE_TAG="${CRANE_TAG}" PLANNER="${PLANNER}" \
+CRANE_TAG="${CRANE_TAG}" \
     IBIS_PORT="${IBIS_PORT}" IBIS_TEAM_COLOR="${IBIS_TEAM_COLOR}" CRANE_SIM_PORT_BASE="${CRANE_SIM_PORT_BASE}" \
     FEEDBACK_SIM_MODE="${FEEDBACK_SIM_MODE}" \
     RX_DELAY_MS="${RX_DELAY_MS}" RX_JITTER_MS="${RX_JITTER_MS}" RX_LOSS_RATE="${RX_LOSS_RATE}" \
@@ -131,7 +128,7 @@ if [ "${USE_LOCAL}" = "1" ]; then
     # 後段の `kill -TERM -<pid>` が存在しないグループを狙って何も落とせない。
     # その結果 ros2 launch の子ノード群が毎回残り、実行を繰り返すと DDS domain 0 の
     # participant index を使い切って world_model_publisher が起動できなくなる。
-    CRANE_TRACKER_SOURCE=port setsid ros2 launch crane_bringup crane.launch.xml sim:=true speak:=false team:=Yellow planner:="${PLANNER}" >/tmp/crane_local.log 2>&1 &
+    CRANE_TRACKER_SOURCE=port setsid ros2 launch crane_bringup crane.launch.xml sim:=true speak:=false team:=Yellow >/tmp/crane_local.log 2>&1 &
     CRANE_PID=$!
     echo "craneプロセスID: ${CRANE_PID}"
 

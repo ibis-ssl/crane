@@ -87,6 +87,20 @@ def cmd_referee(args: argparse.Namespace) -> None:
     run_referee(data, changes_only=args.changes_only, fmt=args.format)
 
 
+def cmd_tracker_compare(args: argparse.Namespace) -> None:
+    from ssl_log.formatters import parse_time_range
+    from ssl_log.tracker_compare import run_tracker_compare
+
+    run_tracker_compare(
+        Path(args.log_path),
+        robots=args.robot,
+        team=args.team,
+        time_range=parse_time_range(args.time) if args.time else None,
+        loss_min_sec=args.loss_min_sec,
+        fmt=args.format,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="SSL公式ログ (.log.gz) 解析ツール",
@@ -99,6 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
   %(prog)s events match.log.gz --type goal kick
   %(prog)s track match.log.gz --ball --interval 0.5 --time 100:200
   %(prog)s track match.log.gz --robot 0 --team yellow --interval 1.0
+  %(prog)s tracker-compare match.log.gz --robot 8 --team yellow --time 0:120
 """,
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -139,6 +154,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--changes-only", action="store_true", help="コマンド変化のみ表示")
     p.add_argument("--format", choices=["text", "json"], default="text")
 
+    # tracker-compare
+    p = sub.add_parser(
+        "tracker-compare", help="同時に記録した複数のトラッカーを生 Vision を基準に比較"
+    )
+    p.add_argument("log_path")
+    p.add_argument(
+        "--robot", type=int, nargs="+", default=None, help="ロボットID（省略時は全機）"
+    )
+    p.add_argument("--team", choices=["blue", "yellow"], default=None, help="チーム")
+    p.add_argument("--time", type=str, default=None, help="時間範囲 (例: 10.0:200.5)")
+    p.add_argument(
+        "--loss-min-sec", type=float, default=0.1, help="欠測とみなす検出の間隔 [秒]"
+    )
+    p.add_argument("--format", choices=["text", "json"], default="text")
+
     return parser
 
 
@@ -151,6 +181,7 @@ def main() -> int:
         "track": cmd_track,
         "events": cmd_events,
         "referee": cmd_referee,
+        "tracker-compare": cmd_tracker_compare,
     }
     try:
         handlers[args.command](args)

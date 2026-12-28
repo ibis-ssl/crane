@@ -23,7 +23,7 @@ namespace crane
 {
 /// 単一スキルにロボットを割り当て、履歴に基づきローテーションさせる Session の共通基底。
 ///
-/// 派生クラス（例: BallPlacementSkillSession, FreeKickerSkillSession）が以下を実装する:
+/// 派生クラス（例: BallPlacementSkillSession）が以下を実装する:
 /// - createSkill(): スキルインスタンスを生成
 /// - resolveHistoryFilePath(): 履歴ファイルパスを返す（スキルごとに別ファイル）
 /// - determineAssignmentResult(): セッション終了時の成否判定

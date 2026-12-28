@@ -189,6 +189,7 @@ scenarios:
       passed_radius: 0.3
       waypoint_timeout_sec: 5.0
       lookahead_waypoints: 2
+      auto_pass_speed: true
     waypoints:
       - position: [0.0, 0.0]
   plain:
@@ -203,12 +204,14 @@ scenarios:
   EXPECT_DOUBLE_EQ(d.passed_radius, 0.3);
   EXPECT_DOUBLE_EQ(d.waypoint_timeout_sec, 5.0);
   EXPECT_EQ(d.lookahead_waypoints, 2);
+  EXPECT_TRUE(d.auto_pass_speed);
   // 指定しないシナリオは従来どおり（補償なし・先読みなし・タイムアウトなし）
   const auto & p = config.scenarios.at("plain").defaults;
   EXPECT_DOUBLE_EQ(p.arrival_latency_sec, 0.0);
   EXPECT_DOUBLE_EQ(p.passed_radius, 0.0);
   EXPECT_DOUBLE_EQ(p.waypoint_timeout_sec, 0.0);
   EXPECT_EQ(p.lookahead_waypoints, 0);
+  EXPECT_FALSE(p.auto_pass_speed);
 }
 
 namespace
@@ -254,6 +257,48 @@ TEST(TestSessionLookaheadTest, StopsAfterNonPassThroughWaypoint)
   const auto ahead = collectLookaheadWaypoints(scenario, 0, 3);
   ASSERT_EQ(ahead.size(), 1U);
   EXPECT_NEAR(ahead[0].x(), 1.0, 1e-9);
+}
+
+TEST(TestSessionPassSpeedTest, AutoPassSpeedTargetsOnlyStopWaypointOrMaxVelocity)
+{
+  // 0:通過 1:通過 2:停止（終端速度 0.2） 3:通過。既定の終端速度 0.6、最大速度 2.0。
+  auto scenario = makeScenario(
+    true, {{Point(0, 0), true}, {Point(1, 0), true}, {Point(1, 1), false}, {Point(0, 1), true}});
+  scenario.defaults.terminal_velocity = 0.6;
+  scenario.defaults.max_velocity = 2.0;
+  scenario.waypoints.at(2).terminal_velocity = 0.2;
+  scenario.defaults.lookahead_waypoints = 3;
+  const auto at = [&](size_t i) {
+    return resolvePassThroughTerminalVelocity(
+      scenario, i, resolveTestWaypoint(scenario, scenario.waypoints.at(i)));
+  };
+
+  // 無効（既定）なら経由点の終端速度のまま
+  EXPECT_DOUBLE_EQ(at(0), 0.6);
+
+  scenario.defaults.auto_pass_speed = true;
+  // 先読みが停止する経由点（2）で終わるので、その終端速度を目標にする
+  EXPECT_DOUBLE_EQ(at(0), 0.2);
+  EXPECT_DOUBLE_EQ(at(1), 0.2);
+  // 停止する経由点そのものは従来どおり
+  EXPECT_DOUBLE_EQ(at(2), 0.2);
+
+  // 先読みの個数で打ち切られたら最大速度（その先は planner と CM4 が決める）
+  scenario.defaults.lookahead_waypoints = 1;
+  EXPECT_DOUBLE_EQ(at(0), 2.0);
+  // 先読み 0 個なら効かない
+  scenario.defaults.lookahead_waypoints = 0;
+  EXPECT_DOUBLE_EQ(at(0), 0.6);
+
+  // loop でないシナリオの末尾は最終の終点なので、その終端速度を目標にする
+  auto once = makeScenario(false, {{Point(0, 0), true}, {Point(1, 0), true}});
+  once.defaults.terminal_velocity = 0.6;
+  once.defaults.max_velocity = 2.0;
+  once.defaults.lookahead_waypoints = 5;
+  once.defaults.auto_pass_speed = true;
+  EXPECT_DOUBLE_EQ(
+    resolvePassThroughTerminalVelocity(once, 0, resolveTestWaypoint(once, once.waypoints.at(0))),
+    0.6);
 }
 
 TEST(TestSessionPassedWaypointTest, RequiresOvershootAlongIncomingDirectionWithinRadius)

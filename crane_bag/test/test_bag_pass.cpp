@@ -401,6 +401,147 @@ TEST(BagPass, StampBasedContactDetection)
   EXPECT_EQ(events[0].first_toucher_id, 3);
 }
 
+namespace
+{
+/// /pass_plan を記録した bag。1 が蹴り、受け手 3 に届く。
+/// pass_target_id には別の値を入れ、古い欄へ落ちたら分かるようにする
+struct PlanSim : Sim
+{
+  static constexpr uint8_t INACTIVE = 0;
+  static constexpr uint8_t COMMITTED = cb::PassPlan::STATE_COMMITTED;
+  static constexpr uint8_t KICKED = cb::PassPlan::STATE_KICKED;
+  static constexpr uint8_t COMPLETED = 3;
+  static constexpr uint8_t ABORTED = 4;
+  static constexpr double KICK_TIME = 1.0;
+
+  PlanSim()
+  {
+    data.info.topic_counts["/pass_plan"] = 0;
+    place_our(1, 0.0, -0.1);
+    place_our(3, 2.0, 2.0);
+    pass_target_id = 4;
+    reserved_id = 4;
+  }
+
+  /// キックから offset 秒ずれた時刻に記録された計画を足す
+  void plan(double offset, uint8_t state, uint32_t plan_id = 1, int32_t kicker_id = 1)
+  {
+    cb::TimestampedMsg<cb::PassPlan> m;
+    m.timestamp_ns = static_cast<int64_t>(std::llround((KICK_TIME + offset) * 1e9));
+    m.msg.plan_id = plan_id;
+    m.msg.state = state;
+    if (state != INACTIVE) {
+      m.msg.kicker_id = kicker_id;
+      m.msg.receiver_id = 3;
+    }
+    data.pass_plans.push_back(m);
+  }
+
+  std::vector<cb::PassEvent> run(double vx = 2.121, double vy = 2.121)
+  {
+    step(50);  // KICK_TIME まで静止
+    kick(vx, vy, 1);
+    step(100);
+    return cb::detect_pass_events(data);
+  }
+};
+}  // namespace
+
+TEST(BagPassPlan, KickedAfterDetection)
+{
+  PlanSim sim;
+  sim.plan(-0.5, PlanSim::COMMITTED);
+  sim.plan(0.1, PlanSim::KICKED);
+  sim.plan(0.9, PlanSim::COMPLETED);
+  const auto events = sim.run();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].intended_receiver_id, 3);
+  EXPECT_EQ(events[0].reserved_receiver_id, -1);
+  EXPECT_EQ(events[0].outcome, cb::PassOutcome::SUCCESS);
+}
+
+TEST(BagPassPlan, KickedBeforeDetection)
+{
+  PlanSim sim;
+  sim.plan(-0.5, PlanSim::COMMITTED);
+  sim.plan(-0.05, PlanSim::KICKED);
+  const auto events = sim.run();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].intended_receiver_id, 3);
+}
+
+TEST(BagPassPlan, KickedAndEndedBeforeDetection)
+{
+  PlanSim sim;
+  sim.plan(-0.5, PlanSim::COMMITTED);
+  sim.plan(-0.08, PlanSim::KICKED);
+  sim.plan(-0.04, PlanSim::ABORTED);
+  sim.plan(-0.02, PlanSim::COMMITTED, 2, 3);  // 受け手が次の出し手になる
+  const auto events = sim.run();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].intended_receiver_id, 3);
+}
+
+TEST(BagPassPlan, CommittedAtKickCountsEvenIfAbortedLater)
+{
+  PlanSim sim;
+  sim.plan(-0.5, PlanSim::COMMITTED);
+  sim.plan(0.15, PlanSim::ABORTED);
+  const auto events = sim.run();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].intended_receiver_id, 3);
+}
+
+TEST(BagPassPlan, NoPlanDoesNotFallBackToPassTargetId)
+{
+  PlanSim no_message;
+  EXPECT_TRUE(no_message.run().empty());
+
+  PlanSim inactive;
+  inactive.plan(-0.02, PlanSim::INACTIVE);
+  EXPECT_TRUE(inactive.run().empty());
+}
+
+TEST(BagPassPlan, PlanOfAnotherKickerIsIgnored)
+{
+  PlanSim sim;
+  sim.plan(-0.5, PlanSim::COMMITTED, 1, 2);
+  sim.plan(0.1, PlanSim::KICKED, 1, 2);
+  EXPECT_TRUE(sim.run().empty());
+}
+
+TEST(BagPassPlan, PlanAbortedJustBeforeKickIsIgnored)
+{
+  PlanSim sim;
+  sim.plan(-0.5, PlanSim::COMMITTED);
+  sim.plan(-0.02, PlanSim::ABORTED);
+  EXPECT_TRUE(sim.run().empty());
+}
+
+TEST(BagPassPlan, PlanCommittedAfterKickIsIgnored)
+{
+  PlanSim sim;
+  sim.plan(-0.5, PlanSim::INACTIVE);
+  sim.plan(0.1, PlanSim::COMMITTED);
+  EXPECT_TRUE(sim.run().empty());
+}
+
+TEST(BagPassPlan, PlanOfPreviousKickIsIgnored)
+{
+  PlanSim sim;
+  sim.plan(-0.8, PlanSim::KICKED);
+  sim.plan(-0.02, PlanSim::KICKED);
+  EXPECT_TRUE(sim.run().empty());
+}
+
+TEST(BagPassPlan, GoalwardPassToReceiverOffTheRayIsPass)
+{
+  PlanSim sim;  // 受け手は走り込む途中で、射線上にいない
+  sim.plan(-0.5, PlanSim::COMMITTED);
+  sim.plan(0.1, PlanSim::KICKED);
+  EXPECT_EQ(sim.run(3.0, 0.0).size(), 1u);
+}
+
 TEST(BagPass, DistanceBandBoundaries)
 {
   EXPECT_EQ(cb::pass_distance_band(0.5), 0u);

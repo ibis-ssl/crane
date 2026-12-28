@@ -79,7 +79,10 @@ protected:
   }
 
   // id 1 を vision_age 前に検出したワールドモデルを送り、その検出時刻を返す
-  rclcpp::Time publishWorldModel(std::chrono::milliseconds vision_age)
+  // pose_source で、pose が観測とは別の値（odom 代用など）である状態を作る
+  rclcpp::Time publishWorldModel(
+    std::chrono::milliseconds vision_age, double pose_x = 0.0,
+    uint8_t pose_source = crane_msgs::msg::RobotInfo::POSE_SOURCE_TRACKER)
   {
     WorldModel wm;
     const auto now = rclcpp::Clock(RCL_ROS_TIME).now();
@@ -91,6 +94,9 @@ protected:
     robot.has_error = false;
     const auto vision_stamp = now - rclcpp::Duration(vision_age);
     robot.vision.stamp = vision_stamp;
+    robot.pose.x = pose_x;
+    robot.pose_source = pose_source;
+    robot.vision.pose.theta = VISION_THETA;
     wm.robot_info_ours.push_back(robot);
     world_model_pub_->publish(wm);
     // 受信を待つ手段が無いので、配送に十分な時間だけ回す
@@ -107,6 +113,9 @@ protected:
     }
     return sent_.back();
   }
+
+  static constexpr double VISION_THETA = 0.7;
+  static constexpr double THETA_OFFSET = 0.4;  // 半面練習モードの向きの補正
 
   static RobotCommand command(uint8_t id)
   {
@@ -513,6 +522,7 @@ namespace
 {
 using crane_msgs::msg::RobotFeedback;
 using crane_msgs::msg::RobotFeedbackArray;
+using crane_msgs::msg::RobotInfo;
 
 // 届いている分のデータグラムをすべて読み、最後の 1 つを返す。無ければ空
 std::vector<uint8_t> drainLast(boost::asio::ip::udp::socket & rx)
@@ -578,6 +588,7 @@ protected:
     cmd.polar_velocity_target_mode.front().target_velocity_theta = 0.5f;
     cmd.target_theta = 0.2f;
     cmd.current_pose.theta = 1.0;
+    cmd.field_coordinate_theta_offset = THETA_OFFSET;
     cmd.omega_limit = 3.0f;
     cmd.kick_power = 0.5f;
     cmd.dribble_power = 1.0f;
@@ -630,7 +641,7 @@ TEST_F(PadPolarTest, NonAtlasMachineKeepsTheNormalPathEvenWhenEnabled)
   EXPECT_FALSE(wire.pad_polar);
 }
 
-TEST_F(PadPolarTest, PrepareThenEnableThenDriveInYaw0Frame)
+TEST_F(PadPolarTest, PrepareThenEnableThenDriveInFieldFrame)
 {
   boost::asio::io_service io;
   boost::asio::ip::udp::socket rx1(
@@ -673,14 +684,15 @@ TEST_F(PadPolarTest, PrepareThenEnableThenDriveInYaw0Frame)
   EXPECT_FALSE(wire1.stop_emergency);
   EXPECT_NEAR(0.0f, wire1.mode_args.polar_velocity.target_global_velocity_r, 0.01);
 
-  // 操作中: 速度は上限内で、方向と方位は yaw0 を引いた値
+  // 操作中: 速度は上限内で、方向と方位はフィールド基準
   auto [sent2, wire2] = step(2);
   EXPECT_EQ(3, phaseOf(sent2));
   EXPECT_TRUE(wire2.pad_polar);
+  EXPECT_TRUE(wire2.field_yaw);
   EXPECT_FALSE(wire2.stop_emergency);
   EXPECT_NEAR(1.0f, wire2.mode_args.polar_velocity.target_global_velocity_r, 0.01);
-  EXPECT_NEAR(0.5f - 1.0f, wire2.mode_args.polar_velocity.target_global_velocity_theta, 0.01);
-  EXPECT_NEAR(0.2f - 1.0f, wire2.target_global_theta, 0.01);
+  EXPECT_NEAR(0.5f, wire2.mode_args.polar_velocity.target_global_velocity_theta, 0.01);
+  EXPECT_NEAR(0.2f, wire2.target_global_theta, 0.01);
   EXPECT_NEAR(2.0f, wire2.linear_velocity_limit, 0.01);
   EXPECT_NEAR(3.0f, wire2.angular_velocity_limit, 0.01);
   EXPECT_GE(wire2.acceleration_limit, 0.1f);
@@ -777,12 +789,85 @@ TEST_F(PadPolarTest, PositionCommandIsConvertedToVelocityOnceActive)
   EXPECT_FALSE(wire.stop_emergency);
   EXPECT_FALSE(wire.path_valid);
   EXPECT_EQ(FOUR_WHEEL_STEERING_TARGET_MODE, wire.control_mode);
-  // 経路追従が有効なので +y（π/2）へ向かう。基本指令なら +x（0）になる。yaw0（1.0 rad）を引く。
+  // 経路追従が有効なので +y（π/2）へ向かう。基本指令なら +x（0）になる。フィールド座標のまま送る。
   // 速度は kp(2.0)·0.2 = 0.4 m/s
   EXPECT_NEAR(0.4f, wire.mode_args.four_wheel_steering_a1.polar.target_global_velocity_r, 0.02);
   EXPECT_NEAR(
-    static_cast<float>(M_PI / 2.0) - 1.0f,
+    static_cast<float>(M_PI / 2.0),
     wire.mode_args.four_wheel_steering_a1.polar.target_global_velocity_theta, 0.02);
+}
+
+// トラッカーのパケットが途絶えると available_vision は立ったまま検出時刻だけが古くなる
+TEST_F(PadPolarTest, StopsWhenVisionIsStaleUnlessOdomSubstitutes)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx1(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50991));
+  rx1.non_blocking(true);
+  startPadPolar({rclcpp::Parameter("atlas_pad_polar.robot_ids", std::vector<int64_t>{1})});
+  const auto step = [&](uint8_t drive_state) {
+    publishFeedback(RobotFeedback::MACHINE_TYPE_4WS, true, drive_state);
+    (void)drainLast(rx1);
+    RobotCommands msg;
+    msg.robot_commands = {padPolarCommand()};
+    EXPECT_TRUE(send(msg).has_value());
+    spinUntil([] { return false; }, 30ms);
+    return decodeDatagram(drainLast(rx1));
+  };
+  const auto activate = [&] {
+    (void)step(0);
+    (void)step(1);
+    return step(2);
+  };
+  ASSERT_FALSE(activate().stop_emergency);
+
+  publishWorldModel(600ms);
+  EXPECT_TRUE(activate().stop_emergency);
+
+  // pose が観測と違うだけでは代用とみなさない（据え置き・予測では止まる）
+  publishWorldModel(600ms, 0.1);
+  EXPECT_TRUE(activate().stop_emergency);
+  publishWorldModel(600ms, 0.1, RobotInfo::POSE_SOURCE_HELD);
+  EXPECT_TRUE(activate().stop_emergency);
+
+  // odom で代用中は、world model の期限に任せる。機体へ送る観測は最後の Vision のまま
+  publishWorldModel(600ms, 0.1, RobotInfo::POSE_SOURCE_ODOM_FALLBACK);
+  const auto substituted = activate();
+  EXPECT_FALSE(substituted.stop_emergency);
+  EXPECT_NEAR(0.0f, substituted.vision_global_pos[0], 0.002);
+  EXPECT_NEAR(VISION_THETA + THETA_OFFSET, substituted.vision_global_theta, 0.001);
+
+  spinUntil([] { return false; }, 600ms);  // world model の配信ごと止まったら、代用中でも止める
+  EXPECT_TRUE(activate().stop_emergency);
+}
+
+// CM4 の遅延補償と組み合わせて決めたゲインが、補償のない Atlas の位置制御に入らない
+TEST_F(PadPolarTest, PositionControlGainsAreSeparateFromCm4)
+{
+  boost::asio::io_service io;
+  boost::asio::ip::udp::socket rx1(
+    io, boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 50991));
+  rx1.non_blocking(true);
+  startPadPolar(
+    {rclcpp::Parameter("atlas_pad_polar.robot_ids", std::vector<int64_t>{1}),
+     rclcpp::Parameter("position_control.kp", 12.0),
+     rclcpp::Parameter("position_control.deceleration", 6.5)});
+  RobotCommandV2 wire{};
+  for (const uint8_t drive_state : {0, 1, 2}) {
+    publishFeedback(RobotFeedback::MACHINE_TYPE_4WS, true, drive_state);
+    (void)drainLast(rx1);
+    auto cmd = padPolarCommand();
+    cmd.control_mode = RobotCommand::POSITION_TARGET_MODE;
+    cmd.position_target_mode.emplace_back();
+    cmd.position_target_mode.front().target_x = 0.2f;
+    RobotCommands msg;
+    msg.robot_commands = {cmd};
+    ASSERT_TRUE(send(msg).has_value());
+    spinUntil([] { return false; }, 30ms);
+    wire = decodeDatagram(drainLast(rx1));
+  }
+  // kp 2.0 × 0.2 m = 0.4 m/s
+  EXPECT_NEAR(0.4f, wire.mode_args.four_wheel_steering_a1.polar.target_global_velocity_r, 0.02);
 }
 
 TEST_F(PadPolarTest, Mode5A1CarriesSpecFieldsWithGuiDefaults)

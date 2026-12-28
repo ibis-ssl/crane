@@ -25,6 +25,7 @@ protected:
     wm = std::make_shared<WorldModelWrapper>(*node, false);
     session = std::make_shared<RobotTestSession>(wm, *node);
     pub = node->create_publisher<crane_msgs::msg::RobotCommands>("/robot_commands", 10);
+    target_pub = node->create_publisher<crane_msgs::msg::RobotCommand>("/robot_test/target", 1);
   }
 
   void spin()
@@ -46,12 +47,33 @@ protected:
     spin();
   }
 
+  void publishTarget(uint8_t robot_id)
+  {
+    crane_msgs::msg::RobotCommand target;
+    target.robot_id = robot_id;
+    target.target_theta = 1.0;
+    target.position_target_mode.emplace_back();
+    target.position_target_mode.front().target_x = 0.5;
+    target_pub->publish(target);
+    spin();
+  }
+
+  // セッションの指令が /robot_commands に流れて、自分に戻ってくる状況
+  void publishOwnCommands(const std::vector<crane_msgs::msg::RobotCommand> & commands)
+  {
+    crane_msgs::msg::RobotCommands msg;
+    msg.robot_commands = commands;
+    pub->publish(msg);
+    spin();
+  }
+
   auto calculate(uint8_t robot_id) { return session->calculatePositionCommand({{true, robot_id}}); }
 
   rclcpp::Node::SharedPtr node;
   WorldModelWrapper::SharedPtr wm;
   std::shared_ptr<RobotTestSession> session;
   rclcpp::Publisher<crane_msgs::msg::RobotCommands>::SharedPtr pub;
+  rclcpp::Publisher<crane_msgs::msg::RobotCommand>::SharedPtr target_pub;
 };
 
 // 目標を受け取る前は、その場で停止する（従来どおり）
@@ -87,6 +109,33 @@ TEST_F(RobotTestSessionTest, ResumesAfterExternalCommandStops)
   ASSERT_TRUE(calculate(8).second.empty());
   std::this_thread::sleep_for(std::chrono::milliseconds(700));
   EXPECT_EQ(calculate(8).second.size(), 1u);
+}
+
+// 目標を受信済みのまま機体が替わっても、自分の指令を外部の指令と間違えて黙らない
+TEST_F(RobotTestSessionTest, DoesNotYieldToOwnCommandAfterRobotChanges)
+{
+  publishTarget(8);
+  ASSERT_EQ(calculate(8).second.size(), 1u);
+  const auto own = calculate(3).second;  // 機体 8 が使えず、別の機体に割り当てられた
+  ASSERT_EQ(own.size(), 1u);
+  EXPECT_EQ(own[0].robot_id, 3);
+  // 停止（stopHere）ではなく、受信した目標へ向かう指令であること
+  ASSERT_FALSE(own[0].position_target_mode.empty());
+  ASSERT_FLOAT_EQ(own[0].position_target_mode.front().target_x, 0.5f);
+  publishOwnCommands(own);
+  EXPECT_EQ(calculate(3).second.size(), 1u);
+}
+
+// 目標を受け取る前の停止で 0 にした角速度の上限を、目標を受け取ったら戻す
+TEST_F(RobotTestSessionTest, RestoresOmegaLimitAfterHolding)
+{
+  const auto holding = calculate(8).second;
+  ASSERT_EQ(holding.size(), 1u);
+  EXPECT_FLOAT_EQ(holding[0].omega_limit, 0.0f);
+  publishTarget(8);
+  const auto moving = calculate(8).second;
+  ASSERT_EQ(moving.size(), 1u);
+  EXPECT_GT(moving[0].omega_limit, 0.0f);
 }
 }  // namespace crane
 

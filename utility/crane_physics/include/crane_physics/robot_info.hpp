@@ -127,12 +127,12 @@ struct RobotInfo
    * 反応時間と台形速度プロファイルを考慮した未来位置予測
    *
    * @param target_pos 目標位置（通常はボール位置）
-   * @param max_accel 最大加速度 [m/s^2]（デフォルト: 3.0）
-   * @param max_vel 最大速度 [m/s]（デフォルト: 2.0）
+   * @param profile 仮定する運動の上限（既定: motion_profiles::ENEMY_SHORT_MOVE）
    * @return 予測される未来位置
    */
   [[nodiscard]] auto predictFuturePosition(
-    const Point & target_pos, double max_accel = 3.0, double max_vel = 2.0) const -> Point
+    const Point & target_pos,
+    const RobotMotionProfile & profile = motion_profiles::ENEMY_SHORT_MOVE) const -> Point
   {
     constexpr double MAX_HORIZON = 2.0;                        // 最大予測時間 [s]
     constexpr double TIME_FOR_BOT_TO_REACT = 0.12;             // 反応時間 [s]
@@ -144,8 +144,7 @@ struct RobotInfo
     double reaction_time =
       TIME_FOR_BOT_TO_REACT * (1.0 - TIME_BEFORE_REACTION_USAGE_FACTOR * velocity_factor);
 
-    double travel_time =
-      getTravelTimeTrapezoidal(pose.pos, vel.linear, target_pos, max_accel, max_vel);
+    double travel_time = getTravelTime(pose.pos, vel.linear, target_pos, profile);
 
     // 実効予測時間 = 反応時間 + 移動時間（最大2.0s）
     double total_time = std::min(reaction_time + travel_time, MAX_HORIZON);
@@ -153,8 +152,7 @@ struct RobotInfo
     // 実際の移動時間（反応時間後に移動開始）
     double actual_move_time = total_time - reaction_time;
 
-    return getPredictedPositionTrapezoidal(
-      pose.pos, vel.linear, target_pos, actual_move_time, max_accel, max_vel);
+    return getPredictedPosition(pose.pos, vel.linear, target_pos, actual_move_time, profile);
   }
 };
 }  // namespace crane

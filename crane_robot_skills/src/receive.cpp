@@ -5,6 +5,7 @@
 // https://opensource.org/licenses/MIT.
 
 #include <algorithm>
+#include <crane_robot_skills/ball_approach_input.hpp>
 #include <crane_robot_skills/receive.hpp>
 #include <iomanip>
 #include <iostream>
@@ -66,6 +67,10 @@ namespace crane::skills
 {
 Status Receive::update()
 {
+  if (getParameter<std::string>("policy") == "approach") {
+    return updateWithApproach();
+  }
+
   // ボール方向が90度以上変わったら前フレームインターセプト位置をリセット
   // (Sumatra BallInterceptor参考: 大きな方向変化は新規インターセプト位置を採用)
   if (prev_interception_point_) {
@@ -94,8 +99,8 @@ Status Receive::update()
         ball_speed * getParameter<double>("software_bumper_start_time")) {
         command->setMaxVelocity(
           "ボールから逃げ切らないようにするため、速度の0.5倍に制限", ball_speed * 0.5);
-        // ボール速度方向に速度の0.5倍だけオフセット（1m/sで近づいていたら0.5m）
-        offset += world_model()->ball().vel.normalized() * (world_model()->ball().vel.norm() * 0.5);
+        // ボールが 0.5 秒で進むぶんだけ、進行方向へオフセットする
+        offset += world_model()->ball().getPredictedPosition(0.5) - world_model()->ball().pos;
       }
     }
     if (getParameter<bool>("enable_active_receive")) {
@@ -140,7 +145,7 @@ Status Receive::update()
       return getIntermediateAngle(getAngle(to_ball), getAngle(to_target));
     }();
     command->dribble(0.0)
-      .kickStraight(getParameter<double>("redirect_kick_power"))
+      .setKickStraightTargetSpeed(getParameter<double>("redirect_kick_speed"))
       .setTargetTheta(target_angle);
 
     // Redirect preview (incoming and outgoing directions)
@@ -163,18 +168,66 @@ Status Receive::update()
     command->lookAtBall().kickStraight(0.);
     // ソフトバンパーと同条件（有効かつボール接近）でドリブラー(既定0.3)を回しトラップ性を高める。
     // software_bumper を切る側（Attacker/ball_placement）は条件不成立で挙動不変。
-    // 発火時のみ withDribble し、共有command の継承 dribble を else 側で上書きしない。
+    // 発火時のみ withDribble し、親がこの周期に設定した dribble を else 側で上書きしない。
+    // 止めたボールは遅いので、触れている間は距離だけで判定して回し続ける。
+    constexpr double TRAPPED_BALL_DISTANCE = 0.15;
     const double ball_speed = world_model()->ball().vel.norm();
     if (
       getParameter<bool>("enable_software_bumper") &&
       robot()->getDistance(world_model()->ball().pos) <
-        ball_speed * getParameter<double>("software_bumper_start_time")) {
+        std::max(
+          ball_speed * getParameter<double>("software_bumper_start_time"), TRAPPED_BALL_DISTANCE)) {
       command->withDribble(getParameter<double>("dribble_power"));
       command->addPlanningFactor("Receive", "dribbler ON (ボール接近・トラップ)");
     }
   }
   command->setDribblerTargetPosition(interception_point).disableBallAvoidance();
 
+  return Status::RUNNING;
+}
+
+Status Receive::updateWithApproach()
+{
+  const auto & ball = world_model()->ball();
+  auto input = makeBallApproachInput(world_model(), *robot());
+  input.previous_contact = prev_contact_;
+  const bool redirect = getParameter<bool>("enable_redirect");
+  if (redirect) {
+    input.redirect_target = getParameter<Point>("redirect_target");
+    input.redirect_speed = getParameter<double>("redirect_kick_speed");
+  }
+
+  const auto plan = planBallTrap(input, makeBallApproachConfig(*world_model()));
+  if (!plan) {
+    prev_contact_ = std::nullopt;
+    command->stopHere().lookAtBall().kickStraight(0.0).withDribble(0.0);
+    command->addPlanningFactor("Receive::approach", "NO_CONTACT_POINT");
+    return Status::RUNNING;
+  }
+  prev_contact_ = plan->contact;
+
+  command->setTargetTheta(plan->target_theta)
+    .setTargetPosition(plan->target)
+    .setTerminalVelocity(plan->terminal_speed);
+  if (!plan->needs_ball_avoidance) {
+    command->disableBallAvoidance();
+  }
+  if (redirect) {
+    command->dribble(0.0).setKickStraightTargetSpeed(input.redirect_speed);
+  } else {
+    // 触れる少し前から、止めた後も回し続ける
+    constexpr double DRIBBLE_DISTANCE = 0.3;
+    const bool near_ball = robot()->getDistance(ball.pos) < DRIBBLE_DISTANCE;
+    command->kickStraight(0.0).withDribble(near_ball ? getParameter<double>("dribble_power") : 0.0);
+  }
+
+  command->addPlanningFactor("Receive::approach", plan->reachable ? "REACHABLE" : "LATE");
+  if (getParameter<bool>("viz_candidates")) {
+    std::ostringstream label;
+    label << std::fixed << std::setprecision(2) << plan->slack() << "s";
+    visualizer->doubleCircle(plan->contact, 0.06, 0.09, "#ffffff", "#222", 8);
+    visualizer->drawCenteredLabel(plan->contact + Vector2(0.0, -0.18), label.str(), "white", 60);
+  }
   return Status::RUNNING;
 }
 

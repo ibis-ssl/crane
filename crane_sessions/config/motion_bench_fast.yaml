@@ -80,3 +80,165 @@ scenarios:
         pass_through: true
       - position: [0.005, -0.385]
         pass_through: true
+
+  # 8の字の高解像度版（16 点）。bench_figure8 と同じ外形（x -0.156〜0.656、y ±0.385、交点 (0.25, 0)）を、
+  # 交点で接する 2 つの楕円（中心 (0.453, 0) と (0.047, 0)、半径 x 0.203・y 0.385）で表し、各楕円を 45° ごとに 8 点取った。
+  # 点の間隔は 0.18〜0.28 m で、到着半径 0.15 m より大きい。速度・終端速度などの条件は bench_figure8 と同じ。
+  bench_figure8_hd:
+    description: "8の字連続走行（通過、16 点の高解像度版）"
+    loop: true
+    avoidance: *no_avoid
+    defaults:
+      max_velocity: 1.5
+      max_acceleration: 4.0
+      sleep_sec: 0.0
+      terminal_velocity: 0.6
+      position_tolerance: 0.02
+      arrival_radius: 0.15
+    waypoints:
+      - position: [0.250, 0.000]
+        pass_through: true
+      - position: [0.309, 0.272]
+        pass_through: true
+      - position: [0.453, 0.385]
+        pass_through: true
+      - position: [0.597, 0.272]
+        pass_through: true
+      - position: [0.656, 0.000]
+        pass_through: true
+      - position: [0.597, -0.272]
+        pass_through: true
+      - position: [0.453, -0.385]
+        pass_through: true
+      - position: [0.309, -0.272]
+        pass_through: true
+      - position: [0.250, 0.000]
+        pass_through: true
+      - position: [0.191, 0.272]
+        pass_through: true
+      - position: [0.047, 0.385]
+        pass_through: true
+      - position: [-0.097, 0.272]
+        pass_through: true
+      - position: [-0.156, 0.000]
+        pass_through: true
+      - position: [-0.097, -0.272]
+        pass_through: true
+      - position: [0.047, -0.385]
+        pass_through: true
+      - position: [0.191, -0.272]
+        pass_through: true
+
+  # bench_figure8_hd に、機体性能で通過速度を決める設定を足した版。終端速度は目標にせず（auto_pass_speed）、
+  # 後続の経由点 6 個を先読みとして経路に添える。途中の経由点の通過速度は、planner の経路の窓の端の計算と
+  # CM4 の経路追従（横加速度・減速度による角の速度上限）が決める。CM4 が内側を切って到着半径に入らなくても
+  # 進めるよう、通過判定（passed_radius）も使う。
+  bench_figure8_hd_auto:
+    description: "8の字連続走行（16 点、通過速度を機体性能で決める）"
+    loop: true
+    avoidance: *no_avoid
+    defaults:
+      max_velocity: 1.5
+      max_acceleration: 4.0
+      sleep_sec: 0.0
+      terminal_velocity: 0.6
+      position_tolerance: 0.02
+      arrival_radius: 0.15
+      passed_radius: 0.3
+      lookahead_waypoints: 6
+      auto_pass_speed: true
+    waypoints:
+      - position: [0.250, 0.000]
+        pass_through: true
+      - position: [0.309, 0.272]
+        pass_through: true
+      - position: [0.453, 0.385]
+        pass_through: true
+      - position: [0.597, 0.272]
+        pass_through: true
+      - position: [0.656, 0.000]
+        pass_through: true
+      - position: [0.597, -0.272]
+        pass_through: true
+      - position: [0.453, -0.385]
+        pass_through: true
+      - position: [0.309, -0.272]
+        pass_through: true
+      - position: [0.250, 0.000]
+        pass_through: true
+      - position: [0.191, 0.272]
+        pass_through: true
+      - position: [0.047, 0.385]
+        pass_through: true
+      - position: [-0.097, 0.272]
+        pass_through: true
+      - position: [-0.156, 0.000]
+        pass_through: true
+      - position: [-0.097, -0.272]
+        pass_through: true
+      - position: [0.047, -0.385]
+        pass_through: true
+      - position: [0.191, -0.272]
+        pass_through: true
+
+  # 8の字以外の形でも比べるための周回。曲がる角が 18〜131° の通過点 6 つと、停止点 1 つ（左上）を回る。
+  # 停止点は終点の速度（0）を目標にできているかを見るため。y=0 では止まらない。
+  bench_mixed:
+    description: "角の大きさが混ざった周回（通過点は終端速度 0.6 固定）"
+    loop: true
+    avoidance: *no_avoid
+    defaults:
+      max_velocity: 1.5
+      max_acceleration: 4.0
+      sleep_sec: 0.0
+      terminal_velocity: 0.6
+      position_tolerance: 0.02
+      arrival_radius: 0.15
+    waypoints:
+      - position: [-0.100, 0.550]
+        dwell_sec: 0.5
+        terminal_velocity: 0.0
+      - position: [0.600, 0.550]
+        pass_through: true
+      - position: [0.850, 0.200]
+        pass_through: true
+      - position: [0.500, -0.150]
+        pass_through: true
+      - position: [0.800, -0.550]
+        pass_through: true
+      - position: [0.100, -0.500]
+        pass_through: true
+      - position: [-0.100, 0.100]
+        pass_through: true
+
+  # bench_mixed の、通過速度を機体性能で決める版（auto_pass_speed）
+  bench_mixed_auto:
+    description: "角の大きさが混ざった周回（通過速度を機体性能で決める）"
+    loop: true
+    avoidance: *no_avoid
+    defaults:
+      max_velocity: 1.5
+      max_acceleration: 4.0
+      sleep_sec: 0.0
+      terminal_velocity: 0.6
+      position_tolerance: 0.02
+      arrival_radius: 0.15
+      passed_radius: 0.3
+      lookahead_waypoints: 6
+      auto_pass_speed: true
+    waypoints:
+      - position: [-0.100, 0.550]
+        dwell_sec: 0.5
+        terminal_velocity: 0.0
+      - position: [0.600, 0.550]
+        pass_through: true
+      - position: [0.850, 0.200]
+        pass_through: true
+      - position: [0.500, -0.150]
+        pass_through: true
+      - position: [0.800, -0.550]
+        pass_through: true
+      - position: [0.100, -0.500]
+        pass_through: true
+      - position: [-0.100, 0.100]
+        pass_through: true

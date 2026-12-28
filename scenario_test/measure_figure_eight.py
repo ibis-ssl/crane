@@ -130,8 +130,9 @@ def lobe_metrics(
     xt = dist_to_polyline(xy, verts)
     speed = np.hypot(v[:, 0], v[:, 1])
 
-    # 原点でない全頂点のうち、経路が実際に 0.4 m 以内を通った頂点だけを使う。
-    non_origin = np.array([p for k, p in enumerate(verts) if k not in (0, 4)])
+    # 原点（交点 = 頂点 0 と同じ位置）でない全頂点のうち、経路が実際に 0.4 m 以内を通った頂点だけを使う。
+    # 8 点の 8の字では頂点 0 と 4、16 点の高解像度版では頂点 0 と 8 が交点。
+    non_origin = np.array([p for p in verts if np.hypot(*(p - verts[0])) > 1e-6])
     miss = []
     for c in non_origin:
         d = np.hypot(*(xy - c).T)

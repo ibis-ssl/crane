@@ -23,12 +23,14 @@ public:
     setParameter("dribble_power", 0.3);
     setParameter("enable_software_bumper", true);
     setParameter("software_bumper_start_time", 0.5);
-    // min_slack, max_slack, closest
-    setParameter("policy", std::string("closest"));
+    // min_slack, max_slack, closest, approach
+    // approach は ball_approach.hpp で触れる点・向き・終端速度をまとめて決める。
+    // enable_software_bumper と enable_active_receive は使わない
+    setParameter("policy", std::string("approach"));
     setParameter("enable_active_receive", true);
     setParameter("enable_redirect", false);
     setParameter("redirect_target", Point(0, 0));
-    setParameter("redirect_kick_power", 0.3);
+    setParameter("redirect_kick_speed", 3.9);  // 蹴り返す初速 [m/s]
 
     // Visualization toggles
     setParameter("viz_ball_traj", true);
@@ -47,6 +49,12 @@ public:
   Point getInterceptionPointWithEnemyAvoidance() const;
 
 private:
+  /// policy = approach のときの処理。ほかの policy とは目標の決め方を共有しない
+  Status updateWithApproach();
+
+  /// policy = approach で、前の周期に選んだ触れる点
+  std::optional<Point> prev_contact_;
+
   // 前フレームのインターセプト位置（ジッター抑制用、Sumatra BallInterceptor参考）
   mutable std::optional<Point> prev_interception_point_;
 };

@@ -1,6 +1,6 @@
 # ネットワークと実機通信
 
-パケット形式、宛先とポート、停止判定、cm4-sim の構成は [ibis-ssl/specs](https://github.com/ibis-ssl/specs)（リポジトリ直下の `specs/` サブモジュール）が正本です。このページには Crane 側の設定・手順・制約だけを置きます。
+パケット形式、宛先とポート、停止判定、cm4-sim の構成は [ibis-ssl/specs](https://github.com/ibis-ssl/specs)（リポジトリ直下の `specs/` サブモジュール）を基準にします。このページには Crane 側の設定・手順・制約だけを置きます。
 
 - [宛先とポート](https://github.com/ibis-ssl/specs/blob/main/common/system_overview.md#機体番号とネットワーク) / [制御パケット](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md) / [位置制御設定パケット](https://github.com/ibis-ssl/specs/blob/main/common/config_packet.md) / [フィードバックパケット](https://github.com/ibis-ssl/specs/blob/main/common/feedback_packet.md)
 - [停止判定](https://github.com/ibis-ssl/specs/blob/main/common/safety_stop.md) / [シミュレーション（cm4-sim）](https://github.com/ibis-ssl/specs/blob/main/pc/simulation.md) / [crane との連携](https://github.com/ibis-ssl/specs/blob/main/pc/crane_integration.md)
@@ -18,7 +18,7 @@ sudo ./scripts/setup-multicast.sh
 
 [setup-multicast.sh](https://github.com/ibis-ssl/crane/blob/develop/scripts/setup-multicast.sh) は、ループバックのマルチキャスト有効化・経路設定と、物理インターフェースへのSSLマルチキャスト送出の遮断を行います。送信元をインターフェースに束縛するツールがあるため、経路設定だけでは不十分です。
 
-Docker開発・シナリオ・対戦テストの起動スクリプトは隔離を適用し、失敗時は起動を中断します。Composeを直接起動するときも、この前提を満たしてください。
+Docker開発・シナリオ・対戦テストの起動スクリプトは、隔離が設定済みかを root 権限なしで確かめ（`./scripts/setup-multicast.sh --check`）、未設定のときだけ `sudo` で適用します。適用に失敗したら起動を中断します。Composeを直接起動するときも、この前提を満たしてください。
 
 再起動やファイアウォール設定変更後は再確認します。Game Controllerの起動直後だけの `operation not permitted` は遮断による場合がありますが、`Sending UDP datagram failed` や `messageGen unresponsive` が連続する場合は経路・隔離状態を確認して再適用します。シミュレーション中に遮断ルールだけを外さないでください。
 
@@ -67,15 +67,45 @@ Crane の既定は実績のある ER-Force です。Duck を使う場合だけ `
 
 ポートを変える場合は Compose の `TRACKER_PORT` と Crane の `tracker_port` に同じ値を指定します。Crane の受信は `/world_model` の `tracker_udp_received` と `tracker_parsed` の更新、配信元は Crane の起動ログで確認できます。
 
+### 録画の置き場所
+
+rosbag・SSL ログ・Duck ログは、`~/ibis_logs/` に日付と種類で分けて置きます。保存先は環境変数 `IBIS_LOG_DIR` で変えられます。日付はすべて日本時間です。
+
+| 場所 | 内容 | ファイル名の時刻 |
+|---|---|---|
+| `<日付>/rosbag/` | crane の rosbag（`record:=true`） | 日本時間 |
+| `<日付>/ssl/` | 公式ログ `.log.gz` と `.feedback` | UTC |
+| `<日付>/duck/` | Duck の録画と標準出力 | UTC |
+| `unsorted/` | `docker compose` を直接使ったときの出力 | UTC |
+
+SSL ログと Duck ログの日付は、`docker-dev.sh` でコンテナを作った日です。日をまたいで動かし続けた分も、同じフォルダに入ります。
+
+以前の場所に残っているファイルは、`scripts/organize_logs.py` で移せます。引数のディレクトリ直下にある録画が対象です。既定は移動先の表示だけで、`--apply` で移動します。削除と上書きはしません。
+
+```sh
+python3 scripts/organize_logs.py ~/workspace/ibis_ws ~/workspace/ibis_ws/src/crane ~/workspace/ibis_ws/src/crane/duck-logs
+```
+
+### Duck のログ
+
+Duck を起動すると、`~/ibis_logs/<日本時間の日付>/duck/` に次が残ります。
+
+| ファイル | 内容 |
+|---|---|
+| `match-<UTC>-<id>.mcap` | Duck の試合録画。受信した Vision 原文と追跡結果。起動ごとに1つ（`RuntimeHost__MatchRecording__DirectoryPath`） |
+| `YYYY-MM-DD_HH-MM-SS.duck.log` | コンテナの標準出力。名前はコンテナの起動時刻（UTC）で、公式ログと同じ書式。`docker-dev.sh` の `up`/`down`/`stop` などの前に保存する |
+
+Duck の追跡結果は、`source_name=duck-crane` として公式ログ `.log.gz` にも入ります（ER-Force と同じ 11010）。MCAP は容量が大きくなるので、不要になったら削除してください。`docker compose` を直接使う場合は、先に `mkdir -p ~/ibis_logs/unsorted/{ssl,duck}` を実行します。
+
 ### MCAP 録画
 
 どの構成でも、Crane の起動時に `record:=true`（既定）または `record:=false` で切り替えます。
 
 ```bash
-ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph record:=false
+ros2 launch crane_bringup crane.launch.xml sim:=true record:=false
 ```
 
-録画すると、起動したディレクトリの `rosbag2_…/` に `/world_model` などを含む `*.mcap.zstd` ができます。
+録画すると、起動したディレクトリの `rosbag2_…/` に `/world_model` などを含む `*.mcap` ができます。メッセージは 1 件ずつ zstd で圧縮されています。
 Compose の `ssl-log-recorder` は別の SSL ログです。`--minimal` では SSL ログを起動せず、MCAP の設定は変わりません。
 
 ### 実機のネットワーク
@@ -87,23 +117,22 @@ Vision は 10006、Crane の受信先はシミュレーションと同じ `224.5
 
 ## ロボット側の位置制御
 
-位置制御ループはシステム全体で 1 つだけで、ロボットの CM4（シミュレーションでは `cm4-sim`）が閉じます。Crane 側に位置制御ループを作らないでください。Crane は位置指令を送るだけなので、無線区間は制御ループの外側に出ます。制御則と既定値は [CM4 の位置制御](https://github.com/ibis-ssl/Orion_CM4/blob/main/doc/position_control.md) を参照してください。
+Orionの位置制御ループはシステム全体で 1 つだけで、ロボットの CM4（シミュレーションでは `cm4-sim`）が閉じます。Crane 側に位置制御ループを作らないでください。Crane は位置指令を送るだけなので、無線区間は制御ループの外側に出ます。制御則と既定値は [位置制御設定](https://github.com/ibis-ssl/specs/blob/main/common/config_packet.md) を参照してください。
 
 | プランナー | ROS 制御モード | ワイヤ制御モード | CM4 / `cm4-sim` の動作 |
 |---|---|---|---|
 | `visibility_graph` | `POSITION_TARGET_MODE` (1) | mode 4 | 位置制御ループを回す |
-| `rvo2` | `POLAR_VELOCITY_TARGET_MODE` (3) | mode 3 | 位置制御せずそのまま転送 |
 
 ### 起動
 
 ```bash
 # シミュレーション（sim-erforce プロファイルで erforce-sim と cm4-sim が起動する）
 ./scripts/docker-dev.sh
-ros2 launch crane_bringup crane.launch.xml sim:=true planner:=visibility_graph
+ros2 launch crane_bringup crane.launch.xml sim:=true
 
 # 実機
 ./scripts/docker-dev.sh real
-ros2 launch crane_bringup crane.launch.xml sim:=false planner:=visibility_graph
+ros2 launch crane_bringup crane.launch.xml sim:=false
 ```
 
 `cm4-sim` が使う unicast のフィードバックポートは、観測のためでも別プロセスで bind しないでください。配送が片方に偏り、位置制御が効かなくなります。観測は再配信先の multicast で行います（理由は [シミュレーションの注意点](https://github.com/ibis-ssl/specs/blob/main/pc/simulation.md#ポート)）。
@@ -112,7 +141,7 @@ ros2 launch crane_bringup crane.launch.xml sim:=false planner:=visibility_graph
 
 [ibis_sender_node](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/src/ibis_sender_node.cpp) は 1 秒ごとにパラメータを読み直し、[位置制御設定パケット](https://github.com/ibis-ssl/specs/blob/main/common/config_packet.md)を送ります。受理範囲を外れた値はデータグラムごと捨てられるので、範囲は specs で確認してください。
 
-- `position_control.kp` / `ki` / `kd`: PID ゲイン（`ki` / `kd` の既定は `0.0` で P 制御）。移動中は速度上限に張り付いて積分が止まるので、`ki` は到達後の定常偏差を消すためのもの。追従を速くしたいときは `kp` を上げる。launch の既定は `kp` 12・`deceleration` 6.5 m/s²（launch 引数 `position_control_kp`・`position_control_deceleration`）。8番機の実機で、CM4 の遅延補償（`--latency-comp-ms 100`）と組み合わせて確認した値（[結果](logs/2026-12-20_orion8-latency-compensation-result.md)）で、遅延補償のない CM4 や Atlas では行き過ぎるので下げる。`deceleration` は Main の減速上限（`robot_acceleration.deceleration_high`）とは別の launch 引数
+- `position_control.kp` / `ki` / `kd`: PID ゲイン（`ki` / `kd` の既定は `0.0` で P 制御）。移動中は速度上限に張り付いて積分が止まるので、`ki` は到達後の定常偏差を消すためのもの。追従を速くしたいときは `kp` を上げる。launch の既定は `kp` 12・`deceleration` 6.5 m/s²（launch 引数 `position_control_kp`・`position_control_deceleration`）。8番機の実機で、CM4 の遅延補償（`--latency-comp-ms 100`）と組み合わせて確認した値（[結果](logs/2026-12-20_orion8-latency-compensation-result.md)）で、遅延補償のない CM4 では行き過ぎるので下げる（Atlas は `atlas_position_control.*` を使う）。`deceleration` は Main の減速上限（`robot_acceleration.deceleration_high`）とは別の launch 引数
 - `position_control.deceleration`: 最大減速度 [m/s²]
 - `position_control.tolerance`: 目標到達の許容誤差 [m]
 - `position_control.config_port`: 宛先ポート
@@ -124,7 +153,7 @@ ros2 param set /ibis_sender position_control.kp 2.5
 ros2 param get /ibis_sender position_control.kp
 ```
 
-設定パケットの形式は crane と CM4 で完全一致を要求されます。形式を変えたときは、Orion_CM4 側でイメージを発行したあと、`docker/dev/docker-compose.yaml`、`docker/scenario/docker-compose.yaml`（`.local.yaml` を含む）、`docker/match-vs-tigers/docker-compose.yaml` の `CM4_SIM_TAG` 既定値を更新します。更新しないと `cm4-sim` がゲイン設定を全数拒否します（[Docker イメージ](https://github.com/ibis-ssl/specs/blob/main/pc/simulation.md#dockerイメージ)）。
+設定パケットの形式は crane と CM4 で完全一致を要求されます。形式を変えたときは、[シミュレーション契約](https://github.com/ibis-ssl/specs/blob/main/pc/simulation.md)に対応したイメージの公開後、`docker/dev/docker-compose.yaml`、`docker/scenario/docker-compose.yaml`（`.local.yaml` を含む）、`docker/match/docker-compose.yaml` の `CM4_SIM_TAG` 既定値を更新します。更新しないと `cm4-sim` がゲイン設定を全数拒否します（[Docker イメージ](https://github.com/ibis-ssl/specs/blob/main/pc/simulation.md#dockerイメージ)）。
 
 ### 送った値の記録
 
@@ -148,7 +177,7 @@ ros2 bag play --rate 10 <bag>
 
 ### 位置制御設定の版
 
-設定パケットは既定で version 2（28 バイト）を送ります。`position_control.config_version` を 3 にすると、`lateral_acceleration`・`path_deceleration`・`lookahead_distance` を足した 40 バイトを送ります。**全機の CM4 と `cm4-sim` が version 3 に対応してから切り替えてください。** 非対応の CM4 は version 3 を丸ごと拒否し、kp などの更新も反映されなくなります。`cm4-sim` は `CM4_SIM_TAG`（`docker/dev`・`docker/scenario`・`docker/match-vs-tigers` の compose）を version 3 対応のイメージへ更新してから切り替えます。追加項目が範囲外のときは送信せず、ログにエラーを出し、組み立てた設定を `sent=false` で記録します。`path_deceleration` は crane の計画減速度（launch の `planning_deceleration`）と同じ値を送り、`deceleration` とは別に管理します（[加減速の値の管理](https://github.com/ibis-ssl/specs/blob/main/common/motion_control.md#加減速の値の管理実装待ち)、[version 3](https://github.com/ibis-ssl/specs/blob/main/common/motion_control_packets.md#位置制御設定version-3)。実装待ちの仕様）。
+設定パケットは、launch の既定（`position_control_config_version:=3`）で version 3（40 バイト）を送ります。version 2（28 バイト）に `lateral_acceleration`・`path_deceleration`・`lookahead_distance` を足したものです。version 2 では CM4 の `path_deceleration` が 1.2 のままになり、crane の計画減速度と食い違います。**全機の CM4 と `cm4-sim` を version 3 対応版にしてから走らせてください。** 非対応の CM4 は version 3 を丸ごと拒否し、kp などの更新も反映されなくなります。`cm4-sim` は `CM4_SIM_TAG`（`docker/dev`・`docker/scenario`・`docker/match` の compose）を version 3 対応のイメージへ更新します。追加項目が範囲外のときは送信せず、ログにエラーを出し、組み立てた設定を `sent=false` で記録します。`path_deceleration` は crane の計画減速度（launch の `planning_deceleration`）と同じ値を送り、`deceleration` とは別に管理します（[加減速の値の管理](https://github.com/ibis-ssl/specs/blob/main/common/motion_control.md#加減速の値の管理実装待ち)、[version 3](https://github.com/ibis-ssl/specs/blob/main/common/motion_control_packets.md#位置制御設定version-3)。実装待ちの仕様）。
 
 `/position_control_config` は version 3 の追加項目（`lateral_acceleration`・`path_deceleration`・`lookahead_distance`）を足したため、型の形が変わっています。この変更より前に記録した bag のこのトピックは、新しいビルドでは読み出せません。旧 bag のゲイン履歴は、記録時のブランチのビルドで読んでください。
 
@@ -160,7 +189,7 @@ Atlas は通常の AI 走行（mode 4、AI 駆動許可）に未対応で、Main
 
 - `ibis_sender_node` のパラメータ `atlas_pad_polar.robot_ids`（機体番号の配列、既定は空）に、対象の機体を指定します。起動時にだけ読むので、稼働中の変更はできません。`crane.launch.xml` の引数 `atlas_pad_polar_robot_ids:="[0]"` で渡せます（既定 `[-1]` は対象なし）。位置指令の経路頂点を追従に使うかは、引数 `atlas_use_path`（既定 true）で切り替えます。
 - 対象でも、`/robot_feedback` で 4WS と判別できるまでは通常の送信経路のままです。Orion や機種不明の機体は、対象に指定しても通常経路です。
-- 送るモードは `atlas_pad_polar.mode`（5 が既定、3 も選べる）で決めます。Mode 5 A1 の次の値もパラメータで変えられます。既定は Orion_CM4 の参照 GUI と同じです。範囲外の値は仕様の範囲に丸めます。
+- 送るモードは `atlas_pad_polar.mode`（5 が既定、3 も選べる）で決めます。Mode 5 A1 の次の値もパラメータで変えられます。形式は[Atlasの極座標指令](https://github.com/ibis-ssl/specs/blob/main/common/control_modes.md)に従います。範囲外の値は仕様の範囲に丸めます。
 
   | パラメータ | 既定 | 意味 |
   |---|---|---|
@@ -169,12 +198,12 @@ Atlas は通常の AI 走行（mode 4、AI 駆動許可）に未対応で、Main
   | `atlas_pad_polar.reversal_speed_mm_s` | 150 | 駆動反転を許す速度の上限（0〜500 mm/s） |
   | `atlas_pad_polar.lookahead_ms` | 20 | 並進方向の先読み（0〜80 ms） |
 
-- プランナーは `rvo2`（速度指令）か `visibility_graph`（位置指令）を使えます。Atlas には CM4 の位置制御が無いので、`visibility_graph` の位置指令（mode 4）は sender が CM4 の [位置制御](https://github.com/ibis-ssl/Orion_CM4/blob/main/doc/position_control.md)と同じ式で極座標速度に変換します。実装は [atlas_position_control.hpp](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/include/crane_sender/atlas_position_control.hpp) です。ゲインは `position_control.*`（kp・deceleration・tolerance・lateral_acceleration・path_deceleration・lookahead_distance）を共用します。経路頂点が有効なら、[経路追従の候補](https://github.com/ibis-ssl/specs/blob/main/proposals/motion_control_packets.md#経路追従の候補)（検討中の手順）で目標点と速度上限を決めます。`atlas_pad_polar.use_path` を `false` にすると基本指令（サブゴールと終端速度）だけを使います（既定は `true`）。経路ビット（bit 6）は PAD_POLAR では送りません。入力が非有限などで変換できないときは、停止付きの指令になります。
+- Atlas には CM4 の位置制御が無いので、局所経路計画の位置指令（mode 4）は sender が CM4 の [位置制御](https://github.com/ibis-ssl/specs/blob/main/common/config_packet.md)と同じ式で極座標速度に変換します。実装は [atlas_position_control.hpp](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/include/crane_sender/atlas_position_control.hpp) です。ゲインの kp・deceleration は `atlas_position_control.*`（既定 2.0・3.0。launch 引数 `atlas_position_control_kp`・`atlas_position_control_deceleration`）で、CM4 の遅延補償を通らないため `position_control.*` とは別です。tolerance・lateral_acceleration・path_deceleration・lookahead_distance は `position_control.*` を共用します。経路頂点が有効なら、[経路追従](https://github.com/ibis-ssl/specs/blob/main/common/motion_control_packets.md#経路追従)で目標点と速度上限を決めます。`atlas_pad_polar.use_path` を `false` にすると基本指令（サブゴールと終端速度）だけを使います（既定は `true`）。経路ビット（bit 6）は PAD_POLAR では送りません。入力が非有限などで変換できないとき、Vision が無効なとき、最後の検出から 500 ms を超えたとき（odom 代用中を除く）は、停止付きの指令になります。
 - 機体側の条件は次のとおりです。条件は crane から確認できず、満たさなければ走りません。
   - SW7 を 0〜2 にし、全輪を浮かせて固定する。
   - 操舵初期校正を済ませる。crane は校正指令（STEER_INIT）を送りません。校正が済むと、駆動状態通知の操舵範囲が全軸で有効になります。
     crane の起動し直しなどで指令が途切れると Main は待機に戻り、操舵範囲が無効になります（2026-12-20 に実機で確認）。そのたびに、再校正が必要です。
-  - 非常停止を押せる状態にする。手順の正本は [4WS_MainFW の atlas_bringup.md](https://github.com/ibis-ssl/4WS_MainFW/blob/main/doc/atlas_bringup.md#j13で極座標手動操作)。
+  - 非常停止を押せる状態にする。[機種ごとの指令経路](https://github.com/ibis-ssl/specs/blob/main/pc/crane_integration.md#機種ごとの指令経路)から停止条件と試験手順を確認する。
 
 ### 送る内容
 
@@ -185,10 +214,10 @@ Mode 5 A1 では、操舵の方式を 1（SBC が基準角を計算）にし、�
 準備から走行までの流れは、駆動状態通知（`/robot_feedback` の `drive_state`）で進めます。
 
 1. 停止付き（`STOP_EMERGENCY`）の準備指令を送る。
-2. 状態が 1（手動操作の準備完了）になったら、非停止・速度 0 に切り替え、そのときの機体向き（Vision の姿勢）を床座標の基準 `yaw0` として記録する。
-3. 状態が 2（操作中）になったら、速度と目標方位を `yaw0` 基準に変換して送る。
+2. 状態が 1（手動操作の準備完了）になったら、非停止・速度 0 に切り替え、そのときの機体の方位を維持します。
+3. 状態が 2（操作中）になったら、並進方向と目標方位をフィールド座標のまま送ります。
 
-Atlas の手動操作は、駆動許可時の機体前方を +X とする床座標で動き、Vision の補正を反映しません。crane の指令はフィールド座標なので、方向と方位から `yaw0` を引いて渡します。ジャイロのドリフトは補正されません。
+対象機では[FIELD_YAW](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md#atlasの極座標手動操作)に対応したMainとRadxaを使用してください。方位はMainでVisionとジャイロから推定されます。駆動開始時の方位を送信側で引く必要はありません。
 
 停止要求、位置指令、非有限値、駆動状態の変化、指令の途絶（0.15 秒）、有効化の遅れ（0.5 秒）のいずれでも、停止付きの準備からやり直します。速度・加速度・角速度の上限は、仕様の受理範囲（0.01〜5 m/s、0.1〜20 m/s²、0.1〜10 rad/s）に収めます。**範囲外（0 を含む）の値は指令ごと拒否され、操作中に進みません。**
 
@@ -198,7 +227,7 @@ Atlas の手動操作は、駆動許可時の機体前方を +X とする床座�
 
 ### 通信品質
 
-Main は、有効な指令の更新が 100 ms 途絶えると停止を要求します。無線の遅延が数百 ms ばらつくと、準備完了が保持されず、操作中に入りません（Wi‑Fi の省電力などが原因になります）。試験前に機体への ping の平均と最大を確認してください。50 Hz で送ったとき、平均数 ms の環境では準備から操作中まで進みました。0番機では、Mode 3 と Mode 5 A1 のどちらも、全輪を浮かせて 0.1 m/s・3 秒の前進が動きました（ステア反転を伴う動きは未確認）。無線では、マルチキャストの負荷と AP の DTIM が遅延の原因になります。対策は Orion_CM4 の `docs` の無線の項を参照してください。
+Main は、有効な指令の更新が 100 ms 途絶えると停止を要求します。無線の遅延が数百 ms ばらつくと、準備完了が保持されず、操作中に入りません（Wi‑Fi の省電力などが原因になります）。試験前に機体への ping の平均と最大を確認してください。50 Hz で送ったとき、平均数 ms の環境では準備から操作中まで進みました。0番機では、Mode 3 と Mode 5 A1 のどちらも、全輪を浮かせて 0.1 m/s・3 秒の前進が動きました（ステア反転を伴う動きは未確認）。無線では、マルチキャストの負荷と AP の DTIM が遅延の原因になります。[停止条件](https://github.com/ibis-ssl/specs/blob/main/common/safety_stop.md#atlasの極座標手動操作)を確認してください。
 
 ### 記録
 
@@ -206,21 +235,22 @@ Main は、有効な指令の更新が 100 ms 途絶えると停止を要求し�
 
 ## 動かないとき
 
-[診断](diagnostics.md)を確認し、Craneの指令生成、UDP送信、CM4の受信・UART中継、G474の解釈、フィードバックの順に切り分けます。届いているのに動作が違う場合は、モード・座標・単位・パケット互換性を確認します。
+[診断](diagnostics.md)を確認し、Craneの指令生成、UDP送信、SBCの受信・Mainへの中継（OrionはUART、AtlasはSPI2）、G474の解釈、フィードバックの順に切り分けます。届いているのに動作が違う場合は、モード・座標・単位・パケット互換性を確認します。
 
 位置制御が効かないときは次も確認します。
 
 1. シミュレーションでは `docker ps` で `cm4-sim` が `Up` か。
-2. `planner:=visibility_graph` を指定しているか（`rvo2` は mode 3 を出す）。
+2. `/robot_commands` の `control_mode` が `POSITION_TARGET_MODE` (1) か。
 3. `docker compose -f docker/dev/docker-compose.yaml logs cm4-sim` にパケット破棄や設定の拒否（`位置制御の設定パケットを拒否しました: WrongSize` など）が出ていないか。
 
 ## 通信仕様を変更するとき
 
-`RobotCommandSerializedV2` のレイアウトの正本は specs の [制御パケット](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md) です。Crane の実装は [robot_packet.h](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/include/crane_sender/robot_packet.h) で、各リポジトリの実装との対応は [定義と実装の参照先](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md#定義と実装の参照先) を参照してください。
+共有する仕様は [specsの連携条件](https://github.com/ibis-ssl/specs/blob/main/pc/crane_integration.md) から確認します。Web上のリンクはmainを指します。対象のCraneで採用した版はリポジトリ直下の `specs/` に固定されています。機体側の実装へは [定義と実装の参照先](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md#定義と実装の参照先) から進みます。
 
-1. 各リポジトリのヘッダーを同期し、構造体サイズ・配置・エンディアン、制御モード、[座標・単位](coordinates.md)の解釈を確認する。
-2. Crane 側では [crane_packet_forge](https://github.com/ibis-ssl/crane/tree/develop/crane_packet_forge) の `layout.py` と基準ベクタを再生成する。
-3. 各プログラムをビルドし、実際の受信・制御・フィードバック、タイミングと欠損時の挙動を統合テストする。
-4. specs の該当文書を更新する。
+1. Craneのルートで `git submodule update --init specs` を実行します。仕様を変更するときはspecsの作業ブランチでPRを作成し、マージ後のコミットを選びます。
+2. `git -C specs fetch origin main` の後、`git -C specs diff HEAD <採用候補SHA> -- common pc stm` で差分を読みます。指令の送信、帰還の受信・購読、タイムアウト、単位、OrionとAtlasの適用範囲を確認します。検討案や配備前の機能は自動で有効にしません。
+3. `git -C specs switch --detach <採用候補SHA>` で切り替えます。配置の変更時は [送信ヘッダー](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/include/crane_sender/robot_packet.h) と [crane_packet_forge](https://github.com/ibis-ssl/crane/tree/develop/crane_packet_forge) の生成物・基準ベクタを更新し、[座標・単位](coordinates.md)を確認します。
+4. 必要な実装を揃えて各プログラムをビルドし、指令と帰還、通信途絶時の停止を確認します。シミュレータの版は `CM4_SIM_TAG` で別に固定します。
+5. `git add specs` の後、`git diff --cached --submodule=log -- specs` で変更範囲を確認します。採用したSHA、機種別の影響、対応する機体版と試験結果をCraneのPRに記載します。
 
-ヘッダーにモードが定義されていても、実機側で制御が実装されているとは限りません。[局所経路計画の実機制約](rvo2_local_planner.md)も確認してください。
+ヘッダーにモードが定義されていても、実機側で制御が実装されているとは限りません。[局所経路計画の実機制約](local_planner.md)も確認してください。

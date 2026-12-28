@@ -30,7 +30,8 @@ $ARGUMENTS
 ### Step 0: Rosbag前処理（zstd圧縮対応）
 
 `crane_bag` は `mcap::McapReader` で `.mcap` を直接読むため `metadata.yaml` は不要。
-`.mcap.zstd` 形式で収録されている場合のみ、zstd を展開してから実行すること。
+メッセージごとの zstd 圧縮（`crane.launch.xml` の記録方式）は `crane_bag` が展開する。
+ファイル全体を圧縮した古い `.mcap.zstd` 形式で収録されている場合のみ、zstd を展開してから実行すること。
 
 ```bash
 BAG_DIR="<rosbag_path>"

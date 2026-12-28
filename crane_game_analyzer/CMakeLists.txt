@@ -39,8 +39,6 @@ ament_auto_add_library(${PROJECT_NAME}_component SHARED
   src/metrics/slack_metrics.cpp
   src/metrics/attacker_metrics.cpp
   src/metrics/sub_attacker_metrics.cpp
-  src/metrics/pass_target_metrics.cpp
-  src/metrics/pass_plan_metrics.cpp
 )
 
 option(CRANE_UNITY_BUILD "Enable unity build" ON)
@@ -54,7 +52,6 @@ ament_auto_add_executable(${PROJECT_NAME}_node
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  ament_auto_add_gtest(test_pass_plan test/test_pass_plan.cpp)
   ament_auto_add_gtest(test_recommended_defenders test/test_recommended_defenders.cpp)
   ament_auto_add_gtest(test_selection_hysteresis test/test_selection_hysteresis.cpp)
   ament_auto_add_gtest(test_threat_info_msg test/test_threat_info_msg.cpp)

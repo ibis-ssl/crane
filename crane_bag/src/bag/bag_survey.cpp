@@ -219,9 +219,13 @@ std::string section_game_analysis(const BagData & data, double interval)
   for (const auto * tm : BagData::sample(data.game_analyses, interval)) {
     double t = tm->t(data.info.start_time_ns);
     std::snprintf(
-      buf, sizeof(buf), "  t=%.2f: attacker=%d (score=%.2f), pass_target=%d\n", t,
-      tm->msg.recommended_attacker_id, tm->msg.attacker_suitability_score, tm->msg.pass_target_id);
+      buf, sizeof(buf), "  t=%.2f: attacker=%d (score=%.2f)", t, tm->msg.recommended_attacker_id,
+      tm->msg.attacker_suitability_score);
     oss << buf;
+    if (!data.records_pass_plan()) {
+      oss << ", pass_target=" << tm->msg.pass_target_id;
+    }
+    oss << "\n";
   }
   return oss.str();
 }

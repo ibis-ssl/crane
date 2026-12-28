@@ -62,6 +62,7 @@ Step 2の結果とユーザーの質問に合わせて追加調査を行う。
 |---------|------------|--------------|
 | ロボット・ボールの時系列 | `track` | `--robot <id>` / `--ball` / `--team blue\|yellow` / `--interval <秒>` / `--time <s>:<e>` |
 | referee状態遷移 | `referee` | `--changes-only` |
+| 複数トラッカー（ER-Force・Duck）の比較 | `tracker-compare` | `--robot <id>...` / `--team` / `--time <s>:<e>` / `--loss-min-sec` |
 | ゴール・キック・ファウル等 | `events` | `--type goal kick foul card placement` |
 
 代表的なコマンド例:

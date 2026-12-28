@@ -124,7 +124,7 @@ TEST(RobotPacket, EncodeDecode)
 //
 // 上の EncodeDecode は serialize -> deserialize の「対称性」しか見ていないため、
 // 両者が同じ誤ったオフセットを使っていても通ってしまう。robot_packet.h は
-// crane / G474_Orion_main / framework の 3 リポジトリで共有される正本であり、
+// 配置の基準は specs/common/control_packet.md にあり、
 // 守るべきは絶対オフセットそのものなので、ここで直接固定する。
 TEST(RobotPacket, Mode4ByteLayout)
 {
@@ -358,6 +358,7 @@ TEST(RobotPacket, Mode5A1ByteLayoutAndRoundTrip)
   RobotCommandV2 packet{};
   packet.control_mode = FOUR_WHEEL_STEERING_TARGET_MODE;
   packet.pad_polar = true;
+  packet.field_yaw = true;
   // mode 3・4 用の値が A1 の領域へ漏れないことも確かめるため、わざと非ゼロにする
   packet.target_global_pos[0] = 5.0f;
   packet.target_global_pos[1] = -5.0f;
@@ -379,7 +380,7 @@ TEST(RobotPacket, Mode5A1ByteLayoutAndRoundTrip)
   RobotCommandSerializedV2_serialize(&serialized, &packet);
   const auto & d = serialized.data;
   EXPECT_EQ(5, d[CONTROL_MODE]);
-  EXPECT_EQ(1u << PAD_POLAR, d[FLAGS]);
+  EXPECT_EQ((1u << PAD_POLAR) | (1u << FIELD_YAW), d[FLAGS]);
   // byte 24..27: mode 3 と同じ速度・方向
   EXPECT_EQ(convertFloatToTwoByte(1.5f, 32.767).high, d[24]);
   EXPECT_EQ(convertFloatToTwoByte(1.5f, 32.767).low, d[25]);

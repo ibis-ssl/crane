@@ -5,6 +5,9 @@
 // https://opensource.org/licenses/MIT.
 
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
+#include <crane_physics/ball_physics_model.hpp>
+#include <crane_physics/slack_time_config.hpp>
+#include <crane_utils/package.hpp>
 #include <crane_utils/parameter.hpp>
 #include <crane_visualization_interfaces/crane_visualizer_wrapper.hpp>
 #include <crane_world_model_publisher/visualization_manager.hpp>
@@ -14,6 +17,40 @@
 
 namespace crane
 {
+// ball_physics_config_path が空なら BallPhysicsModel の既定値を使う。
+// 読めないファイルを指定した場合も既定値で続けるが、設定の誤りなのでエラーとして記録する。
+static auto loadBallPhysicsConfig(rclcpp::Node & node) -> BallPhysicsModel::Config
+{
+  const std::string path = crane::get_or_declare_parameter(node, "ball_physics_config_path", "");
+  if (path.empty()) {
+    return BallPhysicsModel::Config{};
+  }
+  const auto full_path =
+    crane::resolve_package_path(node.get_logger(), "crane_world_model_publisher", path);
+  try {
+    auto config = BallPhysicsModel::loadConfigFromYAML(full_path.string());
+    RCLCPP_INFO(node.get_logger(), "ボール物理設定を読み込みました: %s", full_path.c_str());
+    return config;
+  } catch (const std::exception & ex) {
+    RCLCPP_ERROR(
+      node.get_logger(), "ボール物理設定を読めません (%s): %s。既定値を使います", full_path.c_str(),
+      ex.what());
+    return BallPhysicsModel::Config{};
+  }
+}
+
+static auto toMsg(const BallPhysicsModel::Config & config) -> crane_msgs::msg::BallPhysicsConfig
+{
+  crane_msgs::msg::BallPhysicsConfig msg;
+  msg.deceleration = config.deceleration;
+  msg.gravity = config.gravity;
+  msg.air_resistance = config.air_resistance;
+  msg.height_threshold = config.height_threshold;
+  msg.speed_threshold = config.speed_threshold;
+  msg.stop_threshold = config.stop_threshold;
+  return msg;
+}
+
 static auto parseStringToIntArray(const std::string & str) -> std::vector<uint8_t>
 {
   std::vector<uint8_t> result;
@@ -46,12 +83,13 @@ WorldModelPublisherComponent::WorldModelPublisherComponent(const rclcpp::NodeOpt
         msg, field_w, field_h, data_provider_->getLatestPlaySituation().command.name);
     });
 
+  pub_tracker_sources_ =
+    create_publisher<crane_msgs::msg::TrackerSourceStatusArray>("/tracker_sources", 10);
+
   auto robot_id_mask_str = crane::get_or_declare_parameter(this, "robot_id_mask", "1, 2, 3");
   data_provider_->setRobotIDsMask(parseStringToIntArray(robot_id_mask_str));
 
-  latest_game_analysis_msg_.pass_target_id = -1;
   latest_game_analysis_msg_.recommended_attacker_id = -1;
-  latest_game_analysis_msg_.recommended_pass_receiver_id = -1;
   sub_game_analysis_ = create_subscription<crane_msgs::msg::GameAnalysis>(
     "/game_analysis", 10, [this](const crane_msgs::msg::GameAnalysis::SharedPtr msg) {
       std::scoped_lock lock(latest_game_analysis_msg_mutex_);
@@ -63,6 +101,7 @@ WorldModelPublisherComponent::WorldModelPublisherComponent(const rclcpp::NodeOpt
 
   auto slack_config = SlackTimeConfig::fromNode(*this);
   wrapper_->setSlackConfig(slack_config);
+  slack_config_msg_ = slack_config.toMsg();
 
   RCLCPP_INFO(get_logger(), "SlackTimeConfig loaded:");
   RCLCPP_INFO(
@@ -72,8 +111,13 @@ WorldModelPublisherComponent::WorldModelPublisherComponent(const rclcpp::NodeOpt
   RCLCPP_INFO(get_logger(), "  time_step: %.2f s", slack_config.time_step);
   RCLCPP_INFO(get_logger(), "  slack_time_offset: %.2f s", slack_config.slack_time_offset);
 
+  ball_physics_config_msg_ = toMsg(loadBallPhysicsConfig(*this));
+  RCLCPP_INFO(
+    get_logger(), "ボールの転がり減速度: %.3f m/s^2", ball_physics_config_msg_.deceleration);
+
   using std::chrono::operator""ms;
   timer = rclcpp::create_timer(this, get_clock(), 16ms, [this]() {
+    publishTrackerSources();
     bool available = data_provider_->available();
     RCLCPP_DEBUG_THROTTLE(
       get_logger(), *get_clock(), 1000, "data_provider.available() = %s",
@@ -115,6 +159,8 @@ WorldModelPublisherComponent::~WorldModelPublisherComponent()
 auto WorldModelPublisherComponent::publishWorldModel() -> void
 {
   auto msg = data_provider_->getMsg();
+  msg.ball_info.physics_config = ball_physics_config_msg_;
+  msg.slack_config = slack_config_msg_;
 
   // wrapper_->update(msg)はlatest_msg = world_modelという丸ごと代入のため、
   // update()より後にwrapper_へ追加したチェックポイントしか生き残らない。
@@ -138,6 +184,15 @@ auto WorldModelPublisherComponent::publishWorldModel() -> void
   // 物理的に反映できない（getMsg()のコピーは既にpublish済み）ため、publish直前に打刻する。
   wrapper_->addDelayCheckpoint("world_model_published", "");
   pub_world_model.publish(wrapper_->getMsg());
+}
+
+auto WorldModelPublisherComponent::publishTrackerSources() -> void
+{
+  crane_msgs::msg::TrackerSourceStatusArray msg;
+  msg.sources = data_provider_->takeTrackerSources();
+  if (msg.sources.empty()) return;
+  msg.header.stamp = now();
+  pub_tracker_sources_->publish(msg);
 }
 
 auto WorldModelPublisherComponent::publishVisualization() -> void

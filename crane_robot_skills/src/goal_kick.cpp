@@ -93,6 +93,9 @@ double GoalKick::getBestAngleToShootFromPoint(
     // 隙間のなかで更に良い角度を計算する。
     // キック角度の最低要求精度をオフセットとしてできるだけ端っこを狙う
     if (goal_angle_width > minimum_angle_accuracy * 2.0) {
+      // 隙間の端は、塞いでいるロボット（半径 0.1 m）に接する線になる。
+      // 丸め誤差で判定が揺れないよう、半径より少し広く取る
+      constexpr double EDGE_ROBOT_DISTANCE = 0.12;
       auto theirs = world_model->theirs().robotsWhere().available().get();
       auto ret_pos = world_model->getNearestRobotWithDistanceFromSegment(
         Segment{from_point, intersection_positive.front()}, theirs);
@@ -101,13 +104,13 @@ double GoalKick::getBestAngleToShootFromPoint(
       if (not ret_pos.has_value() or not ret_neg.has_value()) {
         return best_angle;
       } else {
-        if (ret_pos->distance < 0.1 && ret_neg->distance < 0.1) {
+        if (ret_pos->distance < EDGE_ROBOT_DISTANCE && ret_neg->distance < EDGE_ROBOT_DISTANCE) {
           // 両方ロボットのときはど真ん中
           return best_angle;
-        } else if (ret_pos->distance < 0.1) {
+        } else if (ret_pos->distance < EDGE_ROBOT_DISTANCE) {
           // ret_pos側だけにロボットがいるときはneg側から
           return best_angle - goal_angle_width / 2.0 + minimum_angle_accuracy;
-        } else if (ret_neg->distance < 0.1) {
+        } else if (ret_neg->distance < EDGE_ROBOT_DISTANCE) {
           // ret_neg側だけにロボットがいるときはpos側から
           return best_angle + goal_angle_width / 2.0 - minimum_angle_accuracy;
         } else {

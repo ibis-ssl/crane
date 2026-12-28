@@ -170,6 +170,19 @@ TEST_F(BallParabolicPhysicsTest, GetGroundPointNoGroundImpact)
   EXPECT_NEAR(ground_point.position.z(), expected_z, 0.1);
 }
 
+TEST_F(BallParabolicPhysicsTest, GroundPointBelowGroundAndDescendingReturnsCurrentPosition)
+{
+  // 地面より下で下降している。どちらの根も過去なので、着地済みとして現在位置を返す
+  auto ball = createBall(Point3D(1.0, 2.0, -0.01), Point3D(1.0, 0.0, -1.0));
+  auto physics = ball.getParabolicPhysics();
+
+  auto ground_point = physics.getGroundPoint();
+  EXPECT_DOUBLE_EQ(ground_point.time, 0.0);
+  EXPECT_DOUBLE_EQ(ground_point.position.x(), 1.0);
+  EXPECT_DOUBLE_EQ(ground_point.position.y(), 2.0);
+  EXPECT_DOUBLE_EQ(ground_point.position.z(), -0.01);
+}
+
 TEST_F(BallParabolicPhysicsTest, GroundPointRisingFromBelowGroundUsesDescendingRoot)
 {
   // 根は約 0.005 秒（上昇中の地面通過）と約 0.403 秒（下降して着地）。着地は後者
