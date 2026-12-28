@@ -64,6 +64,10 @@ if (BUILD_TESTING)
   ament_auto_add_gtest(test_robot_test_session test/test_robot_test_session.cpp)
   target_link_libraries(test_robot_test_session ${PROJECT_NAME})
 
+  ament_auto_add_gtest(test_robot_reallocation test/test_robot_reallocation.cpp)
+  target_link_libraries(test_robot_reallocation ${PROJECT_NAME})
+  set_tests_properties(test_robot_reallocation PROPERTIES ENVIRONMENT "ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST")
+
   ament_auto_add_gtest(test_attack_session test/test_attack_session.cpp)
   target_link_libraries(test_attack_session ${PROJECT_NAME})
   set_tests_properties(test_attack_session PROPERTIES ENVIRONMENT "ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST")
