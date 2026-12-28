@@ -88,6 +88,54 @@ TEST_F(SubAttackerTest, WaitsWhenBallIsStopped)
   EXPECT_FALSE(command.local_planner_config.disable_ball_avoidance);
   EXPECT_FLOAT_EQ(command.local_planner_config.target_kick_ball_speed, 6.0f);
 }
+
+// 確定したパスの線に近い点へは行かず、線も横切らない
+TEST_F(SubAttackerTest, StaysClearOfCommittedPass)
+{
+  const auto get_target = [&]() {
+    const auto target = run(Point(0.0, 0.0), Vector2::Zero()).position_target_mode.front();
+    return Point(target.target_x, target.target_y);
+  };
+  const Point robot(1.0, 1.0);
+  msg.robot_info_ours.front().pose.x = robot.x();
+  msg.robot_info_ours.front().pose.y = robot.y();
+  // パスがなければ選ぶ点を、線が通るようにする
+  const Point preferred = get_target();
+  wm->pass_line = Segment{Point(0.0, 0.0), preferred};
+  const Point target = get_target();
+  EXPECT_GT((target - preferred).norm(), 0.5);
+  EXPECT_GT((target - robot).norm(), 0.1);
+  EXPECT_TRUE(wm->isClearOfPass(robot, target));
+}
+
+// 受け手へ向かうパスを、横から蹴り返さない
+TEST_F(SubAttackerTest, DoesNotRedirectCommittedPass)
+{
+  const double side = wm->getAttackGoalCenter().x() > 0.0 ? 1.0 : -1.0;
+  const Point ball(3.0 * side, 0.4);
+  wm->pass_line = Segment{ball, Point(-1.0 * side, 0.4)};
+  const auto command = run(ball, Vector2(-3.0 * side, 0.0));
+  EXPECT_FALSE(command.local_planner_config.disable_ball_avoidance);
+}
+
+// 飛んでいるパスの線の上にいたら、軌道から離れる動きの途中で止まらず、線の外まで出る
+TEST_F(SubAttackerTest, LeavesPassLineCompletely)
+{
+  const double side = wm->getAttackGoalCenter().x() > 0.0 ? 1.0 : -1.0;
+  auto & robot = msg.robot_info_ours.front().pose;
+  robot.y = 0.1;
+  const Point receive_point(2.0 * side, 0.0);
+  for (double x = -1.5; x < 1.5; x += 0.02) {
+    const Point ball(x * side, 0.0);
+    wm->pass_line = Segment{ball, receive_point};
+    const auto target = run(ball, Vector2(2.0 * side, 0.0)).position_target_mode.front();
+    const Vector2 move(target.target_x - robot.x, target.target_y - robot.y);
+    const Vector2 step = move.normalized() * std::min(0.015, move.norm());  // 1.5 m/s
+    robot.x += step.x();
+    robot.y += step.y();
+  }
+  EXPECT_GE(getClosestPointAndDistance(Point(robot.x, robot.y), *wm->pass_line).distance, 0.59);
+}
 }  // namespace crane
 
 auto main(int argc, char ** argv) -> int

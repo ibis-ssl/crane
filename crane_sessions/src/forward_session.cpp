@@ -161,11 +161,16 @@ auto ForwardSession::calculatePositionCommand(const std::vector<RobotIdentifier>
   const auto available_enemies = world_model->theirs().robotsWhere().available().get();
 
   // ---- パス1: 全候補点の生スコアを計算 ----
-  std::vector<std::vector<double>> raw_scores(n_robots, std::vector<double>(n_cands));
+  // 確定したパスを邪魔する点は BLOCKED_SCORE のままにする
+  constexpr double BLOCKED_SCORE = -1.0;
+  std::vector<std::vector<double>> raw_scores(
+    n_robots, std::vector<double>(n_cands, BLOCKED_SCORE));
   for (size_t ri = 0; ri < n_robots; ++ri) {
     for (size_t ci = 0; ci < n_cands; ++ci) {
-      raw_scores[ri][ci] =
-        scorePoint(candidates[ci], forward_positions[ri], forward_positions, available_enemies);
+      if (world_model->isClearOfPass(forward_positions[ri], candidates[ci])) {
+        raw_scores[ri][ci] =
+          scorePoint(candidates[ci], forward_positions[ri], forward_positions, available_enemies);
+      }
     }
   }
 
@@ -188,6 +193,26 @@ auto ForwardSession::calculatePositionCommand(const std::vector<RobotIdentifier>
         return max_a > max_b;
       });
     top_indices.resize(top_k);
+  }
+  if (world_model->pass_line) {
+    // 上位がパスの線の片側に偏っても、全員が別々の点へ行けるように、使える点を台数分ずつ足す
+    for (const auto & scores : raw_scores) {
+      std::vector<size_t> usable;
+      for (size_t ci = 0; ci < n_cands; ++ci) {
+        if (scores[ci] != BLOCKED_SCORE) {
+          usable.push_back(ci);
+        }
+      }
+      const size_t count = std::min(n_robots, usable.size());
+      std::ranges::partial_sort(
+        usable, usable.begin() + static_cast<ptrdiff_t>(count), std::ranges::greater{},
+        [&scores](size_t ci) { return scores[ci]; });
+      for (size_t i = 0; i < count; ++i) {
+        if (std::ranges::find(top_indices, usable[i]) == top_indices.end()) {
+          top_indices.push_back(usable[i]);
+        }
+      }
+    }
   }
 
   // ---- パス2: 上位K点にヒステリシスボーナスを適用してスコア行列を構築 ----
@@ -213,7 +238,7 @@ auto ForwardSession::calculatePositionCommand(const std::vector<RobotIdentifier>
       score_matrix[ri][ki] = s;
 
       if (ri == 0 && visualizer) {
-        visualizer->drawCircle(candidates[ci], s * 0.2, "lime", 3, 0.4);
+        visualizer->drawCircle(candidates[ci], std::max(s, 0.0) * 0.2, "lime", 3, 0.4);
       }
     }
   }
@@ -223,8 +248,12 @@ auto ForwardSession::calculatePositionCommand(const std::vector<RobotIdentifier>
     for (double v : row) global_max = std::max(global_max, v);
   }
 
-  auto solution = getOptimalAssignmentsWithCost(
-    n_robots, n_top, [&](int ri, int ki) { return 1.0 - score_matrix[ri][ki] / global_max; });
+  auto solution = getOptimalAssignmentsWithCost(n_robots, n_top, [&](int ri, int ki) {
+    // 使える点のコストは 1 以下。台数より大きくして、ほかの全員が損をしても使わせない
+    return raw_scores[ri][top_indices[ki]] == BLOCKED_SCORE
+             ? static_cast<double>(n_robots + 1)
+             : 1.0 - score_matrix[ri][ki] / global_max;
+  });
 
   // ---- 目標点の適用とヒステリシス更新 ----
   for (size_t i = 0; i < n_robots; ++i) {
@@ -239,16 +268,21 @@ auto ForwardSession::calculatePositionCommand(const std::vector<RobotIdentifier>
     }
 
     const size_t ci = top_indices[ki];
-    const Point & target = candidates[ci];
+    // 使える点がなければ、線を横切らず、自分の側で待つ
+    const bool is_blocked = raw_scores[i][ci] == BLOCKED_SCORE;
+    const Point target =
+      is_blocked ? world_model->getWaitPointOffPass(forward_positions[i]) : candidates[ci];
 
     // ヒステリシス: 生スコアで15%以上改善しない限り目標を切り替えない
     bool should_update = true;
     auto last_it = last_targets_.find(robot_id);
-    if (last_it != last_targets_.end()) {
+    if (
+      last_it != last_targets_.end() &&
+      world_model->isClearOfPass(forward_positions[i], last_it->second)) {
       auto score_it = last_scores_.find(robot_id);
       const double old_raw_score = (score_it != last_scores_.end()) ? score_it->second : 0.0;
       constexpr double MIN_IMPROVEMENT = 0.15;
-      if (raw_scores[i][ci] < old_raw_score * (1.0 + MIN_IMPROVEMENT)) {
+      if (is_blocked || raw_scores[i][ci] < old_raw_score * (1.0 + MIN_IMPROVEMENT)) {
         should_update = false;
       }
     }

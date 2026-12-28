@@ -49,7 +49,8 @@ Status SubAttacker::update()
       prev_contact_ = std::nullopt;
       return Status::RUNNING;
     }
-    if (redirectToGoal()) {
+    // 確定したパスは受け手が受ける。横から蹴り返さない
+    if (!world_model()->pass_line && redirectToGoal()) {
       return Status::RUNNING;
     }
   }
@@ -108,11 +109,12 @@ void SubAttacker::moveToBestPosition()
   auto points = getDPPSPoints(world_model()->ball().pos, 0.25, 10., 64);
   auto dpps_points = points | ranges::views::filter([&](const Point & p) {
                        return world_model()->point_checker.isFieldInside(p) &&
-                              not world_model()->point_checker.isPenaltyArea(p);
+                              not world_model()->point_checker.isPenaltyArea(p) &&
+                              world_model()->isClearOfPass(robot()->pose.pos, p);
                      }) |
                      ranges::to<std::vector>();
   visualizer->drawDebugLabel(robot()->pose.pos, "ベストポジションへ移動");
-  Point best_position = robot()->pose.pos;
+  Point best_position = world_model()->getWaitPointOffPass(robot()->pose.pos);
   double best_score = 0.0;
   for (const auto & dpps_point : dpps_points) {
     double score = getPointScore(dpps_point, world_model()->ball().pos, world_model());
