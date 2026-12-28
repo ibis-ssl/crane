@@ -54,6 +54,7 @@ if(BUILD_TESTING)
   ament_auto_add_gtest(test_receive_approach test/test_receive_approach.cpp)
   ament_auto_add_gtest(test_sub_attacker test/test_sub_attacker.cpp)
   ament_auto_add_gtest(test_command_cycle test/test_command_cycle.cpp)
+  ament_auto_add_gtest(test_penalty_area_targets test/test_penalty_area_targets.cpp)
 endif()
 
 ament_export_dependencies(magic_enum)

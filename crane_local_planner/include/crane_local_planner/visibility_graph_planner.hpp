@@ -106,8 +106,6 @@ private:
   double goal_change_threshold_ = 0.05;
   double full_replan_interval_ = 0.5;
   double field_boundary_offset_ = 0.2;
-  double penalty_area_offset_ = 0.1;
-  double penalty_area_offset_stop_ = 0.4;
   // 指令してから減速が始まるまでの遅れの見込み [s]。0 で接近速度の制限を無効にする。
   // 8番機の制動の遅れの実測は 0.21〜0.27 s
   double penalty_area_reaction_time_ = 0.3;
