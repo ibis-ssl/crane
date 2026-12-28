@@ -15,7 +15,6 @@
 #include "crane_game_analyzer/metrics/ball_horizon_metric.hpp"
 #include "crane_game_analyzer/metrics/ongoing_kick_metric.hpp"
 #include "crane_game_analyzer/metrics/slack_metrics.hpp"
-#include "crane_game_analyzer/metrics/sub_attacker_metrics.hpp"
 #include "crane_game_analyzer/metrics/threat_metrics.hpp"
 #include "crane_game_analyzer/threat_evaluator.hpp"
 
@@ -107,9 +106,6 @@ GameAnalyzerComponent::GameAnalyzerComponent(const rclcpp::NodeOptions & options
   auto attacker_metric = std::make_shared<metrics::AttackerCandidateMetric>();
   metric_engine_->registerMetric(attacker_metric);
 
-  auto sub_attacker_position_metric = std::make_shared<metrics::SubAttackerPositionMetric>();
-  metric_engine_->registerMetric(sub_attacker_position_metric);
-
   // メトリクスエンジン初期化（トポロジカルソート・循環依存検出）
   if (!metric_engine_->initialize()) {
     RCLCPP_FATAL(get_logger(), "Failed to initialize metric engine!");
@@ -129,7 +125,6 @@ GameAnalyzerComponent::GameAnalyzerComponent(const rclcpp::NodeOptions & options
     crane_msgs::msg::GameAnalysis analysis;
     metrics::MetricContext ctx{
       .world_model = world_model.get(),
-      .clock = get_clock(),
       .kick_event_detector = kick_event_detector_.get(),
       .analysis = analysis};
 

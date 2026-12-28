@@ -30,9 +30,6 @@ struct MetricContext
   /// ポインタで保持（参照と異なりnullableだが、実際には常に有効）
   WorldModelWrapper * world_model;
 
-  /// ROS2クロック（時刻取得用）
-  rclcpp::Clock::SharedPtr clock;
-
   /// 進行中キック検出器
   ::crane::KickEventDetector * kick_event_detector;
 

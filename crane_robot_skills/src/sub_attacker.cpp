@@ -4,12 +4,8 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
-#include <crane_geometry/ddps.hpp>
-#include <crane_msg_wrappers/sub_attacker_evaluation.hpp>
 #include <crane_robot_skills/ball_approach_input.hpp>
 #include <crane_robot_skills/sub_attacker.hpp>
-#include <range/v3/range/conversion.hpp>
-#include <range/v3/view/filter.hpp>
 
 namespace crane::skills
 {
@@ -56,7 +52,7 @@ Status SubAttacker::update()
 
   redirect_anchor_ = std::nullopt;
   prev_contact_ = std::nullopt;
-  moveToBestPosition();
+  moveToWaitPosition();
   return Status::RUNNING;
 }
 
@@ -103,38 +99,16 @@ bool SubAttacker::redirectToGoal()
   return true;
 }
 
-void SubAttacker::moveToBestPosition()
+void SubAttacker::moveToWaitPosition()
 {
-  auto points = getDPPSPoints(world_model()->ball().pos, 0.25, 10., 64);
-  auto dpps_points = points | ranges::views::filter([&](const Point & p) {
-                       return world_model()->point_checker.isFieldInside(p) &&
-                              not world_model()->point_checker.isPenaltyArea(p);
-                     }) |
-                     ranges::to<std::vector>();
-  visualizer->drawDebugLabel(robot()->pose.pos, "ベストポジションへ移動");
-  Point best_position = robot()->pose.pos;
-  double best_score = 0.0;
-  for (const auto & dpps_point : dpps_points) {
-    double score = getPointScore(dpps_point, world_model()->ball().pos, world_model());
-
-    if (score > best_score) {
-      best_score = score;
-      best_position = dpps_point;
-    }
-  }
-  command->setTargetPosition(best_position);
+  visualizer->drawDebugLabel(robot()->pose.pos, "待ち位置へ移動");
+  const Point position = wait_position_.value_or(robot()->pose.pos);
+  command->setTargetPosition(position);
   // ゴールとボールの中間方向を向く
-  auto [goal_angle, width] = world_model()->getLargestAttackGoalAngleRangeFromPoint(best_position);
+  auto [goal_angle, width] = world_model()->getLargestAttackGoalAngleRangeFromPoint(position);
   auto to_goal = getNormVec(goal_angle);
-  auto to_ball = (world_model()->ball().pos - best_position).normalized();
+  auto to_ball = (world_model()->ball().pos - position).normalized();
   command->setTargetTheta(getAngle(to_goal + to_ball));
   command->setKickStraightTargetSpeed(getParameter<double>("kick_speed"));
-}
-
-double SubAttacker::getPointScore(
-  const Point & p, [[maybe_unused]] const Point & next_target,
-  const WorldModelWrapper::SharedPtr & world_model)
-{
-  return crane::evaluateSubAttackerPosition(p, *world_model);
 }
 }  // namespace crane::skills

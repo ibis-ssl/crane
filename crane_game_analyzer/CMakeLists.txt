@@ -38,7 +38,6 @@ ament_auto_add_library(${PROJECT_NAME}_component SHARED
   src/metrics/ongoing_kick_metric.cpp
   src/metrics/slack_metrics.cpp
   src/metrics/attacker_metrics.cpp
-  src/metrics/sub_attacker_metrics.cpp
 )
 
 option(CRANE_UNITY_BUILD "Enable unity build" ON)

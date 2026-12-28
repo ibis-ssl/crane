@@ -8,6 +8,7 @@
 #define CRANE_MSG_WRAPPERS__SUB_ATTACKER_EVALUATION_HPP_
 
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
+#include <optional>
 
 namespace crane
 {
@@ -22,6 +23,13 @@ namespace crane
  * @return スコア（高いほど良い配置）
  */
 double evaluateSubAttackerPosition(const Point & p, const WorldModelWrapper & world_model);
+
+/**
+ * @brief ボールの周りから、スコアが最も高い SubAttacker の待ち位置を探す
+ *
+ * @return 待ち位置。スコアが正になる位置がなければ nullopt
+ */
+auto findSubAttackerPosition(const WorldModelWrapper & world_model) -> std::optional<Point>;
 
 }  // namespace crane
 

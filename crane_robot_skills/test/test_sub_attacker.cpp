@@ -8,6 +8,7 @@
 
 #include <crane_robot_skills/sub_attacker.hpp>
 #include <memory>
+#include <optional>
 #include <rclcpp/rclcpp.hpp>
 
 namespace crane
@@ -87,6 +88,21 @@ TEST_F(SubAttackerTest, WaitsWhenBallIsStopped)
   const auto command = run(Point(3.0, 0.4), Vector2::Zero());
   EXPECT_FALSE(command.local_planner_config.disable_ball_avoidance);
   EXPECT_FLOAT_EQ(command.local_planner_config.target_kick_ball_speed, 6.0f);
+}
+
+// ボールが来ない間は、渡された待ち位置へ動く。なければその場で待つ
+TEST_F(SubAttackerTest, MovesToGivenWaitPosition)
+{
+  run(Point(3.0, 0.4), Vector2::Zero());
+  skill->setWaitPosition(Point(2.0, 1.5));
+  const auto command = run(Point(3.0, 0.4), Vector2::Zero());
+  EXPECT_FLOAT_EQ(command.position_target_mode.front().target_x, 2.0f);
+  EXPECT_FLOAT_EQ(command.position_target_mode.front().target_y, 1.5f);
+
+  skill->setWaitPosition(std::nullopt);
+  const auto stay = run(Point(3.0, 0.4), Vector2::Zero());
+  EXPECT_FLOAT_EQ(stay.position_target_mode.front().target_x, 0.0f);
+  EXPECT_FLOAT_EQ(stay.position_target_mode.front().target_y, 0.0f);
 }
 }  // namespace crane
 
