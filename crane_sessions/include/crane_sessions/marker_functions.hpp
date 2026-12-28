@@ -19,11 +19,12 @@
 
 namespace crane
 {
-/// 危険な敵ロボットをスコア付きで取得
+/// マークが必要な敵ロボットを、危険な順に取得
 /// @param world_model ワールドモデル
-/// @return (敵ロボット, スコア) のペアのベクタ（スコア降順でソート済み）
-auto getDangerEnemies(const WorldModelWrapper::SharedPtr & world_model)
-  -> std::vector<std::pair<std::shared_ptr<RobotInfo>, double>>;
+/// @return 敵ロボットのID（危険な順）
+auto getDangerEnemies(
+  const WorldModelWrapper::SharedPtr & world_model,
+  const VisualizerMessageBuilder::SharedPtr & visualizer) -> std::vector<uint8_t>;
 
 struct MarkingResult
 {
@@ -33,18 +34,16 @@ struct MarkingResult
   std::unordered_map<uint8_t, uint8_t> enemy_to_marker;
 };
 
-/// 危険な敵ロボットに対してマーカーを割り当てる共通関数
+/// 敵ごとに、マークする機体を割り当てる
 /// @param available_robot_ids 割り当て可能なロボットIDのリスト
-/// @param world_model ワールドモデル
-/// @param visualizer ビジュアライザー
-/// @param assign_remaining ターゲットがいない残余ロボットにもMarkerを生成するか
-/// @param mark_mode マーキングモード ("intercept_pass": ボール基準, "save_goal": ゴール基準)
+/// @param enemy_ids マークする敵。先頭から順に割り当て、機体が足りなければ残りはマークしない
+/// @param mark_mode skills::Marker::getPlacement() の mode
+/// @param prev_assignments 前の割り当て。同じ敵を続けてマークする機体を優先する
 /// @return マーキング結果（生成したMarkerリストと選択されたロボットIDリスト）
 auto assignMarkersToEnemies(
-  const std::vector<uint8_t> & available_robot_ids,
+  const std::vector<uint8_t> & available_robot_ids, const std::vector<uint8_t> & enemy_ids,
   const WorldModelWrapper::SharedPtr & world_model,
-  const VisualizerMessageBuilder::SharedPtr & visualizer, bool assign_remaining = false,
-  const std::string & mark_mode = "intercept_pass",
+  const VisualizerMessageBuilder::SharedPtr & visualizer, const std::string & mark_mode,
   const std::unordered_map<uint8_t, uint8_t> & prev_assignments = {}) -> MarkingResult;
 
 }  // namespace crane
