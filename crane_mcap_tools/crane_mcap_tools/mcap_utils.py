@@ -19,9 +19,14 @@ def resolve_mcap_path(path: Path) -> Path:
 
 
 def open_sequential_reader(mcap_path: Path):
-    """SequentialReaderを初期化して返す."""
+    """bag を読む reader を返す. メッセージごとに圧縮した bag では展開して返す."""
     try:
-        from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
+        from rosbag2_py import (
+            ConverterOptions,
+            SequentialCompressionReader,
+            SequentialReader,
+            StorageOptions,
+        )
     except ImportError as e:
         raise ImportError(
             "rosbag2_py が必要です。ROS 2 rosbag2パッケージをインストールしてください。"
@@ -33,4 +38,8 @@ def open_sequential_reader(mcap_path: Path):
     )
     reader = SequentialReader()
     reader.open(storage_options, converter_options)
+    if reader.get_metadata().compression_mode:
+        # SequentialCompressionReader は圧縮していない bag を開けないので、確かめてから替える
+        reader = SequentialCompressionReader()
+        reader.open(storage_options, converter_options)
     return reader

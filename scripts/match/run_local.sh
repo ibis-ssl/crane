@@ -5,6 +5,7 @@
 # 使用方法:
 #   [OPPONENT=tigers] ./scripts/match/run_local.sh
 #   OPPONENT は docker/match/opponents/ のディレクトリ名
+#   OPPONENT=crane のとき、相手のイメージのタグは OPPONENT_CRANE_TAG（省略時は scenario-develop）
 #
 # 注意:
 #   - 各サービスはnetwork_mode: hostで動作し、SSL Vision/Refereeマルチキャストを
@@ -36,6 +37,11 @@ echo "対戦相手: ${OPPONENT}"
 CRANE_TAG="${CRANE_TAG:-latest}"
 echo "使用するcraneイメージ: ghcr.io/ibis-ssl/crane:${CRANE_TAG}"
 echo ""
+
+if [[ $OPPONENT == crane ]]; then
+    # 青の crane のポートをずらせない版だと、黄の指令と帰還に混ざる
+    "${SCRIPT_DIR}/check_launch_args.sh" "${OPPONENT_CRANE_TAG:-scenario-develop}" sim_port_offset
+fi
 
 cd "${COMPOSE_DIR}"
 export CRANE_TAG
