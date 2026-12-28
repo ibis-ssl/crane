@@ -188,6 +188,10 @@ public:
   /// 必要なロボットが今の割当と違うか。true なら、定期の割り当てを待たずに割り当て直す
   virtual bool needsReallocation() const { return false; }
 
+  /// true なら、同じ situation の間は割り当てる機体が 0 台になってもインスタンスを捨てない。
+  /// false（既定）なら破棄され、機体が戻ったときに初期状態から作り直される。
+  virtual bool keepsStateWithoutRobots() const { return false; }
+
   /**
    * @brief GameAnalysisメッセージを設定する
    *

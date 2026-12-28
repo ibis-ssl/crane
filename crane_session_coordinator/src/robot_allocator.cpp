@@ -145,6 +145,13 @@ auto RobotAllocator::allocate(
     }
   }
 
+  for (const auto & [session_name, session] : sessions) {
+    if (session && !allocation.contains(session_name) && session->keepsStateWithoutRobots()) {
+      session->setAllocatedRobots({});
+      session_registry_->addPlanner(session);
+    }
+  }
+
   // situationが変わってセッション構成が変わったら、消えたセッションの順序情報を捨てる
   std::erase_if(prev_allocation_order_, [&allocation](const auto & entry) {
     return allocation.find(entry.first) == allocation.end();
