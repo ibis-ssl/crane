@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <crane_session_coordinator/robot_allocator.hpp>
 #include <cstdlib>
@@ -125,8 +126,14 @@ protected:
 
   void TearDown() override { ::unsetenv("CRANE_TEST_PLANNER_CONFIG"); }
 
+  // 使える機体は、本番と同じく world_model と割当の引数で一致させる
   void allocate(const std::string & situation, std::vector<uint8_t> robots)
   {
+    for (uint8_t id = 0; id < 2; ++id) {
+      const auto robot = wm->getOurRobot(id);
+      robot->available_hardware = true;
+      robot->available_vision = std::ranges::find(robots, id) != robots.end();
+    }
     allocator->allocate(situation, std::move(robots), wm, *node, play_situation);
   }
 
@@ -176,6 +183,37 @@ TEST_F(TestSessionRobotLoss, AbortedScenarioStaysStoppedAfterRobotReturns)
   EXPECT_TRUE(allocator->detectRobotChange({0}));
   allocate("TEST", {0});
   EXPECT_NEAR(targetX(), 0.0, 1e-6);
+}
+
+TEST_F(TestSessionRobotLoss, OtherRobotDoesNotTakeOverWhileTargetIsLost)
+{
+  const auto robotsOf = [this](const std::string & name) {
+    std::vector<uint8_t> ids;
+    for (const auto & session : registry->getAllPlanners()) {
+      if (session->name == name) {
+        for (const auto & robot : session->getRobots()) {
+          ids.push_back(robot.id);
+        }
+      }
+    }
+    return ids;
+  };
+  wm->getOurRobot(1)->pose.pos = Point(-1.0, 0.0);
+
+  allocate("TEST", {0, 1});
+  ASSERT_EQ(robotsOf("test"), std::vector<uint8_t>({0}));
+  ASSERT_NEAR(targetX(), 1.0, 1e-6);
+
+  for (int i = 0; i < 3; ++i) {
+    allocate("TEST", {1});
+    EXPECT_TRUE(robotsOf("test").empty());
+    EXPECT_EQ(robotsOf("waiter"), std::vector<uint8_t>({1}));
+    EXPECT_FALSE(allocator->detectRobotChange({1}));
+  }
+
+  allocate("TEST", {0, 1});
+  EXPECT_EQ(robotsOf("test"), std::vector<uint8_t>({0}));
+  EXPECT_EQ(robotsOf("waiter"), std::vector<uint8_t>({1}));
 }
 
 TEST_F(TestSessionRobotLoss, LeavingTestSituationStillDiscardsState)
