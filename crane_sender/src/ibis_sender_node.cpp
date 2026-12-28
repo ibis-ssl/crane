@@ -80,8 +80,6 @@ private:
 
   bool no_movement{false};
 
-  double current_latency_ms{0.0};
-
   double kick_power_limit_straight{1.0};
 
   double kick_power_limit_chip{1.0};
@@ -180,7 +178,6 @@ public:
     crane::get_or_declare_parameter(this, "no_movement", no_movement);
     crane::get_or_declare_parameter(this, "kick_power_limit_straight", kick_power_limit_straight);
     crane::get_or_declare_parameter(this, "kick_power_limit_chip", kick_power_limit_chip);
-    crane::get_or_declare_parameter(this, "latency_ms", current_latency_ms);
     crane::get_or_declare_parameter(this, "tx_sequence.enabled", tx_sequence_enabled_);
     crane::get_or_declare_parameter(
       this, "robot_acceleration.acceleration", robot_acceleration_acceleration_);
@@ -543,6 +540,16 @@ private:
       return;
     }
 
+    // 観測の遅れが分からないまま 0 を送ると、機体は遅れた観測を現在の位置として扱う。
+    // world model を受け取る前と同じく送らず、機体側の指令途絶の停止に任せる
+    const auto & latency_config = world_model->getLatencyConfig();
+    if (!latency_config.valid) {
+      RCLCPP_ERROR_THROTTLE(
+        get_logger(), *get_clock(), 1000,
+        "/world_model に遅れの設定（latency_config）が無いので、指令を送りません");
+      return;
+    }
+
     const auto now = clock.now();
 
     VelocityCommandsMsg preprocessed_msg = msg;
@@ -554,7 +561,7 @@ private:
         }
       }
 
-      command.latency_ms = current_latency_ms;
+      command.latency_ms = static_cast<float>(latency_config.observation_sec * 1000.0);
       command.kick_power = std::clamp(
         command.kick_power, 0.f,
         static_cast<float>(

@@ -7,7 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
-#include <crane_latency_estimator/latency_estimator.hpp>
+#include <crane_world_model_publisher/yaw_response_lag_estimator.hpp>
 #include <deque>
 #include <functional>
 #include <utility>
@@ -38,10 +38,10 @@ Series sample(const std::function<double(double)> & f, int count)
   return s;
 }
 
-LatencyEstimator::LagEstimate estimate(
+YawResponseLagEstimator::LagEstimate estimate(
   const Series & cmd, const Series & obs, double min_correlation = MIN_CORRELATION)
 {
-  return LatencyEstimator::estimateLagMs(
+  return YawResponseLagEstimator::estimateLagMs(
     cmd, obs, MAX_LAG_MS, RESAMPLE_DT_MS, min_correlation, MIN_CMD_STDDEV);
 }
 }  // namespace
@@ -121,6 +121,39 @@ TEST(EstimateLagMs, CorrelationBelowThresholdReturnsNaNLagButKeepsCorrelation)
   const auto r = estimate(cmd, obs, 1.5);
   EXPECT_TRUE(std::isnan(r.lag_ms));
   EXPECT_GT(r.correlation, 0.99);
+}
+
+TEST(EstimateLagMs, WrappedAnglesGiveSameResultAsUnwrapped)
+{
+  // π を中心に振れるので、±π を何度もまたぐ
+  const auto wrap = [](double a) { return std::remainder(a, 2.0 * M_PI); };
+  const auto cmd = sample([&](double t) { return wrap(M_PI + chirp(t)); }, 500);
+  const auto obs = sample([&](double t) { return wrap(M_PI + chirp(t - 0.1)); }, 500);
+  const auto r = estimate(cmd, obs);
+  const auto expected =
+    estimate(sample(chirp, 500), sample([](double t) { return chirp(t - 0.1); }, 500));
+  EXPECT_DOUBLE_EQ(r.lag_ms, 100.0);
+  EXPECT_NEAR(r.correlation, expected.correlation, 1e-6);
+  EXPECT_NEAR(r.cmd_stddev, expected.cmd_stddev, 1e-6);
+}
+
+TEST(EstimateLagMs, ConstantCommandNearPiIsNotEstimated)
+{
+  // 一定の向きが +π と −π の間で揺れても、動いた指令とはみなさない
+  const auto cmd =
+    sample([](double t) { return std::sin(100.0 * t) > 0.0 ? M_PI - 0.001 : -M_PI + 0.001; }, 500);
+  const auto r = estimate(cmd, sample(chirp, 500));
+  EXPECT_TRUE(std::isnan(r.lag_ms));
+  EXPECT_LT(r.cmd_stddev, 0.01);
+}
+
+TEST(EstimateLagMs, ConstantRateTurnIsNotEstimated)
+{
+  // 等角速度で回り続けると ±π をまたぐ。折り返しを外した直線同士では、遅れが一意に決まらない
+  const auto wrap = [](double a) { return std::remainder(a, 2.0 * M_PI); };
+  const auto cmd = sample([&](double t) { return wrap(3.0 * t); }, 500);
+  const auto obs = sample([&](double t) { return wrap(3.0 * (t - 0.1)); }, 500);
+  EXPECT_TRUE(std::isnan(estimate(cmd, obs).lag_ms));
 }
 
 }  // namespace crane

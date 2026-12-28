@@ -154,7 +154,7 @@ export class OverviewTab {
             return [`<tr><td>${label}</td><td class="${high ? 'rd-warn' : ''}">${formatLatencyRich(e)}</td></tr>`];
         }).join('');
         return rows ? `
-            <div class="rd-section-title">Latency</div>
+            <div class="rd-section-title">Yaw response lag</div>
             <table><tbody>${rows}</tbody></table>` : '';
     }
 }

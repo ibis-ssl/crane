@@ -40,7 +40,7 @@ protected:
       {"unicast_to_robot_ip", false}, {"target_address", "127.0.0.1"},
       {"sim_port_base", 50990},       {"position_control.config_port", 50998},
       {"no_movement", no_movement},   {"kick_power_limit_straight", 0.5},
-      {"kick_power_limit_chip", 0.8}, {"latency_ms", 12.5},
+      {"kick_power_limit_chip", 0.8},
     };
     overrides.insert(overrides.end(), extra.begin(), extra.end());
     options.parameter_overrides(overrides);
@@ -87,6 +87,9 @@ protected:
     WorldModel wm;
     const auto now = rclcpp::Clock(RCL_ROS_TIME).now();
     wm.header.stamp = now;
+    wm.latency_config.valid = latency_config_valid_;
+    wm.latency_config.observation_sec = 0.0125;
+    wm.latency_config.actuation_sec = 0.08;  // 機体へは送らない
     crane_msgs::msg::RobotInfo robot;
     robot.id = 1;
     robot.available_vision = true;
@@ -132,6 +135,7 @@ protected:
   rclcpp::Publisher<RobotCommands>::SharedPtr commands_pub_;
   rclcpp::Subscription<RobotCommands>::SharedPtr sent_sub_;
   std::vector<RobotCommands> sent_;
+  bool latency_config_valid_{true};
 };
 
 TEST_F(SenderCallbackTest, DoesNotSendBeforeWorldModel)
@@ -142,6 +146,22 @@ TEST_F(SenderCallbackTest, DoesNotSendBeforeWorldModel)
   commands_pub_->publish(msg);
   spinUntil([] { return false; }, 500ms);
   EXPECT_TRUE(sent_.empty());
+}
+
+TEST_F(SenderCallbackTest, DoesNotSendWithoutLatencyConfig)
+{
+  startSender(false);
+  latency_config_valid_ = false;
+  publishWorldModel(0ms);
+  RobotCommands msg;
+  msg.robot_commands.push_back(command(1));
+  commands_pub_->publish(msg);
+  spinUntil([] { return false; }, 500ms);
+  EXPECT_TRUE(sent_.empty());
+
+  latency_config_valid_ = true;
+  publishWorldModel(0ms);
+  EXPECT_TRUE(send(msg).has_value());
 }
 
 TEST_F(SenderCallbackTest, ClampsKickAndDribbleAndFillsLatency)

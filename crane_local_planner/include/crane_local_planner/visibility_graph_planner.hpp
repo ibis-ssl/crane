@@ -110,7 +110,8 @@ private:
   // 8番機の制動の遅れの実測は 0.21〜0.27 s
   double penalty_area_reaction_time_ = 0.3;
   visibility_graph::CrashAvoidanceConfig crash_avoidance_;
-  double latency_compensation_time_ = 0.0;
+  // 経路の刈り込みと頂点の切替に使う自機位置を、world model の遅れの設定（観測 + 作動）だけ進めるか
+  bool enable_latency_compensation_ = false;
   double lateral_acceleration_ = 1.3;
   double corner_tolerance_ = 0.10;
   bool enable_corner_speed_limit_ = true;

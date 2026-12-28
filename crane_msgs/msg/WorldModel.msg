@@ -19,6 +19,9 @@ BallInfo ball_info
 # slack の計算設定（world_model_publisher が唯一の読み込み元）
 SlackTimeConfig slack_config
 
+# 観測と指令の遅れの設定（world_model_publisher が唯一の読み込み元）
+LatencyConfig latency_config
+
 RobotInfo[] robot_info_ours
 RobotInfo[] robot_info_theirs
 

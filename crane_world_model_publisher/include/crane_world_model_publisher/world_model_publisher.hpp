@@ -102,6 +102,7 @@ private:
   // 物理設定はこのノードだけがパラメータとファイルから読み、/world_model で配る。
   crane_msgs::msg::BallPhysicsConfig ball_physics_config_msg_;
   crane_msgs::msg::SlackTimeConfig slack_config_msg_;
+  crane_msgs::msg::LatencyConfig latency_config_msg_;
   rclcpp::Subscription<crane_msgs::msg::GameAnalysis>::SharedPtr sub_game_analysis_;
   crane_msgs::msg::GameAnalysis latest_game_analysis_msg_;
   std::mutex latest_game_analysis_msg_mutex_;

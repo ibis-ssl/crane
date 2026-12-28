@@ -342,6 +342,12 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
   [[nodiscard]] auto getSlackConfig() const -> const SlackTimeConfig & { return slack_config_; }
   auto setSlackConfig(const SlackTimeConfig & config) -> void { slack_config_ = config; }
 
+  // 観測と指令の遅れの設定。valid が false なら、値はまだ配られていない
+  [[nodiscard]] auto getLatencyConfig() const -> const crane_msgs::msg::LatencyConfig &
+  {
+    return latest_msg.latency_config;
+  }
+
   [[nodiscard]] auto ours() const -> const TeamInfo & { return ours_; }
   [[nodiscard]] auto theirs() const -> const TeamInfo & { return theirs_; }
   [[nodiscard]] auto ball() const -> const Ball & { return ball_; }

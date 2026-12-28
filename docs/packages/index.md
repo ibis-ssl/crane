@@ -4,7 +4,6 @@
 |---|---|
 | [crane_bringup](https://github.com/ibis-ssl/crane/tree/develop/crane_bringup) | システム統合起動とパラメータ・ノード管理 |
 | [crane_game_analyzer](https://github.com/ibis-ssl/crane/tree/develop/crane_game_analyzer) | 試合状況のリアルタイム分析・定量評価・ヒステリシス安定化 |
-| [crane_latency_estimator](https://github.com/ibis-ssl/crane/tree/develop/crane_latency_estimator) | システム内処理遅延・通信レイテンシの計測・推定 |
 | [crane_local_planner](https://github.com/ibis-ssl/crane/tree/develop/crane_local_planner) | 局所経路計画と動的障害物・ルールエリア衝突回避 |
 | [crane_msgs](https://github.com/ibis-ssl/crane/tree/develop/crane_msgs) | Craneシステム共通のROS 2メッセージ・サービス定義 |
 | [crane_play_switcher](https://github.com/ibis-ssl/crane/tree/develop/crane_play_switcher) | 審判コマンド解釈とプレイ状況（PlaySituation）遷移判定 |

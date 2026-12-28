@@ -4,6 +4,7 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
+#include <cmath>
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
 #include <crane_physics/ball_physics_model.hpp>
 #include <crane_physics/slack_time_config.hpp>
@@ -13,6 +14,7 @@
 #include <crane_world_model_publisher/visualization_manager.hpp>
 #include <crane_world_model_publisher/world_model_data_provider.hpp>
 #include <crane_world_model_publisher/world_model_publisher.hpp>
+#include <limits>
 #include <sstream>
 
 namespace crane
@@ -111,6 +113,26 @@ WorldModelPublisherComponent::WorldModelPublisherComponent(const rclcpp::NodeOpt
   RCLCPP_INFO(get_logger(), "  time_step: %.2f s", slack_config.time_step);
   RCLCPP_INFO(get_logger(), "  slack_time_offset: %.2f s", slack_config.slack_time_offset);
 
+  // 既定値を持たない。設定し忘れたときに、遅れ 0 として機体へ送らないため
+  constexpr double UNSET = std::numeric_limits<double>::quiet_NaN();
+  latency_config_msg_.observation_sec =
+    crane::get_or_declare_parameter(this, "latency.observation_sec", UNSET);
+  latency_config_msg_.actuation_sec =
+    crane::get_or_declare_parameter(this, "latency.actuation_sec", UNSET);
+  const auto is_valid_latency = [](double sec) { return std::isfinite(sec) && sec >= 0.0; };
+  latency_config_msg_.valid = is_valid_latency(latency_config_msg_.observation_sec) &&
+                              is_valid_latency(latency_config_msg_.actuation_sec);
+  if (latency_config_msg_.valid) {
+    RCLCPP_INFO(
+      get_logger(), "遅れの設定: 観測 %.3f s、作動 %.3f s", latency_config_msg_.observation_sec,
+      latency_config_msg_.actuation_sec);
+  } else {
+    RCLCPP_ERROR(
+      get_logger(),
+      "latency.observation_sec / latency.actuation_sec が未設定か不正です。sender "
+      "は指令を送りません");
+  }
+
   ball_physics_config_msg_ = toMsg(loadBallPhysicsConfig(*this));
   RCLCPP_INFO(
     get_logger(), "ボールの転がり減速度: %.3f m/s^2", ball_physics_config_msg_.deceleration);
@@ -161,6 +183,7 @@ auto WorldModelPublisherComponent::publishWorldModel() -> void
   auto msg = data_provider_->getMsg();
   msg.ball_info.physics_config = ball_physics_config_msg_;
   msg.slack_config = slack_config_msg_;
+  msg.latency_config = latency_config_msg_;
 
   // wrapper_->update(msg)はlatest_msg = world_modelという丸ごと代入のため、
   // update()より後にwrapper_へ追加したチェックポイントしか生き残らない。

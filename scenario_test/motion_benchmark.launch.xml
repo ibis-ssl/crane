@@ -10,7 +10,7 @@
   <arg name="kp" default="12.0"/>
   <arg name="deceleration" default="6.5"/>
   <arg name="robot_deceleration" default="5.5"/>
-  <arg name="latency_compensation_time" default="0.0"/>
+  <arg name="enable_latency_compensation" default="false"/>
   <arg name="lateral_acceleration" default="1.3"/>
   <arg name="corner_tolerance" default="0.10"/>
   <arg name="enable_corner_speed_limit" default="false"/>
@@ -21,7 +21,7 @@
     <param name="planning_deceleration" value="$(var planning_deceleration)"/>
     <param name="planning_acceleration" value="$(var planning_acceleration)"/>
     <param name="update_rate_hz" value="0.0"/>
-    <param name="visibility_graph.latency_compensation_time" value="$(var latency_compensation_time)"/>
+    <param name="visibility_graph.enable_latency_compensation" value="$(var enable_latency_compensation)"/>
     <param name="visibility_graph.lateral_acceleration" value="$(var lateral_acceleration)"/>
     <param name="visibility_graph.corner_tolerance" value="$(var corner_tolerance)"/>
     <param name="visibility_graph.enable_corner_speed_limit" value="$(var enable_corner_speed_limit)"/>
@@ -34,7 +34,6 @@
     <param name="target_address" value="127.0.0.1"/>
     <param name="target_port" value="12345"/>
     <param name="sim_port_base" value="12400"/>
-    <param name="latency_ms" value="0.0"/>
     <param name="kick_power_limit_straight" value="1.0"/>
     <param name="kick_power_limit_chip" value="1.0"/>
     <param name="position_control.kp" value="$(var kp)"/>
@@ -65,5 +64,7 @@
     <param name="tracker_address" value="224.5.23.2"/>
     <param name="tracker_port" value="11010"/>
     <param name="field_geometry_config_path" value="field_geometry_div_b.yaml"/>
+    <param name="latency.observation_sec" value="0.0"/>
+    <param name="latency.actuation_sec" value="0.08"/>
   </node>
 </launch>

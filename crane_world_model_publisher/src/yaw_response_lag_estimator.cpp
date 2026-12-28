@@ -7,8 +7,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <crane_latency_estimator/latency_estimator.hpp>
 #include <crane_utils/parameter.hpp>
+#include <crane_world_model_publisher/yaw_response_lag_estimator.hpp>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -16,8 +16,8 @@
 namespace crane
 {
 
-LatencyEstimator::LatencyEstimator(const rclcpp::NodeOptions & options)
-: Node("latency_estimator", options)
+YawResponseLagEstimator::YawResponseLagEstimator(const rclcpp::NodeOptions & options)
+: Node("yaw_response_lag_estimator", options)
 {
   buffer_seconds_ = crane::get_or_declare_parameter(this, "buffer_seconds", 5.0);
   resample_dt_ms_ = crane::get_or_declare_parameter(this, "resample_dt_ms", 10.0);
@@ -47,7 +47,8 @@ LatencyEstimator::LatencyEstimator(const rclcpp::NodeOptions & options)
   estimation_timer_ = create_wall_timer(interval_ms, [this]() { onEstimationTimer(); });
 }
 
-double LatencyEstimator::interpolate(const std::deque<std::pair<double, double>> & data, double t)
+double YawResponseLagEstimator::interpolate(
+  const std::deque<std::pair<double, double>> & data, double t)
 {
   if (data.empty()) return 0.0;
   if (t <= data.front().first) return data.front().second;
@@ -60,14 +61,29 @@ double LatencyEstimator::interpolate(const std::deque<std::pair<double, double>>
   return it_prev->second + alpha * (it->second - it_prev->second);
 }
 
-LatencyEstimator::LagEstimate LatencyEstimator::estimateLagMs(
-  const std::deque<std::pair<double, double>> & cmd,
-  const std::deque<std::pair<double, double>> & obs, double max_lag_ms, double resample_dt_ms,
-  double min_correlation, double min_cmd_stddev)
+std::deque<std::pair<double, double>> YawResponseLagEstimator::unwrap(
+  const std::deque<std::pair<double, double>> & data)
+{
+  auto out = data;
+  for (size_t i = 1; i < out.size(); ++i) {
+    out[i].second =
+      out[i - 1].second + std::remainder(data[i].second - data[i - 1].second, 2.0 * M_PI);
+  }
+  return out;
+}
+
+YawResponseLagEstimator::LagEstimate YawResponseLagEstimator::estimateLagMs(
+  const std::deque<std::pair<double, double>> & cmd_wrapped,
+  const std::deque<std::pair<double, double>> & obs_wrapped, double max_lag_ms,
+  double resample_dt_ms, double min_correlation, double min_cmd_stddev)
 {
   constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
 
-  if (cmd.size() < 10 || obs.size() < 10) return {NaN, 0.0, NaN};
+  if (cmd_wrapped.size() < 10 || obs_wrapped.size() < 10) return {NaN, 0.0, NaN};
+
+  // 折り返したまま補間・相関すると、±π をまたぐところで約 2π の段差が信号になる
+  const auto cmd = unwrap(cmd_wrapped);
+  const auto obs = unwrap(obs_wrapped);
 
   double t_start = std::max(cmd.front().first, obs.front().first);
   double t_end = std::min(cmd.back().first, obs.back().first);
@@ -95,6 +111,7 @@ LatencyEstimator::LagEstimate LatencyEstimator::estimateLagMs(
 
   int L = static_cast<int>(max_lag_ms / resample_dt_ms);
   double best_corr = -2.0;
+  double worst_corr = 2.0;
   int best_lag = 0;
   for (int lag = -L; lag <= L; ++lag) {
     // 重なり区間だけの平均・標準偏差で正規化する（ピアソン相関）。全区間の c_std・o_std で割ると、
@@ -123,53 +140,67 @@ LatencyEstimator::LagEstimate LatencyEstimator::estimateLagMs(
     if (c_var <= 0.0 || o_var <= 0.0) continue;
 
     const double corr = cov / std::sqrt(c_var * o_var);
+    worst_corr = std::min(worst_corr, corr);
     if (corr > best_corr) {
       best_corr = corr;
       best_lag = lag;
     }
   }
 
+  // 等角速度の旋回は、平均を引くと切片だけが違う直線になる。
+  // どのずれでも相関がほぼ 1 で、遅れが決まらない
+  constexpr double MIN_CORRELATION_SPREAD = 0.05;
+  if (best_corr - worst_corr < MIN_CORRELATION_SPREAD) return {NaN, best_corr, c_std};
+
   if (best_corr < min_correlation) return {NaN, best_corr, c_std};
   return {best_lag * resample_dt_ms, best_corr, c_std};
 }
 
-void LatencyEstimator::trimBuffer(std::deque<std::pair<double, double>> & buf, double oldest_t)
+void YawResponseLagEstimator::trimBuffer(
+  std::deque<std::pair<double, double>> & buf, double oldest_t)
 {
   while (!buf.empty() && buf.front().first < oldest_t) {
     buf.pop_front();
   }
 }
 
-double LatencyEstimator::applyEma(double prev, double next) const
+double YawResponseLagEstimator::applyEma(double prev, double next) const
 {
   if (std::isnan(prev)) return next;
   if (std::isnan(next)) return prev;
   return ema_alpha_ * next + (1.0 - ema_alpha_) * prev;
 }
 
-void LatencyEstimator::onRobotCommands(const crane_msgs::msg::RobotCommands::SharedPtr msg)
+void YawResponseLagEstimator::onRobotCommands(const crane_msgs::msg::RobotCommands::SharedPtr msg)
 {
   const double t = rclcpp::Time(msg->header.stamp).seconds();
   const double cutoff = t - buffer_seconds_;
   for (const auto & cmd : msg->robot_commands) {
+    if (!std::isfinite(cmd.target_theta)) {
+      continue;
+    }
     auto & buf = buffers_[cmd.robot_id];
     buf.cmd.emplace_back(t, static_cast<double>(cmd.target_theta));
     trimBuffer(buf.cmd, cutoff);
   }
 }
 
-void LatencyEstimator::onWorldModel(const crane_msgs::msg::WorldModel::SharedPtr msg)
+void YawResponseLagEstimator::onWorldModel(const crane_msgs::msg::WorldModel::SharedPtr msg)
 {
   const double t = rclcpp::Time(msg->header.stamp).seconds();
   const double cutoff = t - buffer_seconds_;
   for (const auto & info : msg->robot_info_ours) {
+    if (!std::isfinite(info.pose.theta)) {
+      continue;
+    }
     auto & buf = buffers_[info.id];
     buf.obs_world.emplace_back(t, info.pose.theta);
     trimBuffer(buf.obs_world, cutoff);
   }
 }
 
-void LatencyEstimator::onRobotFeedback(const crane_msgs::msg::RobotFeedbackArray::SharedPtr msg)
+void YawResponseLagEstimator::onRobotFeedback(
+  const crane_msgs::msg::RobotFeedbackArray::SharedPtr msg)
 {
   for (const auto & fb : msg->feedback) {
     if (!std::isfinite(fb.yaw_angle)) {
@@ -183,7 +214,7 @@ void LatencyEstimator::onRobotFeedback(const crane_msgs::msg::RobotFeedbackArray
   }
 }
 
-void LatencyEstimator::onEstimationTimer()
+void YawResponseLagEstimator::onEstimationTimer()
 {
   crane_msgs::msg::LatencyEstimationArray out;
   out.header.stamp = now();

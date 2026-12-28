@@ -57,6 +57,11 @@ rclcpp_components_register_nodes(${PROJECT_NAME}_component "crane::WorldModelPub
 ament_auto_add_executable(${PROJECT_NAME}_node src/world_model_publisher_node.cpp)
 target_link_libraries(${PROJECT_NAME}_node ${PROJECT_NAME}_component glog)
 
+ament_auto_add_executable(yaw_response_lag_estimator_node
+  src/yaw_response_lag_estimator.cpp
+  src/yaw_response_lag_estimator_node.cpp
+)
+
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
@@ -76,6 +81,10 @@ if(BUILD_TESTING)
   ament_auto_add_gtest(test_robot_odom_fallback test/test_robot_odom_fallback.cpp)
   ament_auto_add_gtest(test_tracker_stale_detector test/test_tracker_stale_detector.cpp)
   ament_auto_add_gtest(test_tracker_frame_gate test/test_tracker_frame_gate.cpp)
+  ament_auto_add_gtest(test_yaw_response_lag_estimator
+    test/test_yaw_response_lag_estimator.cpp
+    src/yaw_response_lag_estimator.cpp
+  )
 endif()
 
 ament_auto_package(USE_SCOPED_HEADER_INSTALL_DIR INSTALL_TO_SHARE config)
