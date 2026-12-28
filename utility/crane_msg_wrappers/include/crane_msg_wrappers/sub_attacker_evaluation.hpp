@@ -27,9 +27,12 @@ double evaluateSubAttackerPosition(const Point & p, const WorldModelWrapper & wo
 /**
  * @brief ボールの周りから、スコアが最も高い SubAttacker の待ち位置を探す
  *
+ * @param from 今の機体の位置。渡すと、確定したパスの線に近づかずに行ける位置だけから選ぶ。
+ *             nullopt なら、線から離れた位置だけから選ぶ
  * @return 待ち位置。スコアが正になる位置がなければ nullopt
  */
-auto findSubAttackerPosition(const WorldModelWrapper & world_model) -> std::optional<Point>;
+auto findSubAttackerPosition(
+  const WorldModelWrapper & world_model, const std::optional<Point> & from) -> std::optional<Point>;
 
 }  // namespace crane
 

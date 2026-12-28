@@ -345,6 +345,30 @@ TEST_F(AttackSessionTest, ReceiverTakesOverAfterKick)
   EXPECT_LT(cost(wm->getOurRobot(plan.receiver_id)), cost(wm->getOurRobot(plan.kicker_id)));
 }
 
+TEST_F(AttackSessionTest, SharesPassLineOnlyWhilePassIsActive)
+{
+  session->setAllocatedRobots({1});
+  EXPECT_FALSE(wm->pass_line);
+  const auto plan = commit();
+  ASSERT_TRUE(wm->pass_line);
+  EXPECT_EQ(wm->pass_line->first, wm->ball().pos);
+  EXPECT_EQ(wm->pass_line->second, Point(plan.receive_point.x, plan.receive_point.y));
+  kick(plan);
+  ASSERT_EQ(session->getPhase(), Phase::KICKED);
+  ASSERT_TRUE(wm->pass_line);
+  EXPECT_EQ(wm->pass_line->first, wm->ball().pos);
+  session->onDeactivated(msg.play_situation);
+  EXPECT_FALSE(wm->pass_line);
+}
+
+TEST_F(AttackSessionTest, ClearsPassLineWhenAborted)
+{
+  commit();
+  msg.play_situation.command.value = crane_msgs::msg::PlaySituation::STOP;
+  step();
+  EXPECT_FALSE(wm->pass_line);
+}
+
 // 見失ったボールは、最後の位置で止まったように見える
 TEST_F(AttackSessionTest, KeepsReceivingWhileBallIsNotDetected)
 {

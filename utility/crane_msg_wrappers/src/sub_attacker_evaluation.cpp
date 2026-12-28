@@ -85,12 +85,15 @@ double evaluateSubAttackerPosition(const Point & p, const WorldModelWrapper & wo
   return score;
 }
 
-auto findSubAttackerPosition(const WorldModelWrapper & world_model) -> std::optional<Point>
+auto findSubAttackerPosition(
+  const WorldModelWrapper & world_model, const std::optional<Point> & from) -> std::optional<Point>
 {
   std::optional<Point> best_position;
   double best_score = 0.0;
   for (const auto & p : getDPPSPoints(world_model.ball().pos, 0.25, 10.0, 64)) {
-    if (!world_model.point_checker.isFieldInside(p) || world_model.point_checker.isPenaltyArea(p)) {
+    if (
+      !world_model.point_checker.isFieldInside(p) || world_model.point_checker.isPenaltyArea(p) ||
+      !world_model.isClearOfPass(from.value_or(p), p)) {
       continue;
     }
     if (const double score = evaluateSubAttackerPosition(p, world_model); score > best_score) {

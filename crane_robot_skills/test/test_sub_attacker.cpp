@@ -104,6 +104,16 @@ TEST_F(SubAttackerTest, MovesToGivenWaitPosition)
   EXPECT_FLOAT_EQ(stay.position_target_mode.front().target_x, 0.0f);
   EXPECT_FLOAT_EQ(stay.position_target_mode.front().target_y, 0.0f);
 }
+
+// 受け手へ向かうパスを、横から蹴り返さない
+TEST_F(SubAttackerTest, DoesNotRedirectCommittedPass)
+{
+  const double side = wm->getAttackGoalCenter().x() > 0.0 ? 1.0 : -1.0;
+  const Point ball(3.0 * side, 0.4);
+  wm->pass_line = Segment{ball, Point(-1.0 * side, 0.4)};
+  const auto command = run(ball, Vector2(-3.0 * side, 0.0));
+  EXPECT_FALSE(command.local_planner_config.disable_ball_avoidance);
+}
 }  // namespace crane
 
 auto main(int argc, char ** argv) -> int
