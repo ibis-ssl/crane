@@ -108,6 +108,21 @@ def test_no_difference_between_opponents():
     assert "z の差" not in text
 
 
+def test_no_difference_between_opponent_versions():
+    matches = [make_match(tag=t, number=i) for i, t in enumerate("xyz")]
+    for match, version in zip(matches, "112", strict=True):
+        match.meta["condition"].update(
+            name=match.meta["condition"]["crane_tag"],
+            opponent="crane",
+            opponent_crane_tag="match-" + version * 40,
+        )
+    conditions = group_by_condition(matches)
+    text = render(conditions, matches, find_baseline(conditions, "x"))
+    assert "crane match-111111111, crane match-222222222" in text
+    assert "y の差" in text
+    assert "z の差" not in text
+
+
 def test_old_result_without_opponent_is_against_tigers(tmp_path):
     meta = make_match().meta
     del meta["condition"]["opponent"]

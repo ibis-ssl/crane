@@ -374,6 +374,9 @@ class MatchController:
                 "END_GAME" if name == "NEXT_STAGE" else name for name in priority
             )
         actions = self.get_continue_actions()
+        # GCが自分で実行する。代行すると2回目のNEXT_COMMANDになり、GCがクラッシュすることがある
+        if actions and actions[0].get("state") == "READY_AUTO":
+            return False
         usable = {
             a.get("type"): a
             for a in actions
