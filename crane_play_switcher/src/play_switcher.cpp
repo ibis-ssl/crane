@@ -43,12 +43,21 @@ PlaySwitcher::PlaySwitcher(const rclcpp::NodeOptions & options)
     std::chrono::duration<double>(REFEREE_WATCHDOG_PERIOD_SEC),
     [this]() { check_referee_timeout(); });
 
+  // 実機の単体試験向け。起動直後から ROBOT_TEST を注入した状態にする
+  if (crane::get_or_declare_parameter(this, "initial_session", "HALT") == "ROBOT_TEST") {
+    is_test_mode_injected_ = true;
+    is_startup_test_mode_ = true;
+    play_situation_msg.command =
+      getSituationCommandNamedInt(crane_msgs::msg::PlaySituation::INJECTION);
+  }
+
   session_injection_sub = create_subscription<std_msgs::msg::String>(
     "/session_injection", 1, [&](const std_msgs::msg::String & msg) {
       // イベント注入（次のレフェリーイベント発生まで有効。
       // ROBOT_TEST の場合は明示的解除またはHALTまで保持）
       RCLCPP_INFO_STREAM(this->get_logger(), "[SESSION_INJECTION] " << msg.data);
       is_test_mode_injected_ = (msg.data == "ROBOT_TEST");
+      is_startup_test_mode_ = is_startup_test_mode_ && is_test_mode_injected_;
       play_situation_msg.command =
         getSituationCommandNamedInt(crane_msgs::msg::PlaySituation::INJECTION);
       play_situation_msg.header.stamp = now();
@@ -67,10 +76,20 @@ auto PlaySwitcher::referee_callback(const robocup_ssl_msgs::msg::Referee & msg) 
     RCLCPP_WARN(get_logger(), "レフェリーメッセージの受信が復帰しました");
   }
 
-  // ROBOT_TEST 注入中は、緊急停止（HALT）以外の外部レフェリーコマンドによる自動上書きを抑制
+  // ROBOT_TEST 注入中は、新しく出された緊急停止（HALT）以外の外部レフェリーコマンドによる
+  // 自動上書きを抑制する。出続けているだけの HALT では解除しない（解除すると、HALT の次の
+  // コマンドで勝手に試合状況へ移る）。定期再送は command_counter が変わらない
+  const bool is_new_halt = has_received_referee_ &&
+                           msg.command.value == robocup_ssl_msgs::msg::RefereeCommand::HALT &&
+                           (latest_raw_referee.command.value != msg.command.value ||
+                            latest_raw_referee.command_counter != msg.command_counter);
+  has_received_referee_ = true;
+  bool releases_test_mode = false;
   if (is_test_mode_injected_) {
-    if (msg.command.value == robocup_ssl_msgs::msg::RefereeCommand::HALT) {
+    if (is_new_halt) {
       is_test_mode_injected_ = false;
+      is_startup_test_mode_ = false;
+      releases_test_mode = true;
     } else {
       latest_raw_referee = msg;
       return;
@@ -158,6 +177,12 @@ auto PlaySwitcher::referee_callback(const robocup_ssl_msgs::msg::Referee & msg) 
     }
   }
 
+  // HALT が出ている状態で出し直された HALT は RAW コマンドが変化しないので、ここで反映する
+  if (releases_test_mode && !next_play_situation) {
+    next_play_situation = PlaySituation::HALT;
+    inplay_command_info.reason = "HALT：テストモードを解除";
+  }
+
   if (
     next_play_situation != std::nullopt &&
     next_play_situation.value() != static_cast<int>(play_situation_msg.command.value)) {
@@ -194,6 +219,14 @@ void PlaySwitcher::check_referee_timeout()
 {
   using crane_msgs::msg::PlaySituation;
   constexpr double REFEREE_TIMEOUT_SEC = 1.0;
+
+  // 起動時指定の ROBOT_TEST はレフェリー不在でも STOP に移さない。起動時は受信側の接続前に
+  // 配信しても届かないので、解除されるまで繰り返し配信する
+  if (is_startup_test_mode_) {
+    play_situation_msg.header.stamp = now();
+    play_situation_pub->publish(play_situation_msg);
+    return;
+  }
 
   const rclcpp::Time current_time = now();
   const double elapsed_sec = crane::getElapsedSec(last_referee_recv_time_, current_time);

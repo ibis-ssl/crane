@@ -8,7 +8,7 @@
 
 生成をやり直して committed 版と突き合わせる。ヘッダが動いたらここが落ちる。
 落ちたときは `python3 tools/gen_layout.py` で再生成し、AGENTS.md の通り
-Orion_CM4 と G474 の robot_packet.h も同期すること。
+specs/common/control_packet.md と送受信側の配置を照合すること。
 """
 
 import subprocess
@@ -51,7 +51,7 @@ def test_layout_matches_header() -> None:
     assert not differences, (
         f"layout.py が robot_packet.h と食い違っている: {differences}。"
         "`python3 tools/gen_layout.py` で再生成し、パケット仕様の変更なら "
-        "Orion_CM4 / G474 との同期と統合通信テストを行う（docs/network.md）。"
+        "specs の対応版を確認し、統合通信テストを行う（docs/network.md）。"
     )
 
     extra = {

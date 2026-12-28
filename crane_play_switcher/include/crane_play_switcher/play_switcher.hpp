@@ -49,6 +49,11 @@ private:
 
   bool is_test_mode_injected_ = false;
 
+  // 起動パラメータで ROBOT_TEST に入り、まだ解除されていない
+  bool is_startup_test_mode_ = false;
+
+  bool has_received_referee_ = false;
+
   struct LastCommandChangedState
   {
     rclcpp::Time stamp;

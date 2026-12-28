@@ -10,11 +10,14 @@
 #include <chrono>
 #include <crane_geometry/boost_geometry.hpp>
 #include <crane_geometry/interval.hpp>
+#include <crane_robot_skills/attack_action.hpp>
 #include <crane_robot_skills/goal_kick.hpp>
 #include <crane_robot_skills/kick_old.hpp>
 #include <crane_robot_skills/receive.hpp>
 #include <crane_robot_skills/skill_base.hpp>
 #include <memory>
+#include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -57,9 +60,8 @@ public:
     visualizer->drawCenteredLabel(robot()->pose.pos + Vector2(0., 0.5), s, "white", 50);
   }
 
-  std::optional<uint8_t> pass_receiver_id = std::nullopt;
-
-  Point kick_target{Point::Zero()};
+  /// KICK で実行する行動。何をするかは攻撃セッションが決めて、毎周期 run() の前に入れる
+  AttackAction action;
 
   KickOld kick_skill;
 
@@ -74,6 +76,8 @@ private:
   // KICK状態の進捗タイムアウト用
   std::chrono::steady_clock::time_point kick_state_entry_time{};
   bool in_kick_state = false;
+
+  std::optional<AttackActionType> last_logged_action;
 };
 }  // namespace crane::skills
 #endif  // CRANE_ROBOT_SKILLS__ATTACKER_HPP_

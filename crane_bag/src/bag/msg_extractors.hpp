@@ -23,6 +23,7 @@ WorldModel extract_world_model(const RosMsgParser::FlatMessage & flat);
 PlaySituation extract_play_situation(const RosMsgParser::FlatMessage & flat);
 RobotCommands extract_robot_commands(const RosMsgParser::FlatMessage & flat);
 GameAnalysis extract_game_analysis(const RosMsgParser::FlatMessage & flat);
+PassPlan extract_pass_plan(const RosMsgParser::FlatMessage & flat);
 RobotSelectResults extract_robot_select_results(const RosMsgParser::FlatMessage & flat);
 LogMessage extract_log_message(const RosMsgParser::FlatMessage & flat);
 Referee extract_referee(const RosMsgParser::FlatMessage & flat);

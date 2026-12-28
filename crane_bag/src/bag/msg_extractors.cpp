@@ -37,6 +37,11 @@ struct FlatValueMap
     for (const auto & [fv, var] : flat.value) {
       if (var.getTypeID() == RosMsgParser::STRING) {
         text[fv.toStdString()] = var.extract<std::string>();
+      } else if (var.getTypeID() == RosMsgParser::INT64) {
+        // convert<double>() は 2^53 を超える整数（ナノ秒の時刻など）で丸めが出ると例外を投げる
+        numeric[fv.toStdString()] = static_cast<double>(var.extract<int64_t>());
+      } else if (var.getTypeID() == RosMsgParser::UINT64) {
+        numeric[fv.toStdString()] = static_cast<double>(var.extract<uint64_t>());
       } else {
         numeric[fv.toStdString()] = var.convert<double>();
       }
@@ -278,8 +283,23 @@ GameAnalysis extract_game_analysis(const RosMsgParser::FlatMessage & flat)
   GameAnalysis ga;
   ga.recommended_attacker_id = m.get_i32(p + "/recommended_attacker_id");
   ga.attacker_suitability_score = m.get_f(p + "/attacker_suitability_score");
-  ga.pass_target_id = m.get_i32(p + "/pass_target_id");
+  ga.pass_target_id = static_cast<int32_t>(m.get_d_exact(p + "/pass_target_id", -1.0));
   return ga;
+}
+
+// ─── PassPlan ─────────────────────────────────────────────────────────────────
+
+PassPlan extract_pass_plan(const RosMsgParser::FlatMessage & flat)
+{
+  const FlatValueMap m(flat);
+  const std::string & p = m.prefix;
+
+  PassPlan plan;
+  plan.plan_id = m.get_u32(p + "/plan_id");
+  plan.state = m.get_u8(p + "/state");
+  plan.kicker_id = m.get_i32(p + "/kicker_id");
+  plan.receiver_id = m.get_i32(p + "/receiver_id");
+  return plan;
 }
 
 // ─── RobotSelectResults ───────────────────────────────────────────────────────

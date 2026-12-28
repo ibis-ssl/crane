@@ -78,7 +78,7 @@ TEST(GoldenVectors, SerializerReproducesCommittedBytes)
     EXPECT_EQ(actual, found->second)
       << vector.name << " のバイト列が基準と違う。robot_packet.h を変えたなら "
       << "ros2 run crane_packet_forge dump_golden > test/golden_vectors.json で再生成し、"
-      << "Orion_CM4 と G474 の robot_packet.h も同期する";
+      << "specs/common/control_packet.md と送受信側の配置を照合する";
   }
 }
 

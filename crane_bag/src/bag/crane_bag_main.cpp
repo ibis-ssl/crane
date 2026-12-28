@@ -349,7 +349,7 @@ static void cmd_pass(const Args & args)
   std::fprintf(stderr, "Reading %s ...\n", args.bag_path.c_str());
   ReadOptions opts;
   // 接触タイミングの精度が要るため全レートで読む（ダウンサンプルなし）
-  opts.topics = {"/world_model"};
+  opts.topics = {"/world_model", "/pass_plan"};
   opts.time_range = args.time_range;
   auto data = BagReader::read(args.bag_path, opts);
 

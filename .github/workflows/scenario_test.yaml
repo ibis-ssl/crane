@@ -3,7 +3,13 @@ name: scenario test
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
   merge_group:
+
+concurrency:
+  # 新しい push だけでなく、PR のマージ・クローズ (closed) でも実行中のジョブを止める
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 env:
   PYTHON_VERSION: '3.12'
@@ -17,7 +23,8 @@ permissions:
 
 jobs:
   create_scenario_test_image:
-    name: build image for scenario test
+    name: build image and run unit tests
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     env:
       DEBIAN_FRONTEND: noninteractive
@@ -26,10 +33,6 @@ jobs:
       matrix:
         rosdistro: [jazzy]
     steps:
-      - name: free disk
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: false
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -47,28 +50,30 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # 保存は develop の docker_build.yaml だけが行う（PR ごとに保存すると 10GB の上限を圧迫する）
       - name: Restore compiler cache
-        id: ccache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: cache-mount
-          key: scenario-ccache-v2-${{ runner.os }}-${{ hashFiles('dependency_jazzy.repos', 'docker/Dockerfile') }}-${{ github.sha }}
+          key: docker-ccache-v3-${{ runner.os }}-${{ hashFiles('dependency_jazzy.repos', 'docker/Dockerfile') }}-${{ github.sha }}
           restore-keys: |
-            scenario-ccache-v2-${{ runner.os }}-${{ hashFiles('dependency_jazzy.repos', 'docker/Dockerfile') }}-
-            docker-ccache-v2-${{ runner.os }}-${{ hashFiles('dependency_jazzy.repos', 'docker/Dockerfile') }}-
-            scenario-ccache-v2-${{ runner.os }}-
-            docker-ccache-v2-${{ runner.os }}-
+            docker-ccache-v3-${{ runner.os }}-${{ hashFiles('dependency_jazzy.repos', 'docker/Dockerfile') }}-
+            docker-ccache-v3-${{ runner.os }}-
 
       - name: Inject compiler cache into BuildKit
         uses: reproducible-containers/buildkit-cache-dance@v3
         with:
           builder: ${{ steps.buildx.outputs.name }}
           cache-dir: cache-mount
+          # キーは actions/cache の path、id は Dockerfile の --mount の id と一致させる
           cache-map: |
             {
-              "crane-ccache": "/root/.ccache"
+              "cache-mount": {
+                "target": "/root/.ccache",
+                "id": "crane-ccache"
+              }
             }
-          skip-extraction: ${{ steps.ccache.outputs.cache-hit }}
+          skip-extraction: true
 
       - name: Build and push image
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -85,11 +90,6 @@ jobs:
             type=registry,ref=ghcr.io/${{ github.repository }}:scenario-develop
             type=gha,scope=scenario-develop
             type=gha,scope=scenario
-          # mode=max は中間ステージのレイヤも全部キャッシュするため、リポジトリあたり
-          # 10GB の Actions Cache をすぐ食い潰す（実測 10.55GB で上限超過し、
-          # 「error writing layer blob: failed to reserve cache」でビルドが落ちた）。
-          # ステージ間の再利用は上の type=registry,ref=... が担っているので min で足りる。
-          cache-to: type=gha,mode=min,scope=scenario-develop
 
       - name: Build image for fork pull request
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
@@ -107,6 +107,21 @@ jobs:
             type=gha,scope=scenario-develop
             type=gha,scope=scenario
 
+      # 直前のビルドの build ステージを再利用するため、再コンパイルは発生しない
+      - name: Run unit tests
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: unit-test
+          cache-from: |
+            type=registry,ref=ghcr.io/${{ github.repository }}:deps-jazzy
+            type=gha,scope=scenario-develop
+
+      - name: Show disk usage
+        if: always()
+        run: df -h /
+
       - name: Upload fork image
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
         uses: actions/upload-artifact@v5
@@ -115,43 +130,8 @@ jobs:
           path: /tmp/scenario-image.tar
           retention-days: 1
 
-  setup_scenario_test_library:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Cache virtual environment
-        id: cache-venv
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ env.PYTHON_VERSION }}-${{ hashFiles('scenario_test/**/*.py') }}-robocup-scenario
-          restore-keys: |
-            ${{ runner.os }}-pip-${{ env.PYTHON_VERSION }}-
-
-      - name: Install robocup_scenario_test library
-        run: |
-          python -m venv env
-          source env/bin/activate
-          python -m pip install --upgrade pip
-          sudo apt update
-          sudo apt install -y protobuf-compiler
-          # 本家は更新が止まっているため ibis-ssl のフォークを使う。commit SHA 固定の理由は
-          # scripts/scenario_test/setup_env.sh のコメントを参照。
-          pip install -v git+https://github.com/ibis-ssl/robocup_scenario_test@941afdb7da384d7ef5901ca2ab814dd7689f5ba2
-          pip install pytest
-
   scenario_test:
-    needs: [create_scenario_test_image, setup_scenario_test_library]
+    needs: [create_scenario_test_image]
     strategy:
       fail-fast: false
       matrix:
@@ -165,10 +145,6 @@ jobs:
 
     runs-on: ubuntu-latest
     steps:
-      - name: free disk
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: false
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0

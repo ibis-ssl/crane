@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <crane_geometry/boost_geometry.hpp>
 #include <crane_physics/bang_bang_trajectory.hpp>
+#include <crane_physics/robot_motion_profile.hpp>
 
 namespace crane
 {
@@ -26,7 +27,8 @@ namespace crane
  */
 inline auto getTravelTimeTrapezoidal(
   const Point & current_pos, const Vector2 & current_vel, const Point & target,
-  const double max_acceleration, const double max_velocity) -> double
+  const double max_acceleration, const double max_velocity, const double max_deceleration = 0.0)
+  -> double
 {
   double dist = (target - current_pos).norm();
   if (dist < 1e-6) {
@@ -37,9 +39,19 @@ inline auto getTravelTimeTrapezoidal(
   double v0 = current_vel.dot(dir);
 
   BangBangTrajectory1D traj;
-  traj.generate(0.0, dist, v0, max_velocity, max_acceleration);
+  traj.generate(0.0, dist, v0, max_velocity, max_acceleration, max_deceleration);
 
   return traj.getTotalTime();
+}
+
+/// @brief 運動プロファイルを指定して移動時間を計算する
+inline auto getTravelTime(
+  const Point & current_pos, const Vector2 & current_vel, const Point & target,
+  const RobotMotionProfile & profile) -> double
+{
+  return getTravelTimeTrapezoidal(
+    current_pos, current_vel, target, profile.max_acceleration, profile.max_velocity,
+    profile.max_deceleration);
 }
 
 /**
@@ -55,7 +67,8 @@ inline auto getTravelTimeTrapezoidal(
  */
 inline auto getPredictedPositionTrapezoidal(
   const Point & current_pos, const Vector2 & current_vel, const Point & target_pos,
-  const double time, const double max_acceleration, const double max_velocity) -> Point
+  const double time, const double max_acceleration, const double max_velocity,
+  const double max_deceleration = 0.0) -> Point
 {
   double dist = (target_pos - current_pos).norm();
   if (dist < 1e-6) {
@@ -70,7 +83,7 @@ inline auto getPredictedPositionTrapezoidal(
   double v0 = current_vel.dot(dir);
 
   BangBangTrajectory1D traj;
-  traj.generate(0.0, dist, v0, max_velocity, max_acceleration);
+  traj.generate(0.0, dist, v0, max_velocity, max_acceleration, max_deceleration);
 
   if (time >= traj.getTotalTime()) {
     return target_pos;
@@ -78,6 +91,16 @@ inline auto getPredictedPositionTrapezoidal(
 
   double traveled_distance = traj.getPosition(time);
   return current_pos + dir * traveled_distance;
+}
+
+/// @brief 運動プロファイルを指定して、指定時間後の予測位置を計算する
+inline auto getPredictedPosition(
+  const Point & current_pos, const Vector2 & current_vel, const Point & target_pos,
+  const double time, const RobotMotionProfile & profile) -> Point
+{
+  return getPredictedPositionTrapezoidal(
+    current_pos, current_vel, target_pos, time, profile.max_acceleration, profile.max_velocity,
+    profile.max_deceleration);
 }
 
 /**
@@ -96,17 +119,18 @@ inline auto getPredictedPositionTrapezoidal(
  * @param max_acceleration 最大加速度 [m/s^2]
  * @param max_velocity 最大速度 [m/s]
  * @param circling_radius 迂回オフセットの基準半径 [m]
+ * @param max_deceleration 最大減速度 [m/s^2]（0 以下のときは最大加速度と同じ値を使う）
  * @return 移動時間 [s]
  */
 inline auto getTravelTimeWithApproachPenalty(
   const Point & current_pos, const Vector2 & current_vel, const Point & intercept_point,
   const Vector2 & ball_velocity, const double max_acceleration, const double max_velocity,
-  const double circling_radius = 0.15) -> double
+  const double circling_radius = 0.15, const double max_deceleration = 0.0) -> double
 {
   double ball_speed = ball_velocity.norm();
   if (ball_speed < 1e-3) {
     return getTravelTimeTrapezoidal(
-      current_pos, current_vel, intercept_point, max_acceleration, max_velocity);
+      current_pos, current_vel, intercept_point, max_acceleration, max_velocity, max_deceleration);
   }
 
   Vector2 robot_to_intercept = intercept_point - current_pos;
@@ -120,7 +144,7 @@ inline auto getTravelTimeWithApproachPenalty(
 
   if (alignment <= 0.0) {
     return getTravelTimeTrapezoidal(
-      current_pos, current_vel, intercept_point, max_acceleration, max_velocity);
+      current_pos, current_vel, intercept_point, max_acceleration, max_velocity, max_deceleration);
   }
 
   // ウェイポイント: インターセプト地点から垂直方向 + ボール後方側にオフセット
@@ -136,10 +160,10 @@ inline auto getTravelTimeWithApproachPenalty(
   double v0 = current_vel.dot((waypoint - current_pos).normalized());
 
   BangBangTrajectory1D traj;
-  traj.generate(0.0, total_dist, v0, max_velocity, max_acceleration);
+  traj.generate(0.0, total_dist, v0, max_velocity, max_acceleration, max_deceleration);
 
   double straight_time = getTravelTimeTrapezoidal(
-    current_pos, current_vel, intercept_point, max_acceleration, max_velocity);
+    current_pos, current_vel, intercept_point, max_acceleration, max_velocity, max_deceleration);
   return std::max(traj.getTotalTime(), straight_time);
 }
 

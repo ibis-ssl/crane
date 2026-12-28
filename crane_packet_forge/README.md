@@ -136,9 +136,9 @@ python3 ../scenario_test/inject_feedback.py --robot-id 7 --duration 10 --multica
 - フィードバックは同期バイトと byte 2 の CRC-8/ATM（byte 3..127 対象）の両方で判定します
   （[フィードバックパケット](https://github.com/ibis-ssl/specs/blob/main/common/feedback_packet.md)）
 
-## レイアウトの正本
+## 通信仕様とレイアウトの生成元
 
-[robot_packet.h](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/include/crane_sender/robot_packet.h) が正本です。
+パケット形式は [specsの制御パケット](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md) に従います。生成元はCraneの [robot_packet.h](https://github.com/ibis-ssl/crane/blob/develop/crane_sender/include/crane_sender/robot_packet.h) です。
 `crane_packet_forge/layout.py` はそこからの **生成物** で、手で編集しません。
 
 ```bash
@@ -150,7 +150,7 @@ ros2 run crane_packet_forge dump_golden > test/golden_vectors.json  # 基準ベ�
 名前から推測してはいけません — mode 3 の `target_global_velocity_theta` は名前が theta でも
 **±M_PI ではなく ±32.767** です。
 
-パケット仕様を変えるときは Crane / Orion_CM4 / G474 の同期と統合通信テストが要ります。
+パケット仕様を変えるときは [通信の変更手順](../docs/network.md#通信仕様を変更するとき)に従ってください。
 [ネットワークと実機通信](https://github.com/ibis-ssl/crane/blob/develop/docs/network.md#通信仕様を変更するとき)と
 [定義と実装の参照先](https://github.com/ibis-ssl/specs/blob/main/common/control_packet.md#定義と実装の参照先)を参照してください。
 

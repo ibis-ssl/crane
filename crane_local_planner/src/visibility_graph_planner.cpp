@@ -10,8 +10,10 @@
 #include <cmath>
 #include <crane_geometry/geometry_operations.hpp>
 #include <crane_msg_wrappers/command_wrapper_base.hpp>
+#include <crane_msg_wrappers/play_situation_wrapper.hpp>
 #include <crane_msgs/msg/play_situation.hpp>
 #include <crane_utils/parameter.hpp>
+#include <optional>
 #include <robocup_ssl_msgs/msg/referee.hpp>
 #include <string>
 
@@ -49,8 +51,23 @@ VisibilityGraphPlanner::VisibilityGraphPlanner(rclcpp::Node & node)
   crane::get_or_declare_parameter(node, "max_vel", max_velocity_);
   crane::get_or_declare_parameter(node, "stop_state_max_velocity", stop_state_max_velocity_);
   crane::get_or_declare_parameter(node, "field_boundary_offset", field_boundary_offset_);
-  crane::get_or_declare_parameter(node, "penalty_area_offset", penalty_area_offset_);
-  crane::get_or_declare_parameter(node, "penalty_area_offset_stop", penalty_area_offset_stop_);
+  crane::get_or_declare_parameter(node, "penalty_area_reaction_time", penalty_area_reaction_time_);
+
+  crane::get_or_declare_parameter(node, "crash_speed_limit", crash_avoidance_.speed_limit);
+  crane::get_or_declare_parameter(node, "crash_safety_margin", crash_avoidance_.safety_margin);
+  crane::get_or_declare_parameter(node, "crash_avoidance_distance", crash_avoidance_.distance);
+  crane::get_or_declare_parameter(
+    node, "crash_avoidance_decel_distance", crash_avoidance_.decel_distance);
+  if (crash_avoidance_.distance <= crash_avoidance_.decel_distance) {
+    RCLCPP_ERROR(
+      node.get_logger(),
+      "crash_avoidance_distance (%.2f) は crash_avoidance_decel_distance (%.2f) より"
+      "大きくしてください。既定値に戻します",
+      crash_avoidance_.distance, crash_avoidance_.decel_distance);
+    const visibility_graph::CrashAvoidanceConfig defaults;
+    crash_avoidance_.distance = defaults.distance;
+    crash_avoidance_.decel_distance = defaults.decel_distance;
+  }
 
   crane::get_or_declare_parameter(node, "visibility_graph.prediction_horizon", prediction_horizon_);
   crane::get_or_declare_parameter(node, "visibility_graph.safety_margin", safety_margin_);
@@ -110,19 +127,8 @@ auto VisibilityGraphPlanner::buildObstacles(
     }
   }
 
-  // ペナルティエリアの障害物設定 STOPのときはマージンを変える。
-  if (
-    !command.local_planner_config.disable_goal_area_avoidance &&
-    world_model->getMsg().play_situation.command.value != crane_msgs::msg::PlaySituation::HALT) {
-    const bool stop = world_model->getMsg().play_situation.referee_raw.command.value ==
-                      robocup_ssl_msgs::msg::RefereeCommand::STOP;
-    const double offset = stop ? penalty_area_offset_stop_ : penalty_area_offset_;
-    obstacles.push_back(
-      visibility_graph::Obstacle::makeBox(expandedPenaltyAreaForAvoidance(
-        world_model->getOurPenaltyArea(), world_model->getOurGoalCenter(), offset)));
-    obstacles.push_back(
-      visibility_graph::Obstacle::makeBox(expandedPenaltyAreaForAvoidance(
-        world_model->getTheirPenaltyArea(), world_model->getTheirGoalCenter(), offset)));
+  for (const auto & area : penaltyAreasToAvoid(command)) {
+    obstacles.push_back(visibility_graph::Obstacle::makeBox(area));
   }
 
   // シチュエーションに応じたボールの障害物設定
@@ -233,7 +239,13 @@ auto VisibilityGraphPlanner::selectPath(
   // 障害物が直線経路から退いた場合は即座に最短の直線へ戻す。
 
   const std::vector<Point> direct_path{current, goal};
-  const bool direct_path_visible = visibility_graph_.isPathVisible(direct_path, obstacles);
+  // 目標が現在位置と同じ（その場で停止）でも、禁止域の中なら外へ出す経路を探す
+  const bool inside_static = visibility_graph::isInsideStaticObstacle(current, obstacles);
+  if (inside_static) {
+    retained.clear();
+  }
+  const bool direct_path_visible =
+    !inside_static && visibility_graph_.isPathVisible(direct_path, obstacles);
   const auto now = std::chrono::steady_clock::now();
   const bool full_replan_due = now >= state.next_full_replan;
   const auto action =
@@ -286,6 +298,64 @@ auto VisibilityGraphPlanner::selectPath(
   return selected;
 }
 
+auto VisibilityGraphPlanner::penaltyAreasToAvoid(
+  const crane_msgs::msg::RobotCommand & command) const -> std::vector<Box>
+{
+  if (
+    command.local_planner_config.disable_goal_area_avoidance ||
+    world_model->getMsg().play_situation.command.value == crane_msgs::msg::PlaySituation::HALT) {
+    return {};
+  }
+  const auto margin = getPenaltyAreaMargin(world_model->getMsg().play_situation);
+  return {
+    expandedPenaltyAreaForAvoidance(
+      world_model->getOurPenaltyArea(), world_model->getOurGoalCenter(), margin.ours),
+    expandedPenaltyAreaForAvoidance(
+      world_model->getTheirPenaltyArea(), world_model->getTheirGoalCenter(), margin.theirs)};
+}
+
+auto VisibilityGraphPlanner::addPenaltyAreaApproachFactor(
+  crane_msgs::msg::RobotCommand & command, const Point & current, double deceleration) const -> void
+{
+  if (penalty_area_reaction_time_ <= 0.0) {
+    return;
+  }
+  const Vector2 velocity(command.current_velocity.x, command.current_velocity.y);
+  double limit = max_velocity_;
+  for (const auto & area : penaltyAreasToAvoid(command)) {
+    limit = visibility_graph::boxApproachSpeedLimit(
+      current, velocity, area, deceleration, penalty_area_reaction_time_, limit);
+  }
+  if (limit < max_velocity_) {
+    addMaxVelocityFactor(command, "VisibilityGraphPlanner ペナルティエリアへの接近速度制限", limit);
+  }
+}
+
+auto VisibilityGraphPlanner::addCrashAvoidanceFactor(
+  crane_msgs::msg::RobotCommand & command, const Point & current, const Vector2 & direction,
+  double max_velocity) const -> void
+{
+  if (command.local_planner_config.disable_crash_avoidance) {
+    return;
+  }
+  double limit = max_velocity;
+  std::optional<uint8_t> nearest_enemy;
+  for (const auto & enemy : world_model->theirs().robotsWhere().available().get()) {
+    const double candidate = visibility_graph::crashAvoidanceSpeedLimit(
+      current, direction, enemy->pose.pos, enemy->vel.linear, max_velocity, crash_avoidance_);
+    if (candidate < limit) {
+      limit = candidate;
+      nearest_enemy = enemy->id;
+    }
+  }
+  if (nearest_enemy) {
+    addMaxVelocityFactor(command, "VisibilityGraphPlanner 敵への接近速度制限", limit);
+    addOrUpdatePlanningFactor(
+      command, "CrashAvoidance",
+      "robot" + std::to_string(*nearest_enemy) + ":" + formatPlanningDouble(limit));
+  }
+}
+
 auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand & command)
   -> crane_msgs::msg::RobotCommand
 {
@@ -307,10 +377,28 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
   const Point current(command.current_pose.x, command.current_pose.y);
   const auto & input = command.position_target_mode.front();
   Point goal(input.target_x, input.target_y);
+  if (!current.allFinite()) {
+    // 現在位置が分からないと、止まる位置も経路も決められない。車輪を止める
+    result.stop_flag = true;
+    auto & output = result.position_target_mode.front();
+    output.target_x = 0.0;
+    output.target_y = 0.0;
+    output.terminal_velocity_x = 0.0;
+    output.terminal_velocity_y = 0.0;
+    output.speed_limit_at_target = 0.0;
+    output.path_valid = false;
+    path_states_.at(command.robot_id).valid = false;
+    addOrUpdatePlanningFactor(result, "VisibilityGraphStatus", "NAN_CURRENT");
+    return result;
+  }
+  const bool goal_is_finite = goal.allFinite();
+  if (!goal_is_finite) {
+    goal = current;
+  }
   if (!command.local_planner_config.disable_field_boundary) {
     const double half_width = world_model->fieldSize().x() / 2.0 + field_boundary_offset_;
     const double half_height = world_model->fieldSize().y() / 2.0 + field_boundary_offset_;
-    goal = clampPoint(goal, half_width, half_height);
+    goal = visibility_graph::clampInsideFieldBoundary(goal, half_width, half_height);
   }
   auto obstacles = buildObstacles(command.robot_id, command);
   Point planning_pos = current;
@@ -333,8 +421,11 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
     std::vector<Point> lookahead;
     for (size_t i = 0; i < count; ++i) {
       Point next(input.path_vertex_x[i], input.path_vertex_y[i]);
+      if (!next.allFinite()) {
+        break;
+      }
       if (!command.local_planner_config.disable_field_boundary) {
-        next = clampPoint(
+        next = visibility_graph::clampInsideFieldBoundary(
           next, world_model->fieldSize().x() / 2.0 + field_boundary_offset_,
           world_model->fieldSize().y() / 2.0 + field_boundary_offset_);
       }
@@ -368,8 +459,15 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
   if (isStopSpeedLimited()) {
     addMaxVelocityFactor(result, "VisibilityGraphPlanner STOP制限", stop_state_max_velocity_);
   }
-  const double max_velocity = resolveMaxVelocityFactors(result, max_velocity_);
+  // 保持経路の頂点 1 は射影点（経路への垂線の足）のことがあり、進行方向を表さない。
+  // 接近の向きには、機体に実際に送るサブゴールの方向を使う
+  addCrashAvoidanceFactor(
+    result, current, subgoal - current, resolveMaxVelocityFactors(result, max_velocity_));
   const double max_acceleration = resolveMaxAccelerationFactors(result, planning_acceleration);
+  const double deceleration =
+    visibility_graph::achievableDeceleration(planning_deceleration, max_acceleration);
+  addPenaltyAreaApproachFactor(result, current, deceleration);
+  const double max_velocity = resolveMaxVelocityFactors(result, max_velocity_);
 
   auto & output = result.position_target_mode.front();
   output.target_x = subgoal.x();
@@ -391,13 +489,13 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
   const double distance_after_subgoal =
     final_target ? 0.0 : std::max(0.0, remaining_distance - subgoal_arc_length);
   double terminal_speed = std::min(
-    max_velocity, std::sqrt(
-                    goal_terminal_speed * goal_terminal_speed +
-                    2.0 * planning_deceleration * distance_after_subgoal));
+    max_velocity,
+    std::sqrt(
+      goal_terminal_speed * goal_terminal_speed + 2.0 * deceleration * distance_after_subgoal));
   double corner_limited_speed = max_velocity;
   if (enable_corner_speed_limit_ && !final_target) {
     corner_limited_speed = visibility_graph::computeCornerLimitedSpeed(
-      path, subgoal_arc_length, planning_deceleration, lateral_acceleration_, corner_tolerance_,
+      path, subgoal_arc_length, deceleration, lateral_acceleration_, corner_tolerance_,
       max_velocity);
     terminal_speed = std::min(terminal_speed, corner_limited_speed);
   }
@@ -496,17 +594,17 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
       }
       state.last_sent_intermediate_vertices = intermediate;
 
-      double path_end_speed = goal_terminal_speed;
+      // 速度上限を超える終端速度は CM4 が経路ごと拒否するので、上限で抑える
+      double path_end_speed = std::min(max_velocity, goal_terminal_speed);
       if (truncated) {
         const double tx_arc = visibility_graph::pathLength(tx_path);
         const double dist_after_tx = std::max(0.0, remaining_distance - tx_arc);
         path_end_speed = std::min(
-          max_velocity, std::sqrt(
-                          goal_terminal_speed * goal_terminal_speed +
-                          2.0 * planning_deceleration * dist_after_tx));
+          max_velocity,
+          std::sqrt(
+            goal_terminal_speed * goal_terminal_speed + 2.0 * deceleration * dist_after_tx));
         const double corner_at_end = visibility_graph::computeCornerLimitedSpeed(
-          path, tx_arc, planning_deceleration, lateral_acceleration_, corner_tolerance_,
-          max_velocity);
+          path, tx_arc, deceleration, lateral_acceleration_, corner_tolerance_, max_velocity);
         path_end_speed = std::min(path_end_speed, corner_at_end);
       }
 
@@ -524,7 +622,8 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
   }
 
   addOrUpdatePlanningFactor(
-    result, "VisibilityGraphStatus", remaining_distance < 1e-6 ? "HOLD" : "OK");
+    result, "VisibilityGraphStatus",
+    !goal_is_finite ? "NAN_TARGET" : (remaining_distance < 1e-6 ? "HOLD" : "OK"));
   addOrUpdatePlanningFactor(
     result, "VisibilityGraphPathLength", formatPlanningDouble(remaining_distance));
   addOrUpdatePlanningFactor(result, "VisibilityGraphNodes", std::to_string(path.size()));

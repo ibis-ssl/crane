@@ -1,0 +1,29 @@
+# crane 同士の対戦。青の crane と、その指令を受ける cm4-sim を足す。
+# 黄と同じホストで動くので、青のポートはすべて 1000 ずらし、ROS_DOMAIN_ID も分ける。
+services:
+  ssl-game-controller:
+    environment:
+      OPPONENT_NAME: ibis-blue
+
+  erforce-sim:
+    environment:
+      OPPONENT_SIM_ARGS: --ibis-opponent-port 13346 --ibis-opponent-feedback-port-base 51100
+
+  cm4-sim-blue:
+    extends:
+      file: docker-compose.yaml
+      service: cm4-sim
+    container_name: match_cm4_sim_blue
+    environment:
+      SIM_PORT_OFFSET: 1000
+
+  crane-blue:
+    extends:
+      file: docker-compose.yaml
+      service: crane
+    image: ghcr.io/ibis-ssl/crane:${OPPONENT_CRANE_TAG:-scenario-develop}
+    container_name: match_crane_blue
+    environment:
+      ROS_DOMAIN_ID: 1
+      # CRANE_LAUNCH_ARGS（黄だけに効く追加の引数）を置き換える。rosbag は容量が大きいので黄だけ記録する
+      CRANE_LAUNCH_ARGS: team:=ibis-blue team_color:=BLUE sim_port_offset:=1000 record:=false

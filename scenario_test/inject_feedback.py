@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """合成したロボット feedback パケットを crane_robot_receiver へ注入するツール。
 
-128 バイトのパケットレイアウトの正本は実機ファームウェア
-(G474_Orion_main の `Core/Src/ai_comm.c` sendRobotInfo()) であり、
+128 バイトの配置は specs/common/feedback_packet.md で定義する。
 `crane_robot_receiver/include/crane_robot_receiver/robot_feedback_protocol.hpp`
 はその crane 側の対応表である。
-注入するパケットは crane の受信側ではなく実機の送信側に合わせること。
+注入するパケットも同じ仕様から作る。
 
 cm4_sim がまだ無くても、crane 側の feedback 受信経路だけを検証できる。
 

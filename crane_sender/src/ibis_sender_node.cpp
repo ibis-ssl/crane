@@ -49,7 +49,7 @@ constexpr int AI_CMD_V2_ROBOT_NUM = 11;
 // 先頭は機体 ID ではなくコマンド本体の byte 1 と同じ CHECK_COUNTER。
 // 機体は実機なら宛先 IP、sim なら宛先で識別される
 constexpr int AI_CMD_V2_PACKET_SIZE = AI_CMD_V2_SIZE + 1;
-// 位置制御設定パケットのフォーマット版（Orion_CM4 cm4/bridge/config_packet.h の byte 4）
+// 位置制御設定パケットのフォーマット版（specs/common/config_packet.md の byte 4）
 constexpr uint8_t POSITION_CONTROL_CONFIG_VERSION = 2;
 // version 3 は version 2 に lateral_acceleration / path_deceleration / lookahead_distance を
 // 足した 40 バイト（specs common/motion_control_packets.md「位置制御設定：version 3」）。
@@ -151,7 +151,7 @@ private:
   // 経路頂点を追従に使うか。false なら基本指令（サブゴール＋終端速度）だけを使う
   bool atlas_use_path_ = true;
   // PAD_POLAR 経路で送るモード。5 = Mode 5 A1（既定）、3 = Mode 3。
-  // A1 の既定値は Orion_CM4 の参照 GUI（host/apps/main_network_gui.py）と同じ。
+  // A1 の形式は specs/common/control_modes.md を参照。
   int atlas_pad_polar_mode_ = 5;
   double atlas_agility_ = 1.0;           // 機動性 0..1
   double atlas_yaw_priority_ = 0.6;      // 方位優先度 0..1
@@ -256,6 +256,10 @@ public:
     crane::get_or_declare_parameter(this, "position_control.kp", position_control_kp_);
     crane::get_or_declare_parameter(
       this, "position_control.deceleration", position_control_deceleration_);
+    // Atlas の位置制御は sender が閉じる。CM4 の遅延補償を通らず無線の遅れもループに入るので、
+    // 遅延補償と組み合わせて決めた position_control.kp / deceleration は使わない
+    crane::get_or_declare_parameter(this, "atlas_position_control.kp", 2.0);
+    crane::get_or_declare_parameter(this, "atlas_position_control.deceleration", 3.0);
     crane::get_or_declare_parameter(
       this, "position_control.tolerance", position_control_tolerance_);
     crane::get_or_declare_parameter(this, "position_control.ki", position_control_ki_);
@@ -357,8 +361,8 @@ private:
   {
     const auto & pm = command.position_target_mode.front();
     atlas_position_control::Config cfg;
-    cfg.kp = get_parameter("position_control.kp").as_double();
-    cfg.deceleration = get_parameter("position_control.deceleration").as_double();
+    cfg.kp = get_parameter("atlas_position_control.kp").as_double();
+    cfg.deceleration = get_parameter("atlas_position_control.deceleration").as_double();
     cfg.tolerance = get_parameter("position_control.tolerance").as_double();
     cfg.lateral_acceleration = get_parameter("position_control.lateral_acceleration").as_double();
     cfg.path_deceleration = get_parameter("position_control.path_deceleration").as_double();
@@ -406,7 +410,11 @@ private:
       std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     in.velocity_mode = command.control_mode == RobotCommand::POLAR_VELOCITY_TARGET_MODE &&
                        !command.polar_velocity_target_mode.empty();
-    in.stop_requested = command.stop_flag;
+    // Orion は CM4 と Main が古い Vision で止まるが、PAD_POLAR の指令にはその判定が無い。
+    // トラッカーのパケットが途絶えると available_vision も立ったままなので、経過時間でも止める
+    const bool vision_lost = isVisionLostForAtlas(command, packet);
+    in.stop_requested = command.stop_flag || vision_lost;
+    addOrUpdatePlanningFactor(command, "SenderAtlasVisionLost", vision_lost ? "1" : "0");
     if (in.velocity_mode) {
       in.velocity_r = command.polar_velocity_target_mode.front().target_velocity_r;
       in.velocity_theta = command.polar_velocity_target_mode.front().target_velocity_theta;
@@ -465,7 +473,7 @@ private:
         robot_id, static_cast<double>(in.velocity_r), static_cast<double>(measured_speed),
         out.stall_count);
     }
-    // 実際に送る値を bag に残す（床座標の極座標速度は yaw0 を引いた後の値）。停滞の解析に使う
+    // 実際に送る値を bag に残す（方向と目標方位はフィールド座標）。停滞の解析に使う
     addOrUpdatePlanningFactor(
       command, "SenderPadPolarWire",
       std::format(
@@ -479,7 +487,7 @@ private:
         out.stall_recovery ? 1 : 0, out.stall_count, out.stall_s, measured_speed,
         in.measured_speed_valid ? 1 : 0));
 
-    // 仕様: PAD_POLAR の指令は Mode 3 で、FLAGS は PAD_POLAR・Vision 有効・STOP_EMERGENCY に限る。
+    // Atlas の Mode 3 / 5 は Vision の有無と独立してフィールド基準を指定する。
     // キック・ドリブルは 0。bit 6・7（経路・連番）は 0。
     // スキルが出したキック・ドリブル指令は command に残し、パケットには載せない。
     // 「指令は出たが送っていない」ことを bag で確認できるよう、抑止した値を残す。
@@ -491,6 +499,7 @@ private:
           command.chip_enable ? 1 : 0, static_cast<double>(command.dribble_power)));
     }
     packet.pad_polar = true;
+    packet.field_yaw = true;
     packet.stop_emergency = out.stop_emergency;
     packet.enable_chip = false;
     packet.kick_power = 0.0f;
@@ -657,19 +666,30 @@ private:
     freeifaddrs(interfaces);
   }
 
-  // Radxa へ送る観測位置。world model が odom 代用中なら最後の正常な観測、それ以外は current_pose。
-  std::pair<double, double> selectVisionObservation(const crane_msgs::msg::RobotCommand & command)
+  // world model の味方機体。無ければ nullptr
+  const crane_msgs::msg::RobotInfo * findOurRobot(uint8_t robot_id) const
   {
-    if (world_model) {
-      for (const auto & robot : world_model->getMsg().robot_info_ours) {
-        if (robot.id != command.robot_id) continue;
-        const bool stamp_valid = robot.vision.stamp.sec != 0 || robot.vision.stamp.nanosec != 0;
-        return vision_observation::selectObservationXY(
-          command.current_pose.x, command.current_pose.y, robot.pose.x, robot.pose.y,
-          robot.vision.pose.x, robot.vision.pose.y, stamp_valid);
-      }
+    if (!world_model) return nullptr;
+    const auto & robots = world_model->getMsg().robot_info_ours;
+    const auto it = std::ranges::find(robots, robot_id, &crane_msgs::msg::RobotInfo::id);
+    return it == robots.end() ? nullptr : &*it;
+  }
+
+  // Atlas を止めるべきほど Vision が古いか。odom 代用中は、続けてよい期限を world model が管理して
+  // available_vision を落とすので、経過時間では止めない
+  bool isVisionLostForAtlas(
+    const crane_msgs::msg::RobotCommand & command, const RobotCommandV2 & packet)
+  {
+    if (!packet.is_vision_available) return true;
+    if (command.elapsed_time_ms_since_last_vision <= vision_observation::VISION_AGE_LIMIT_MS) {
+      return false;
     }
-    return {command.current_pose.x, command.current_pose.y};
+    // world model の配信自体が止まると、代用中の状態のまま残って期限も切れない
+    const auto & wm = world_model->getMsg();
+    const double wm_age_ms = (clock.now() - rclcpp::Time(wm.header.stamp)).nanoseconds() / 1e6;
+    if (wm_age_ms > vision_observation::VISION_AGE_LIMIT_MS) return true;
+    const auto * robot = findOurRobot(command.robot_id);
+    return robot == nullptr || !vision_observation::isOdomSubstituted(*robot);
   }
 
   RobotCommandV2 createRobotPacket(
@@ -692,13 +712,15 @@ private:
     packet.header = 0x00;
     packet.check_counter = counter;
     {
-      // odom 代用中は、制御用の current_pose（odom）ではなく最後の正常な観測を送る。
-      // 経過時間は観測の時刻から計算しているので、この組で Radxa の移動量の加算が整合する。
-      auto [obs_x, obs_y] = selectVisionObservation(command);
-      packet.vision_global_pos[0] = obs_x;
-      packet.vision_global_pos[1] = obs_y;
+      // 推定位置が観測でないとき（odom 代用など）は、最後の正常な観測を送る。
+      // 経過時間は観測の時刻から計算しているので、この組で機体側の移動量の加算が整合する。
+      const auto * robot = findOurRobot(command.robot_id);
+      const auto observation =
+        robot ? vision_observation::selectObservation(command, *robot) : command.current_pose;
+      packet.vision_global_pos[0] = observation.x;
+      packet.vision_global_pos[1] = observation.y;
+      packet.vision_global_theta = observation.theta;
     }
-    packet.vision_global_theta = command.current_pose.theta;
     packet.is_vision_available =
       std::count(available_ids.begin(), available_ids.end(), command.robot_id) == 1;
     packet.target_global_theta = command.target_theta;
@@ -851,7 +873,7 @@ private:
   }
 
   /**
-   * @brief 位置制御ゲインを CM4 へ送る（Orion_CM4 cm4/bridge/config_packet.h、28 バイト固定）
+   * @brief 位置制御ゲインを CM4 へ送る（specs/common/config_packet.md、v3 は specs/common/motion_control_packets.md）
    *
    * 位置制御ループは CM4 側で閉じているので、ゲインを変えるにはロボットへ届ける必要がある。
    * 指令パケットに相乗りさせないのは、64 バイトのレイアウトが crane / G474 / framework /
@@ -908,7 +930,7 @@ private:
     config_msg.ki = static_cast<float>(get_parameter("position_control.ki").as_double());
     config_msg.kd = static_cast<float>(get_parameter("position_control.kd").as_double());
 
-    // 並び順は Orion_CM4 cm4/bridge/config_packet.h の byte 8..27 と対応する。
+    // 並び順は specs/common/config_packet.md の byte 8..27 と対応する。
     const float values[5] = {
       config_msg.kp, config_msg.deceleration, config_msg.tolerance, config_msg.ki, config_msg.kd};
 

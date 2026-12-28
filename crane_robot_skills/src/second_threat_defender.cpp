@@ -8,11 +8,11 @@
 
 namespace crane::skills
 {
-void SecondThreatDefender::initialize() { setParameter("offset", 0.3); }
+void SecondThreatDefender::initialize() {}
 
 Status SecondThreatDefender::update()
 {
-  auto default_position = getDefaultPoint(world_model(), getParameter<double>("offset"));
+  auto default_position = getDefaultPoint(world_model());
   command->setTargetPosition(default_position).lookAtBall();
   return Status::RUNNING;
 }

@@ -385,6 +385,9 @@ std::unordered_set<std::string> topics_for_event_types(const std::vector<std::st
       topics.insert("/robot_commands");
     } else if (t == EVENT_BALL_SPEED || t == EVENT_GOAL || t == EVENT_PASS) {
       topics.insert("/world_model");
+      if (t == EVENT_PASS) {
+        topics.insert("/pass_plan");
+      }
     } else if (t == EVENT_FOUL) {
       topics.insert("/referee");
     }

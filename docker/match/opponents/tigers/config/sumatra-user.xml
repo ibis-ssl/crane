@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Sumatra は既定で両チームの機体へ指令を送る。黄色（crane）へ速度 0 を送り続け、crane の指令を打ち消すので止める -->
+<edu.tigers.sumatra.simulation.SimulationControlModule base="edu.tigers.sumatra.simulation.SimulationControlModule">
+    <controlYellowTeam>false</controlYellowTeam>
+</edu.tigers.sumatra.simulation.SimulationControlModule>

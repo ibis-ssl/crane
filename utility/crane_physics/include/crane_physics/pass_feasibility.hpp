@@ -20,11 +20,11 @@ struct ReceiveFeasibilityParams
   /// ここを低く見積もると「受け手が間に合わない」として候補を落とすが、指令上は
   /// 届くので機会を捨てるだけになる。ただしこれは指令上限であって達成値の保証では
   /// ないため、実挙動はシナリオテストで確認すること。
-  double receiver_max_acceleration = 5.0;
+  double receiver_max_acceleration = motion_profiles::PASS_RECEIVER.max_acceleration;
   /// 受け手の最大速度 [m/s]。同じく INPLAY 中に解決される上限（max_vel 既定 5.0。
   /// STOP 制限の factor は INPLAY では積まれない）と揃える。
   /// ただし飛行時間が 2 秒程度までは三角形プロファイルのままで、速度上限は効かない。
-  double receiver_max_velocity = 5.0;
+  double receiver_max_velocity = motion_profiles::PASS_RECEIVER.max_velocity;
   /// 望ましい受領点到達速度 [m/s]。
   ///
   /// 実測（ER-Force、減速度 0.36 m/s^2）で 1.5 は両方の軸で不利だった。

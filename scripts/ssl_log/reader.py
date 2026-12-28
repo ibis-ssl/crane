@@ -7,6 +7,7 @@ import math
 import struct
 from collections.abc import Iterator
 from pathlib import Path
+from typing import BinaryIO
 
 from google.protobuf.message import DecodeError
 
@@ -19,6 +20,7 @@ _MSG_TRACKER_2020 = 5
 _MSG_INDEX_2021 = 6
 
 _LOG_MAGIC = b"SSL_LOG_FILE"
+_GZIP_MAGIC = b"\x1f\x8b"
 _MSG_HEADER_FMT = ">qii"
 _MSG_HEADER_SIZE = 16
 
@@ -62,27 +64,36 @@ _COMMAND_NAMES = {
 
 def iter_messages(path: Path) -> Iterator[tuple[int, int, bytes]]:
     """ログファイルを走査し (timestamp_ns, msg_id, payload) を yield する."""
-    opener = gzip.open if str(path).endswith(".gz") else open
-    with opener(path, "rb") as f:
-        magic = f.read(12)
-        if magic != _LOG_MAGIC:
-            raise ValueError(f"SSL ログのマジックが不正です: {magic!r}")
-        (version,) = struct.unpack(">i", f.read(4))
-        if version != 1:
-            raise ValueError(f"未対応のバージョン: {version}")
-        while True:
-            hdr = f.read(_MSG_HEADER_SIZE)
-            if not hdr or len(hdr) < _MSG_HEADER_SIZE:
-                break
-            ts_ns, msg_id, length = struct.unpack(_MSG_HEADER_FMT, hdr)
-            if msg_id == _MSG_INDEX_2021:
-                break
-            if length <= 0 or length > 10_000_000:
-                break
-            payload = f.read(length)
-            if len(payload) < length:
-                break
-            yield ts_ns, msg_id, payload
+    with open(path, "rb") as f:
+        compressed = f.read(2) == _GZIP_MAGIC
+    # 記録中のファイル（.log.gz.partial）は gzip の末尾が無いので、読めたところまで使う
+    with gzip.open(path, "rb") if compressed else open(path, "rb") as f:
+        try:
+            yield from _iter_stream(f)
+        except EOFError:
+            return
+
+
+def _iter_stream(f: BinaryIO) -> Iterator[tuple[int, int, bytes]]:
+    magic = f.read(12)
+    if magic != _LOG_MAGIC:
+        raise ValueError(f"SSL ログのマジックが不正です: {magic!r}")
+    (version,) = struct.unpack(">i", f.read(4))
+    if version != 1:
+        raise ValueError(f"未対応のバージョン: {version}")
+    while True:
+        hdr = f.read(_MSG_HEADER_SIZE)
+        if not hdr or len(hdr) < _MSG_HEADER_SIZE:
+            break
+        ts_ns, msg_id, length = struct.unpack(_MSG_HEADER_FMT, hdr)
+        if msg_id == _MSG_INDEX_2021:
+            break
+        if length <= 0 or length > 10_000_000:
+            break
+        payload = f.read(length)
+        if len(payload) < length:
+            break
+        yield ts_ns, msg_id, payload
 
 
 def load_log(path: Path | str) -> LogData:

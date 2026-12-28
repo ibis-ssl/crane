@@ -4,6 +4,7 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
+#include <algorithm>
 #include <crane_geometry/geometry_operations.hpp>
 #include <crane_robot_skills/marker.hpp>
 
@@ -19,13 +20,15 @@ void Marker::initialize()
 
 Status Marker::update()
 {
-  constexpr double PENALTY_AREA_OFFSET = 0.2;
+  // 局所経路計画の余白より内側に目標を置くと、狙った位置からずらされる
+  const double margin = getPenaltyAreaMargin(world_model()->getMsg().play_situation).ours;
+  constexpr double LINE_OFFSET = 0.2;
+  const double line_offset = std::max(LINE_OFFSET, margin);
 
   auto marked_robot = world_model()->getTheirRobot(getParameter<int>("marking_robot_id"));
   if (!marked_robot->available()) {
     // マーク対象が存在しないためペナルティエリア正面中央（守備ライン上）で待機
-    auto [p1, p2, p3, p4] =
-      world_model()->getPenaltyAreaCorners(PENALTY_AREA_OFFSET, PENALTY_AREA_OFFSET);
+    auto [p1, p2, p3, p4] = world_model()->getPenaltyAreaCorners(line_offset, line_offset);
     command->setTargetPosition((p2 + p3) / 2.0, 0.1).lookAtBall();
     return Status::RUNNING;
   }
@@ -37,9 +40,13 @@ Status Marker::update()
   // penalty_areaモードのロジック: 守備ライン上の位置を計算し設定する
   // 交点が見つかれば RUNNING を返す、見つからなければ nullopt を返す（save_goalへフォールバック用）
   auto execute_penalty_area_mode = [&]() -> std::optional<Status> {
-    Segment enemy_to_goal{enemy_pos, world_model()->getOurGoalCenter()};
-    auto [p1, p2, p3, p4] =
-      world_model()->getPenaltyAreaCorners(PENALTY_AREA_OFFSET, PENALTY_AREA_OFFSET);
+    const Point goal = world_model()->getOurGoalCenter();
+    Segment enemy_to_goal{enemy_pos, goal};
+    if (line_offset > LINE_OFFSET) {
+      // ラインを広げたことで内側に入った敵には、その前のライン上に立つ
+      enemy_to_goal.first += (enemy_pos - goal).normalized();
+    }
+    auto [p1, p2, p3, p4] = world_model()->getPenaltyAreaCorners(line_offset, line_offset);
     Segment seg1{p1, p2}, seg2{p2, p3}, seg3{p3, p4};
 
     // 敵→ゴール線と守備ラインの交点を求める
@@ -105,7 +112,13 @@ Status Marker::update()
 
   // ペナルティエリア交差チェック: セグメントがペナルティエリア内に入らないよう調整
   {
-    constexpr double penalty_offset = 0.15;
+    const double penalty_offset = std::max(0.15, margin);
+    if (
+      mode == "save_goal" &&
+      world_model()->point_checker.isFriendPenaltyArea(enemy_pos, penalty_offset)) {
+      // 敵が境界の内側にいて、間に立てない
+      if (auto result = execute_penalty_area_mode()) return *result;
+    }
     Segment enemy_to_ref{enemy_pos, reference};
     auto intersection =
       world_model()->getIntersectionOurPenaltyArea(enemy_to_ref, penalty_offset, penalty_offset);

@@ -15,7 +15,7 @@ namespace crane
 // ROS に依存しないので、判定だけを単体テストできる。
 struct RobotOdomFallbackInput
 {
-  // 機体が 4WS（Atlas）か。Radxa(Orion_CM4) が odom を出すのは 4WS のみ。
+  // 機体が 4WS（Atlas）か。機種別の有効項目は specs/common/feedback_packet.md を参照。
   bool is_4ws{false};
   // ビジョンの最終更新からの経過 [s]。
   double vision_age_sec{0.0};

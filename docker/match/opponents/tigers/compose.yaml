@@ -1,0 +1,25 @@
+# TIGERs Mannheim の Sumatra。docker/match/docker-compose.yaml に重ねて使う（README の「対戦相手を足す」）。
+# 相対パスの基準は、このファイルではなく docker/match/ になる。
+services:
+  ssl-game-controller:
+    environment:
+      OPPONENT_NAME: TIGERs Mannheim
+
+  tigers-blue:
+    image: tigersmannheim/sumatra:latest
+    container_name: match_tigers_blue
+    network_mode: host
+    volumes:
+      - ./opponents/tigers/config/simulation_protocol_fixed.xml:/Sumatra/config/moduli/simulation_protocol.xml:ro
+      - ./opponents/tigers/config/sumatra-user.xml:/Sumatra/config/user.xml:ro
+    command:
+      - --headless
+      - --aiBlue
+      - --visionAddress
+      - 224.5.23.2:10020
+      - --refereeAddress
+      - 224.5.23.1:11003
+      - --matchStats
+      - --moduli
+      - simulation_protocol
+    restart: "no"

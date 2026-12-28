@@ -689,6 +689,50 @@ auto selectSubgoal(
   return choice;
 }
 
+auto boxApproachSpeedLimit(
+  const Point & position, const Vector2 & velocity, const Box & box, double deceleration,
+  double reaction_time, double max_velocity) -> double
+{
+  // 面に沿って走るときの速度の揺れで止まらないよう、面に垂直な速度はここまで許す [m/s]
+  constexpr double MIN_NORMAL_SPEED = 0.3;
+  const double speed = velocity.norm();
+  if (!position.allFinite() || !std::isfinite(speed) || speed < 1e-3 || deceleration <= 0.0) {
+    return max_velocity;
+  }
+  // 進行方向の半直線が最後にまたぐ面が、箱に入る面
+  double entry = 0.0;
+  double exit = std::numeric_limits<double>::infinity();
+  double normal_distance = 0.0;
+  double normal_ratio = 0.0;
+  const Point low(box.min_corner());
+  const Point high(box.max_corner());
+  for (int axis = 0; axis < 2; ++axis) {
+    const double v = velocity[axis];
+    if (std::abs(v) < 1e-9) {
+      if (position[axis] <= low[axis] || position[axis] >= high[axis]) {
+        return max_velocity;
+      }
+      continue;
+    }
+    const double near_face = v > 0.0 ? low[axis] : high[axis];
+    const double far_face = v > 0.0 ? high[axis] : low[axis];
+    const double time = (near_face - position[axis]) / v;
+    if (time >= entry) {
+      entry = time;
+      normal_distance = std::abs(near_face - position[axis]);
+      normal_ratio = std::abs(v) / speed;
+    }
+    exit = std::min(exit, (far_face - position[axis]) / v);
+  }
+  if (normal_ratio <= 0.0 || entry >= exit) {
+    return max_velocity;
+  }
+  const double lag_speed = deceleration * reaction_time;
+  const double normal_limit =
+    std::sqrt(lag_speed * lag_speed + 2.0 * deceleration * normal_distance) - lag_speed;
+  return std::min(max_velocity, std::max(normal_limit, MIN_NORMAL_SPEED) / normal_ratio);
+}
+
 auto computeCornerLimitedSpeed(
   const std::vector<Point> & path, double reference_arc_length, double planning_deceleration,
   double lateral_acceleration, double corner_tolerance, double max_velocity) -> double
@@ -791,6 +835,52 @@ auto appendLookaheadVertices(
     }
     path.push_back(next);
   }
+}
+
+auto crashAvoidanceSpeedLimit(
+  const Point & position, const Vector2 & direction, const Point & enemy_position,
+  const Vector2 & enemy_velocity, double max_velocity, const CrashAvoidanceConfig & config)
+  -> double
+{
+  const Vector2 to_enemy = enemy_position - position;
+  const double distance = to_enemy.norm();
+  if (distance >= config.distance || distance < 0.01 || direction.norm() < EPSILON) {
+    return max_velocity;
+  }
+  const Vector2 enemy_direction = to_enemy / distance;
+  const double approach_ratio = direction.normalized().dot(enemy_direction);
+  if (approach_ratio <= 0.0) {
+    return max_velocity;
+  }
+
+  const double enemy_approach = std::max(0.0, -enemy_velocity.dot(enemy_direction));
+  const double safe_approach =
+    std::max(config.min_approach_speed, config.speed_limit - enemy_approach - config.safety_margin);
+  const double factor =
+    1.0 -
+    std::clamp(
+      (distance - config.decel_distance) / (config.distance - config.decel_distance), 0.0, 1.0);
+  const double approach = max_velocity * approach_ratio;
+  const double max_approach = approach * (1.0 - factor) + safe_approach * factor;
+  if (approach <= max_approach) {
+    return max_velocity;
+  }
+  return std::min(max_velocity, max_approach / approach_ratio);
+}
+
+auto isInsideStaticObstacle(const Point & point, const std::vector<Obstacle> & obstacles) -> bool
+{
+  return std::any_of(obstacles.begin(), obstacles.end(), [&point](const Obstacle & obstacle) {
+    return !obstacle.is_dynamic_robot && obstacle.signedDistance(point) < -EDGE_CLEARANCE_EPSILON;
+  });
+}
+
+auto clampInsideFieldBoundary(const Point & point, double half_width, double half_height) -> Point
+{
+  constexpr double kInset = 2e-3;
+  return {
+    std::clamp(point.x(), -half_width + kInset, half_width - kInset),
+    std::clamp(point.y(), -half_height + kInset, half_height - kInset)};
 }
 
 }  // namespace crane::visibility_graph

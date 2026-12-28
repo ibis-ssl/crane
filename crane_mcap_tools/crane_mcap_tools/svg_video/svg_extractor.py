@@ -10,9 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from rclpy.serialization import deserialize_message
-
-from ..mcap_utils import get_message_type, open_sequential_reader, resolve_mcap_path
+from ..embedded_schema import make_decoders
+from ..mcap_utils import open_sequential_reader, resolve_mcap_path
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +45,6 @@ class SvgExtractor:
         """
         self.snapshot_topic = snapshot_topic
         self.update_topic = update_topic
-
-        self._msg_types: dict[str, Any] = {}
 
     def extract_from_mcap(
         self,
@@ -95,6 +92,7 @@ class SvgExtractor:
 
         # メッセージを収集してタイムスタンプ順にソート
         logger.info("Collecting all SVG messages...")
+        decoders = make_decoders(reader, {self.snapshot_topic, self.update_topic})
         messages: list[tuple[int, str, Any]] = []  # (timestamp, topic, msg)
 
         while reader.has_next():
@@ -106,8 +104,7 @@ class SvgExtractor:
                 break
 
             if topic in [self.snapshot_topic, self.update_topic]:
-                msg_type = get_message_type(topics_map[topic], self._msg_types)
-                msg = deserialize_message(data, msg_type)
+                msg = decoders[topic](data)
                 messages.append((timestamp, topic, msg))
 
         logger.info(f"Collected {len(messages)} messages")

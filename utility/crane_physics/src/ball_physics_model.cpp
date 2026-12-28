@@ -19,66 +19,6 @@ BallPhysicsModel::BallPhysicsModel() : config_({}) {}
 
 BallPhysicsModel::BallPhysicsModel(const Config & config) : config_(config) {}
 
-auto BallPhysicsModel::getStateTransitionMatrix(Ball::State state, double dt) const
-  -> Eigen::Matrix<double, 6, 6>
-{
-  Eigen::Matrix<double, 6, 6> F = Eigen::Matrix<double, 6, 6>::Identity();
-
-  // 位置更新 (x = x + v*dt)
-  F(0, 3) = dt;
-  F(1, 4) = dt;
-  F(2, 5) = dt;
-
-  switch (state) {
-    case Ball::State::STOPPED:
-      // 停止状態では速度は0のまま（デフォルトの単位行列）
-      break;
-
-    case Ball::State::ROLLING:
-      // 転がっているときは減速
-      {
-        double deceleration_factor = std::exp(-config_.deceleration * dt);
-        F(3, 3) = deceleration_factor;  // vx減速
-        F(4, 4) = deceleration_factor;  // vy減速
-        F(5, 5) = 0.0;                  // vzは0
-      }
-      break;
-
-    case Ball::State::FLYING:
-      // 飛んでいるときはXY速度は一定、Z速度は重力の影響
-      F(5, 5) = 1.0;  // Z速度は連続（重力は制御入力で処理）
-      break;
-  }
-
-  return F;
-}
-
-auto BallPhysicsModel::getControlInput(Ball::State state, double dt) const
-  -> Eigen::Matrix<double, 6, 1>
-{
-  Eigen::Matrix<double, 6, 1> control_input = Eigen::Matrix<double, 6, 1>::Zero();
-
-  switch (state) {
-    case Ball::State::STOPPED:
-    case Ball::State::ROLLING:
-      // 停止・転がり状態では制御入力なし（地面に接触）
-      break;
-
-    case Ball::State::FLYING:
-      // 飛行状態では重力の影響
-      {
-        double gravity_pos_effect = 0.5 * config_.gravity * dt * dt;
-        double gravity_vel_effect = config_.gravity * dt;
-
-        control_input(2) = gravity_pos_effect;  // Z位置への重力効果
-        control_input(5) = gravity_vel_effect;  // Z速度への重力効果
-      }
-      break;
-  }
-
-  return control_input;
-}
-
 auto BallPhysicsModel::estimateStateFromMeasurement(
   const Vector3 & position, const Vector3 & velocity) const -> Ball::State
 {
@@ -244,19 +184,8 @@ auto BallPhysicsModel::getMaxDistance(
 
 auto BallPhysicsModel::getFlyingLandingTime(double pos_z, double vel_z) const -> double
 {
-  // z(t) = pos_z + vel_z * t + 0.5 * gravity * t^2 = 0 を解く。
-  // gravity < 0 で z(t) は上に凸なので、大きい方の根が下降して地面に達する時刻になる。
-  // 小さい方の根は pos_z < 0 から上昇して地面を通過する時刻なので着地には使わない。
-  const double a = 0.5 * config_.gravity;
-  const double discriminant = vel_z * vel_z - 4 * a * pos_z;
-  if (discriminant < 0) {
-    // pos_z < 0 のまま地面まで上がらない
-    return 0.0;
-  }
-  const double sqrt_discriminant = std::sqrt(discriminant);
-  const double landing_time =
-    std::max((-vel_z + sqrt_discriminant) / (2 * a), (-vel_z - sqrt_discriminant) / (2 * a));
-  return landing_time > 1e-6 ? landing_time : 0.0;
+  // 地面に届かない場合（pos_z < 0 のまま上がりきらない）は、すでに着地しているものとして扱う
+  return parabolicLandingTime(pos_z, vel_z, config_.gravity).value_or(0.0);
 }
 
 auto BallPhysicsModel::getRollingStopTime(const Point & velocity) const -> double

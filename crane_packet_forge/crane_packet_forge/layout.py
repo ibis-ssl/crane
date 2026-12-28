@@ -75,6 +75,7 @@ RESERVED_63 = 63
 FLAG_BITS = {
     "IS_VISION_AVAILABLE": 0,
     "ENABLE_CHIP": 1,
+    "FIELD_YAW": 2,
     "STOP_EMERGENCY": 3,
     "STEER_INIT": 4,
     "PAD_POLAR": 5,
