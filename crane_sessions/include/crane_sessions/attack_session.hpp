@@ -10,8 +10,11 @@
 #include <crane_msg_wrappers/pass_planner.hpp>
 #include <crane_msgs/msg/pass_plan.hpp>
 #include <crane_robot_skills/attacker.hpp>
+#include <crane_robot_skills/free_kicker.hpp>
 #include <crane_robot_skills/receive.hpp>
 #include <crane_sessions/session_base.hpp>
+#include <crane_sessions/skill_assignment_history.hpp>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -28,6 +31,7 @@ namespace crane
 ///
 /// シュート・パス・クリアのどれにするか、パスなら誰にどこで渡すかは、ここだけで決める。
 /// パスは一度確定したら、蹴るか、getAbortReason() の条件に当てはまるまで変えない。
+/// フリーキックも同じ決定を使い、出し手の選び方と蹴り方（FreeKicker）だけが違う。
 class AttackSession : public SessionBase
 {
 public:
@@ -70,7 +74,22 @@ protected:
 private:
   auto isAssigned(int robot_id) const -> bool;
   auto isAvailable(int robot_id) const -> bool;
-  auto isInplay() const -> bool;
+  auto isFreeKickCommand() const -> bool;
+  /// ボールを蹴ってよい状況（INPLAY か、味方のフリーキック）か
+  auto canPlay() const -> bool;
+
+  /// フリーキックを蹴り終えていないか。蹴る途中で INPLAY になっても true のまま
+  auto isTakingFreeKick() const -> bool { return free_kick_ && free_kick_->skill; }
+  /// もう触ったかもしれず、途中でやめられないか
+  auto hasStartedFreeKick() const -> bool;
+  auto isBallTouchedByOtherRobot(int robot_id) const -> bool;
+  auto selectFreeKicker(int excluded_id) const -> int;
+  auto loadFreeKickHistory() const -> std::shared_ptr<SkillAssignmentHistory>;
+  void updateFreeKick();
+  void startFreeKick();
+  void endFreeKick(bool launched);
+  void recordFreeKick(const crane_msgs::msg::PlaySituation & play_situation);
+  void decideFreeKick();
 
   /// owner_id_ がボールを扱えず、パスを出せない理由。なければ空
   auto getBallLostReason() const -> std::string;
@@ -79,16 +98,19 @@ private:
   auto getPassBlockedReason() const -> std::string;
 
   void decide();
+  auto findPass() const -> std::optional<PassCandidate>;
   void commit(const PassCandidate & candidate);
   void updateCommitted();
   void updateKicked();
   void finish(uint8_t state, const std::string & reason);
 
+  auto isKickCommandRecent() const -> bool;
   auto isPassKicked() const -> bool;
   /// 確定したパスをやめる理由。なければ空
   auto getAbortReason() -> std::string;
 
   auto runAttacker() -> crane_msgs::msg::RobotCommand;
+  auto runFreeKicker() -> crane_msgs::msg::RobotCommand;
   auto runReceiver() -> crane_msgs::msg::RobotCommand;
   void visualizePlan();
 
@@ -109,6 +131,18 @@ private:
   std::optional<rclcpp::Time> deflected_since_;
   std::optional<rclcpp::Time> pass_disabled_until_;
   std::string last_no_pass_reason_;
+
+  struct FreeKick
+  {
+    int kicker_id = -1;
+    rclcpp::Time started_at;
+    /// 開始時の game_events の数。その後のイベントだけで成否を判定する
+    std::size_t initial_event_count = 0;
+    /// 蹴り終えたら空にする。その後は、ほかのロボットが触るまで kicker_id にボールを触らせない
+    std::shared_ptr<skills::FreeKicker> skill;
+    bool launched = false;
+  };
+  std::optional<FreeKick> free_kick_;
 
   std::shared_ptr<skills::Attacker> attacker_;
   std::shared_ptr<skills::Receive> receiver_;

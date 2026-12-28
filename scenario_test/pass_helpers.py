@@ -43,6 +43,18 @@ KICK_PROXIMITY = 0.4  # キッカー帰属のボール近傍距離 [m]
 KICK_SEPARATION_SPEED = 1.2
 CONTACT_DIST = 0.13  # 接触とみなすロボット中心-ボール距離 [m]
 KICKER_RELEASE_DIST = 0.5  # キッカー再接触を有効化するボール離脱距離 [m]
+# ボールの速度の変化で接触を確かめるとき、ロボットの近くとみなす距離 [m]。
+# 5 m/s のボールは vision の 1 コマで 0.1〜0.2 m 進み、最も近づいた瞬間は写らない
+CONTACT_WATCH_DIST = 0.3
+# 速度の変化がこれだけ続いたら接触とする [s]（カメラの切り替わりで位置が跳ぶのを除く）
+CONTACT_CONFIRM_TIME = 0.05
+# キックの検出から、蹴り出しの加速が速度の推定に影響しなくなるまでの時間 [s]。
+# これより前は、近くの味方が触って速くなったように見える
+KICK_ACCELERATION_TIME = 0.15
+# 触れたとみなす、向きの変化 [deg] と、速さの比の範囲。
+# チップの着地では、向きは変わらず、速さが 0.7 倍ほどに落ちる。これを接触に数えない
+CONTACT_MIN_TURN_DEG = 20.0
+CONTACT_SPEED_RATIO = (0.5, 1.3)
 STOP_SPEED = 0.3  # こぼれ球とみなすボール速度 [m/s]
 SETTLE_TIME = 0.2  # キック直後の判定無効時間 [s]
 OUT_OF_PLAY_MARGIN = 0.05  # 場外判定をフィールド境界から何 m 外に置くか
@@ -87,6 +99,13 @@ class PassTrialResult:
     # キックを検出した壁時計時刻。PassPlan の観測ログ（pass_plan_log）は同じ
     # time.time() で打刻されるので、この値で「キック時点の計画」を引ける。
     kick_wall_time: float = 0.0
+    # 開始のレフェリー指令を出した壁時計時刻
+    command_wall_time: float = 0.0
+    # キックより前に、ボールが置いた位置から 0.05 m 動いた壁時計時刻（0 なら動いていない）。
+    # キックの検出は動き出しより遅れるので、蹴った直後の動きが入ることもある
+    ball_moved_wall_time: float = 0.0
+    # 味方に渡ってから hold_check_sec 秒後の、受け手とボールの距離 [m]（NaN なら見ていない）
+    receiver_ball_distance: float = float("nan")
     # 配置が vision に反映されるまでに要した秒数（NaN なら確認できなかった）
     placement_wait: float = float("nan")
     # キック時点で、各 yellow が配置座標からどれだけ離れていたか {id: m}
@@ -101,11 +120,23 @@ class PassTrialResult:
 class _BallSpeedEstimator:
     """vision 位置差分によるボール速度推定（タイムスタンプ重複は無視）"""
 
-    def __init__(self):
+    # ボールが写らないコマが続くとみなす上限 [s]。これより長く同じ位置なら静止している
+    MAX_MISSED = 0.05
+
+    def __init__(self, skip_missed: bool = False):
         self.samples = deque(maxlen=32)  # (t, x, y)
+        self._skip_missed = skip_missed
 
     def update(self, t: float, x: float, y: float) -> float:
         if self.samples and t <= self.samples[-1][0]:
+            return self.speed()
+        if (
+            self._skip_missed
+            and self.samples
+            and (x, y) == self.samples[-1][1:]
+            and t - self.samples[-1][0] < self.MAX_MISSED
+        ):
+            # ボールの写らないコマでも時刻は進む。前の位置を使うと、遅くなったように見える
             return self.speed()
         self.samples.append((t, x, y))
         return self.speed()
@@ -139,6 +170,19 @@ def _separation_speed(estimator: "_BallSpeedEstimator", kicker, ball) -> float:
         return 0.0
     vx, vy = estimator.velocity()
     return (vx * dx + vy * dy) / norm
+
+
+def was_deflected(before: tuple, after: tuple) -> bool:
+    """ボールの速度ベクトルの変化から、ロボットに触れたと言えるかを返す。"""
+    speed_before, speed_after = math.hypot(*before), math.hypot(*after)
+    if speed_before < 1e-6:
+        return speed_after > STOP_SPEED
+    low, high = CONTACT_SPEED_RATIO
+    if not low <= speed_after / speed_before <= high:
+        return True
+    dot = before[0] * after[0] + before[1] * after[1]
+    cos = max(-1.0, min(1.0, dot / (speed_before * speed_after)))
+    return math.degrees(math.acos(cos)) >= CONTACT_MIN_TURN_DEG
 
 
 def _fit_initial_speed(samples: list[tuple[float, float]]) -> tuple[float, float]:
@@ -208,11 +252,70 @@ def _wait_for_placement(field: Field, expected: dict) -> float:
     return float("nan")
 
 
+class _ContactDetector:
+    """ロボットの近くでボールの速度が変わったことから、接触したロボットを決める。"""
+
+    # 接触してから、速度の推定が接触後の動きだけになるまでの時間 [s]（1 コマの余裕を含む）
+    SETTLE = SPEED_WINDOW_SEC + 0.04
+
+    def __init__(self):
+        self._before = None  # ロボットに近づく直前のボールの速度
+        self._near = []  # 近くにいた記録 (時刻, 距離, (味方か, ID), ボールの位置)
+        self._changed_at = None
+
+    @property
+    def confirming(self) -> bool:
+        """速度は変わったが、接触とはまだ決めていない。"""
+        return self._changed_at is not None
+
+    def update(self, t: float, ball, velocity: tuple, robots: dict):
+        """接触が確かめられたら ((味方か, ID), 位置) を返す。無ければ None。
+
+        robots は {(味方か, ID): ボールとの距離}。触れてよいロボットだけを渡す。
+        """
+        if self._before is None:
+            self._before = velocity
+        if robots:
+            robot, distance = min(robots.items(), key=lambda item: item[1])
+            if distance <= CONTACT_WATCH_DIST:
+                self._near.append((t, distance, robot, (ball.x, ball.y)))
+        if not self.confirming and (
+            not self._near or t - self._near[-1][0] > self.SETTLE
+        ):
+            # まだ近づいていないか、触れずに通り過ぎた
+            self._near.clear()
+            self._before = velocity
+            return None
+        if not was_deflected(self._before, velocity):
+            self._changed_at = None
+            return None
+        if self._changed_at is None:
+            self._changed_at = t
+        if t - self._changed_at < CONTACT_CONFIRM_TIME:
+            return None
+        around = [n for n in self._near if n[0] >= self._changed_at - self.SETTLE]
+        _, _, robot, position = min(around, key=lambda n: n[1])
+        return robot, position
+
+
+def _set_contact(result: PassTrialResult, robot_id: int, ours: bool) -> None:
+    result.receiver_id = robot_id
+    if not ours:
+        result.outcome = "INTERCEPTED"
+    elif robot_id == result.kicker_id:
+        result.outcome = "SELF_TOUCH"
+    else:
+        result.outcome = "SUCCESS"
+
+
 def watch_pass_outcome(
     field: Field,
     timeout_sec: float = 25.0,
     expected: dict | None = None,
     kick_detect_speed: float = KICK_DETECT_SPEED,
+    kicker_release_dist: float = KICKER_RELEASE_DIST,
+    confirm_contact: bool = False,
+    hold_check_sec: float = 0.0,
 ) -> PassTrialResult:
     """次の yellow キック1本を追跡して結果を分類する。
 
@@ -220,18 +323,28 @@ def watch_pass_outcome(
     result.drift_at_kick に記録する。crane は yellow 全機を制御下に置いて
     いるので、テストが作った配置は放っておくと崩れる。判定そのものには
     使わないが、「意図した配置で試行できたのか」がログから分かるようにする。
+
+    confirm_contact を True にすると、近づいた前後でボールの速度が変わったときだけ
+    接触と数える。距離だけで決めると、頭上を越えたチップや脇を抜けたボールを
+    「味方に渡った」「敵に取られた」と数え、速いボールの接触は見落とす。
+
+    hold_check_sec を渡すと、味方に渡ってからその秒数だけ見続け、受け手とボールの距離を
+    残す。当たって跳ね返っただけのボールを、受け止めたボールと区別できる。
     """
     get_world = field.comm.observer.get_world
     field_half_x = field.half_length + OUT_OF_PLAY_MARGIN
     field_half_y = field.half_width + OUT_OF_PLAY_MARGIN
     result = PassTrialResult()
-    estimator = _BallSpeedEstimator()
+    estimator = _BallSpeedEstimator(skip_missed=confirm_contact)
     start_wall = time.time()
     tracking = False
     kick_wall_time = 0.0
     ball_left_kicker = False
     prev_ball = None  # キック直前のボール位置（キック点の推定用）
     speed_samples: list[tuple[float, float]] = []
+    first_ball = None
+    mover_id = None  # 止まっていたボールを最初に動かしたロボット
+    contacts = _ContactDetector()
 
     while time.time() - start_wall < timeout_sec:
         world = get_world()
@@ -242,6 +355,13 @@ def watch_pass_outcome(
         blues = world.get_blue_robots()
 
         if not tracking:
+            first_ball = first_ball or (ball.x, ball.y)
+            if (
+                not result.ball_moved_wall_time
+                and math.dist(first_ball, (ball.x, ball.y)) > 0.05
+            ):
+                result.ball_moved_wall_time = time.time()
+                mover_id, _ = _nearest_robot(yellows, *first_ball)
             if speed >= kick_detect_speed and prev_ball is not None:
                 kick_x, kick_y = prev_ball
                 y_id, y_d = _nearest_robot(yellows, kick_x, kick_y)
@@ -258,6 +378,13 @@ def watch_pass_outcome(
                     result.kick_wall_time = kick_wall_time
                     ball_left_kicker = False
                     result.kicker_id = y_id
+                    if (
+                        confirm_contact
+                        and mover_id is not None
+                        and kick_wall_time - result.ball_moved_wall_time < SETTLE_TIME
+                    ):
+                        # 検出した時には、ボールは隣の味方のほうに近いことがある
+                        result.kicker_id = mover_id
                     result.kick_pos = (kick_x, kick_y)
                     result.kick_speed = speed
                     result.drift_at_kick = _drifts(yellows, expected)
@@ -277,37 +404,49 @@ def watch_pass_outcome(
         if (
             not ball_left_kicker
             and math.hypot(ball.x - result.kick_pos[0], ball.y - result.kick_pos[1])
-            > KICKER_RELEASE_DIST
+            > kicker_release_dist
         ):
             ball_left_kicker = True
 
-        if dt >= SETTLE_TIME:
+        near = {
+            (ours, robot.id): math.hypot(robot.x - ball.x, robot.y - ball.y)
+            for ours, robots in ((True, yellows), (False, blues))
+            for robot in robots.values()
+            if not ours or robot.id != result.kicker_id or ball_left_kicker
+        }
+        contact = (
+            contacts.update(t, ball, estimator.velocity(), near)
+            if confirm_contact and dt >= KICK_ACCELERATION_TIME
+            else None
+        )
+        if contact is not None:
+            (ours, robot_id), result.end_pos = contact
+            _set_contact(result, robot_id, ours)
+            if result.outcome == "SUCCESS" and hold_check_sec > 0.0:
+                time.sleep(hold_check_sec)
+                world = get_world()
+                ball, receiver = (
+                    world.get_ball(),
+                    world.get_yellow_robots().get(robot_id),
+                )
+                if receiver is not None:
+                    result.receiver_ball_distance = math.hypot(
+                        receiver.x - ball.x, receiver.y - ball.y
+                    )
+            break
+
+        if dt >= SETTLE_TIME and not contacts.confirming:
             # 場外
             if abs(ball.x) > field_half_x or abs(ball.y) > field_half_y:
                 result.outcome = "OUT_OF_PLAY"
                 break
 
             # 接触（最も近いロボットを優先）
-            hit_id, hit_ours, hit_d = None, False, float("inf")
-            for robot in yellows.values():
-                if robot.id == result.kicker_id and not ball_left_kicker:
-                    continue
-                d = math.hypot(robot.x - ball.x, robot.y - ball.y)
-                if d <= CONTACT_DIST and d < hit_d:
-                    hit_id, hit_ours, hit_d = robot.id, True, d
-            for robot in blues.values():
-                d = math.hypot(robot.x - ball.x, robot.y - ball.y)
-                if d <= CONTACT_DIST and d < hit_d:
-                    hit_id, hit_ours, hit_d = robot.id, False, d
-            if hit_id is not None:
-                result.receiver_id = hit_id
-                if not hit_ours:
-                    result.outcome = "INTERCEPTED"
-                elif hit_id == result.kicker_id:
-                    result.outcome = "SELF_TOUCH"
-                else:
-                    result.outcome = "SUCCESS"
-                break
+            if not confirm_contact and near:
+                (ours, robot_id), distance = min(near.items(), key=lambda n: n[1])
+                if distance <= CONTACT_DIST:
+                    _set_contact(result, robot_id, ours)
+                    break
 
             # こぼれ球
             if speed < STOP_SPEED:
@@ -504,10 +643,16 @@ def run_pass_trial(
     setup_fn,
     timeout_sec: float = 25.0,
     kick_detect_speed: float = KICK_DETECT_SPEED,
+    start_command: str = "FORCE_START",
+    wait_until_ready=None,
+    **watch_options,
 ) -> PassTrialResult:
-    """1試行: STOP→配置→（反映を確認したら即）FORCE_START→パス1本を観測
+    """1試行: STOP→配置→（反映を確認したら即）start_command→パス1本を観測
 
-    配置してから FORCE_START までの時間を最小にするのが肝。crane は yellow 全機を
+    wait_until_ready は、開始の指令を出す前に呼ぶ関数。vision への反映のほかに
+    待つものがあるときに渡す。watch_options は watch_pass_outcome へそのまま渡す。
+
+    配置してから開始の指令までの時間を最小にするのが肝。crane は yellow 全機を
     動かすので、待てば待つほどテストが作った配置は崩れる。固定 sleep をやめ、
     vision に反映されたことを確認し次第そのまま開始する。
     """
@@ -515,9 +660,15 @@ def run_pass_trial(
     comm.change_referee_command("STOP", 1.0)
     expected = setup_fn(field)
     placement_wait = _wait_for_placement(field, expected)
+    if wait_until_ready is not None:
+        wait_until_ready()
     comm.observer.reset()
-    comm.change_referee_command("FORCE_START", KICKOFF_DELAY)
-    result = watch_pass_outcome(field, timeout_sec, expected, kick_detect_speed)
+    command_wall_time = time.time()
+    comm.change_referee_command(start_command, KICKOFF_DELAY)
+    result = watch_pass_outcome(
+        field, timeout_sec, expected, kick_detect_speed, **watch_options
+    )
+    result.command_wall_time = command_wall_time
     result.placement_wait = placement_wait
     comm.change_referee_command("STOP", 1.0)
     return result

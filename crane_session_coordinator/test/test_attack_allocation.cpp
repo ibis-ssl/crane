@@ -7,12 +7,17 @@
 // 確定したパスの 2 台が、ほかの役割より先に攻撃セッションへ割り当たることを確かめる。
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
+#include <chrono>
 #include <crane_session_coordinator/robot_allocator.hpp>
 #include <crane_sessions/attack_session.hpp>
+#include <crane_sessions/skill_assignment_history.hpp>
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace crane
@@ -120,6 +125,88 @@ TEST_F(AttackAllocation, AbortsWhenHigherPriorityRoleTakesReceiver)
   ASSERT_EQ(getSession("attacker_skill"), session);
   session->getPositionCommands();
   EXPECT_EQ(session->getLastResult().end_reason, "NOT_ALLOCATED");
+}
+
+// フリーキックで確定したパスが、INPLAY へ移っても同じセッションで続き、受け手が次の担当になる
+TEST_F(AttackAllocation, FreeKickPassContinuesAcrossSituations)
+{
+  using PlaySituation = crane_msgs::msg::PlaySituation;
+  // 本物の履歴を書き換えないよう、設定済みのセッションを割り当て器に再利用させる
+  const auto history_path = std::filesystem::temp_directory_path() /
+                            ("test_attack_allocation_" + std::to_string(::getpid()) + ".yaml");
+  std::filesystem::remove(history_path);
+  registry->addPlanner(registry->getOrCreatePlanner(
+    "attacker_skill", wm, *node, {}, {{"history_file_path", history_path.string()}}));
+
+  msg.play_situation.command.value = PlaySituation::OUR_DIRECT_FREE;
+  msg.robot_info_ours[1].pose.x = -0.5;
+  wm->update(msg);
+  allocate("OUR_FREE_KICK");
+  const auto session = getSession("attacker_skill");
+  ASSERT_NE(session, nullptr);
+
+  // SessionCoordinator と同じ順に、必要なときだけ割り当て直してから指令を作る
+  const auto step = [&](const std::string & situation) {
+    wm->update(msg);
+    if (session->needsReallocation()) {
+      allocate(situation);
+    }
+    return session->getPositionCommands().robot_commands;
+  };
+  for (int i = 0; i < 3; ++i) {
+    step("OUR_FREE_KICK");
+  }
+  ASSERT_EQ(session->getPhase(), AttackSession::Phase::COMMITTED);
+  const auto plan = session->getPlan();
+  EXPECT_EQ(plan.kicker_id, 1);
+  EXPECT_EQ(getIds(*session), std::vector<uint8_t>({1, 2}));
+
+  const Vector2 direction = Vector2(plan.receive_point.x, plan.receive_point.y).normalized();
+  auto & kicker = msg.robot_info_ours[1].pose;
+  kicker.x = -0.15 * direction.x();
+  kicker.y = -0.15 * direction.y();
+  kicker.theta = getAngle(direction);
+  bool is_kicking = false;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  while (!is_kicking && std::chrono::steady_clock::now() < deadline) {
+    for (const auto & command : step("OUR_FREE_KICK")) {
+      is_kicking |= command.robot_id == 1 && command.local_planner_config.kick_power_override;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  ASSERT_TRUE(is_kicking);
+
+  // ボールが 0.05 m 動いた時点で INPLAY になる
+  msg.play_situation.command.value = PlaySituation::INPLAY;
+  msg.ball_info.position.x = 0.06 * direction.x();
+  msg.ball_info.position.y = 0.06 * direction.y();
+  msg.ball_info.velocity.x = 2.5 * direction.x();
+  msg.ball_info.velocity.y = 2.5 * direction.y();
+  wm->update(msg);
+  allocate("INPLAY");
+  ASSERT_EQ(getSession("attacker_skill"), session);
+  EXPECT_EQ(getIds(*session), std::vector<uint8_t>({1, 2}));
+  step("INPLAY");
+  EXPECT_EQ(session->getPlan().plan_id, plan.plan_id);
+
+  msg.ball_info.position.x = 0.3 * direction.x();
+  msg.ball_info.position.y = 0.3 * direction.y();
+  step("INPLAY");
+  ASSERT_EQ(session->getPhase(), AttackSession::Phase::KICKED);
+  step("INPLAY");
+  EXPECT_EQ(getIds(*session), std::vector<uint8_t>({2}));
+
+  msg.ball_info.position.x = msg.robot_info_ours[2].pose.x - 0.11;
+  msg.ball_info.position.y = msg.robot_info_ours[2].pose.y;
+  msg.ball_info.velocity.x = 0;
+  msg.ball_info.velocity.y = 0;
+  step("INPLAY");
+  EXPECT_EQ(session->getLastResult().state, crane_msgs::msg::PassPlan::STATE_COMPLETED);
+  EXPECT_EQ(session->getLastResult().plan_id, plan.plan_id);
+  allocate("INPLAY");
+  EXPECT_EQ(getIds(*session).front(), 2);
+  EXPECT_EQ(SkillAssignmentHistory(history_path).get(1).success, 1);
+  std::filesystem::remove(history_path);
 }
 
 TEST_F(AttackAllocation, HeatRotationKeepsSessionAcrossAllocations)

@@ -59,6 +59,10 @@ STATE_NAMES = {
 WATCHED_SESSIONS = ("attacker_skill",)
 # ボールを記録し始める速度 [m/s]。静止中は書かない（JSONL が膨れる）。
 BALL_LOG_MIN_SPEED = 0.3
+# 静止中でも、最後の記録からこれだけ動いたら書く [m]（小突きを残す）
+BALL_LOG_MIN_MOVE = 0.02
+# ロボットの位置を記録する間隔 [s]
+ROBOT_LOG_INTERVAL = 0.1
 # slack を記録する間隔 [s]。/world_model は高レートなので間引く。
 SLACK_LOG_INTERVAL = 0.1
 
@@ -109,6 +113,10 @@ class PassPlanRecorder(Node):
             RobotCommands, "/control_targets", self._on_control_targets, 10
         )
         self._last_factors: dict = {}
+        self._last_kick_commands: dict = {}
+        self._last_ball_pos = (math.inf, math.inf)
+        self._last_situation = None
+        self._last_robots_time = 0.0
         self._last_slack_time = 0.0
         self._last_kick_stamp = None
         self._emit({"kind": "meta", "event": "recorder_started"})
@@ -125,6 +133,8 @@ class PassPlanRecorder(Node):
         if not self._world_model_seen:
             self._world_model_seen = True
             self._emit({"kind": "meta", "event": "world_model_observed"})
+        self._record_situation(msg)
+        self._record_robots(msg)
         self._record_ball(msg)
         self._record_slack(msg)
 
@@ -164,6 +174,44 @@ class PassPlanRecorder(Node):
             }
         )
 
+    def _record_situation(self, msg: WorldModel) -> None:
+        """play_switcher が決めた試合状況を、変化したときだけ記録する。"""
+        situation = msg.play_situation
+        if situation.command.value == self._last_situation:
+            return
+        self._last_situation = situation.command.value
+        self._emit(
+            {
+                "kind": "situation",
+                "name": situation.command.name,
+                "reason": situation.reason_text,
+            }
+        )
+
+    def _record_robots(self, msg: WorldModel) -> None:
+        """crane の見ているロボットとボールの位置を、一定の間隔で記録する。"""
+        now = time.time()
+        if now - self._last_robots_time < ROBOT_LOG_INTERVAL:
+            return
+        self._last_robots_time = now
+
+        def positions(robots) -> dict:
+            return {
+                int(r.id): (round(float(r.pose.x), 3), round(float(r.pose.y), 3))
+                for r in robots
+                if r.available_tracker or r.available_vision
+            }
+
+        ball = msg.ball_info.position
+        self._emit(
+            {
+                "kind": "robots",
+                "ball": (round(float(ball.x), 3), round(float(ball.y), 3)),
+                "ours": positions(msg.robot_info_ours),
+                "theirs": positions(msg.robot_info_theirs),
+            }
+        )
+
     def _record_ball(self, msg: WorldModel) -> None:
         """動いている間のボール速度を記録する。キック初速の較正に使う。
 
@@ -173,19 +221,23 @@ class PassPlanRecorder(Node):
         tracker の推定値がそのまま入り（world_model_data_provider.cpp の
         updateBallInfo）、見えていないときだけ vision 由来になる。
 
-        静止中は書かない（JSONL が膨れる）。しきい値は「転がっている」と
-        言える下限に置く。
+        静止中は、位置が変わったときだけ書く（JSONL が膨れる）。しきい値は
+        「転がっている」と言える下限に置く。
         """
         ball = msg.ball_info
         speed = math.hypot(float(ball.velocity.x), float(ball.velocity.y))
-        if speed < BALL_LOG_MIN_SPEED:
+        position = (float(ball.position.x), float(ball.position.y))
+        moved = math.dist(position, self._last_ball_pos)
+        if speed < BALL_LOG_MIN_SPEED and moved < BALL_LOG_MIN_MOVE:
             return
+        self._last_ball_pos = position
         self._emit(
             {
                 "kind": "ball",
                 "ros_time": msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9,
                 "x": round(float(ball.position.x), 4),
                 "y": round(float(ball.position.y), 4),
+                "z": round(float(ball.position.z), 4),
                 "speed": round(speed, 4),
                 "detected": bool(ball.detected),
                 "command": int(msg.play_situation.command.value),
@@ -235,14 +287,30 @@ class PassPlanRecorder(Node):
     # ─── /control_targets ────────────────────────────────────────────────────
 
     def _on_control_targets(self, msg: RobotCommands) -> None:
-        """各ロボットの planning factor を、変化したときだけ記録する。"""
+        """各ロボットの planning factor とキック指令を、変化したときだけ記録する。"""
         for command in msg.robot_commands:
+            self._record_kick_command(command)
             factors = {f.name: f.value for f in command.planning_factors}
             robot_id = int(command.robot_id)
             if self._last_factors.get(robot_id) == factors:
                 continue
             self._last_factors[robot_id] = factors
             self._emit({"kind": "factors", "robot": robot_id, "factors": factors})
+
+    def _record_kick_command(self, command) -> None:
+        config = command.local_planner_config
+        kick = {
+            "armed": bool(config.kick_power_override or command.kick_power > 0.0),
+            "chip": bool(command.chip_enable),
+            "power": round(float(command.kick_power), 2),
+            "speed": round(float(config.target_kick_ball_speed), 2),
+            "chip_distance": round(float(config.target_chip_distance), 2),
+        }
+        robot_id = int(command.robot_id)
+        if self._last_kick_commands.get(robot_id) == kick:
+            return
+        self._last_kick_commands[robot_id] = kick
+        self._emit({"kind": "kick_command", "robot": robot_id, **kick})
 
     # ─── /tracked_frame ──────────────────────────────────────────────────────
 

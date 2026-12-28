@@ -87,8 +87,8 @@ struct WorldModel
   /// header/stamp [ns]。ball_contact_last_ns との比較に使う（同一クロック保証）
   int64_t header_stamp_ns = 0;
   // ─ 内包 game_analysis の抜粋（パス解析用。欄が無いbagでは既定値）─
-  int32_t pass_target_id = -1;  ///< /pass_plan を配信する前の bag だけにある
-  int32_t recommended_pass_receiver_id = -1;
+  int32_t pass_target_id = -1;                ///< /pass_plan を配信する前の bag だけにある
+  int32_t recommended_pass_receiver_id = -1;  ///< 古い bag だけにある
   OngoingKickInfo ongoing_kick;
 };
 

@@ -8,6 +8,7 @@ recorder と pytest は同じホストの同じ壁時計（time.time()）を使�
 """
 
 import json
+import math
 import os
 import signal
 import subprocess
@@ -131,6 +132,40 @@ class PassPlanLog:
         """
         speeds = [r["speed"] for r in self.records("ball") if start <= r["t"] <= end]
         return max(speeds) if speeds else float("nan")
+
+    def sees_world(self, ball: tuple, yellows: dict, blues: dict, since: float) -> bool:
+        """`since` より後に crane が見た世界が、置いた配置 {id: (x, y)} と一致するか。"""
+
+        def matches(seen: dict, expected: dict) -> bool:
+            return seen.keys() == {str(i) for i in expected} and all(
+                math.dist(seen[str(i)], p) < 0.1 for i, p in expected.items()
+            )
+
+        worlds = self.records("robots")
+        return (
+            bool(worlds)
+            and worlds[-1]["t"] >= since
+            and math.dist(worlds[-1]["ball"], ball) < 0.03
+            and matches(worlds[-1]["ours"], yellows)
+            and matches(worlds[-1]["theirs"], blues)
+        )
+
+    def kick_command(self, robot_id: int, kick_time: float) -> dict | None:
+        """`robot_id` がキックの直前に出していたキック指令。無ければ None。"""
+        # 前のキックの指令を拾わないよう 1 秒までさかのぼる。長く出し続けた指令は
+        # 変化がなく記録が古いので、その時点で有効だったものも候補に入れる
+        records = [
+            r
+            for r in self.records("kick_command")
+            if r["robot"] == robot_id and r["t"] <= kick_time
+        ]
+        armed = [
+            r
+            for i, r in enumerate(records)
+            if r["armed"]
+            and (i + 1 == len(records) or records[i + 1]["t"] >= kick_time - 1.0)
+        ]
+        return armed[-1] if armed else None
 
     def tracker_kick_near(self, when: float, window: float = 1.5) -> dict | None:
         """自前のキック検出時刻に対応する Tracker のキック。無ければ None。
