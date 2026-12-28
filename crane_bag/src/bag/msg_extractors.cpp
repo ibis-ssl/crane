@@ -37,6 +37,11 @@ struct FlatValueMap
     for (const auto & [fv, var] : flat.value) {
       if (var.getTypeID() == RosMsgParser::STRING) {
         text[fv.toStdString()] = var.extract<std::string>();
+      } else if (var.getTypeID() == RosMsgParser::INT64) {
+        // convert<double>() は 2^53 を超える整数（ナノ秒の時刻など）で丸めが出ると例外を投げる
+        numeric[fv.toStdString()] = static_cast<double>(var.extract<int64_t>());
+      } else if (var.getTypeID() == RosMsgParser::UINT64) {
+        numeric[fv.toStdString()] = static_cast<double>(var.extract<uint64_t>());
       } else {
         numeric[fv.toStdString()] = var.convert<double>();
       }

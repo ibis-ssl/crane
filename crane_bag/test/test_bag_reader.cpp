@@ -176,6 +176,22 @@ TEST_F(BagReaderTest, ThrowsWithReasonWhenNothingIsReadable)
   EXPECT_NE(error.find("CDR でも zstd でもない"), std::string::npos) << error;
 }
 
+TEST_F(BagReaderTest, ReadsNanosecondTimestampNotRepresentableAsDouble)
+{
+  constexpr int64_t kStampNs = 1'798'267'715'960'831'357;
+  Bytes cdr = {0, 1, 0, 0};
+  for (int shift = 0; shift < 64; shift += 8) {
+    cdr.push_back(static_cast<uint8_t>(kStampNs >> shift));
+  }
+  const auto data = cb::BagReader::read(write_bag(
+    {cdr}, "/kick_prediction_traces", "crane_msgs/msg/KickPredictionTrace",
+    "int64 reference_timestamp_ns\n"));
+  ASSERT_EQ(data.kick_prediction_traces.size(), 1u);
+  EXPECT_NEAR(
+    static_cast<double>(data.kick_prediction_traces[0].msg.reference_timestamp_ns - kStampNs), 0.0,
+    256.0);
+}
+
 TEST_F(BagReaderTest, FileCompressedBagIsRejectedWithInstruction)
 {
   std::ofstream(dir_ / "bag_0.mcap.zstd") << "x";
