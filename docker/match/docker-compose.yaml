@@ -2,7 +2,7 @@
 # 例: COMPOSE_FILE=docker/match/docker-compose.yaml:docker/match/opponents/tigers/compose.yaml
 services:
   erforce-sim:
-    image: ghcr.io/ibis-ssl/framework-simulatorcli:${SIMULATOR_CLI_TAG:-6b0f852}
+    image: ghcr.io/ibis-ssl/framework-simulatorcli:${SIMULATOR_CLI_TAG:-2c2075f}
     container_name: match_erforce_sim
     network_mode: host
     environment:
