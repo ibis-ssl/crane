@@ -84,11 +84,11 @@ PYTHON
 }
 
 if [[ ${1:-} == "--check" ]]; then
-    if ! ip link show lo | grep -q MULTICAST; then
+    if ! grep -q MULTICAST < <(ip link show lo); then
         echo "[setup-multicast] 未設定: lo の MULTICAST が無効" >&2
         exit 1
     fi
-    if ! ip route show 224.0.0.0/4 | grep -q "dev lo"; then
+    if ! grep -q "dev lo" < <(ip route show 224.0.0.0/4); then
         echo "[setup-multicast] 未設定: 224.0.0.0/4 の経路が lo に向いていない" >&2
         exit 1
     fi
@@ -109,12 +109,12 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 need_multicast=false
-if ! ip link show lo | grep -q MULTICAST; then
+if ! grep -q MULTICAST < <(ip link show lo); then
     need_multicast=true
 fi
 
 need_route=false
-if ! ip route show 224.0.0.0/4 | grep -q "dev lo"; then
+if ! grep -q "dev lo" < <(ip route show 224.0.0.0/4); then
     need_route=true
 fi
 
