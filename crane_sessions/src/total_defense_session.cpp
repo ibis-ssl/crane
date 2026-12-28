@@ -173,8 +173,9 @@ auto TotalDefenseSession::assignMarkingTargets(const std::vector<uint8_t> & avai
   -> std::vector<uint8_t>
 {
   auto lock = std::lock_guard(markers_mutex);
-  auto result =
-    assignMarkersToEnemies(available_robots, world_model, visualizer, false, "save_goal");
+  auto result = assignMarkersToEnemies(
+    available_robots, getDangerEnemies(world_model, visualizer), world_model, visualizer,
+    "save_goal");
   markers = std::move(result.markers);
   return result.selected_robot_ids;
 }

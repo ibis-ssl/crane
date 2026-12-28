@@ -50,6 +50,7 @@ if(BUILD_TESTING)
   ament_auto_add_gtest(test_attack_allocation test/test_attack_allocation.cpp)
   ament_auto_add_gtest(test_robot_allocator test/test_robot_allocator.cpp)
   ament_auto_add_gtest(test_sub_attacker_allocation test/test_sub_attacker_allocation.cpp)
+  ament_auto_add_gtest(test_marker_allocation test/test_marker_allocation.cpp)
 endif()
 
 ament_auto_package(INSTALL_TO_SHARE config USE_SCOPED_HEADER_INSTALL_DIR)
