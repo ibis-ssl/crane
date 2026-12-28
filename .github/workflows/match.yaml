@@ -4,6 +4,7 @@ run-name: >-
   && format('{4}{5} 対戦: {0}{3}（{1}試合 × {2}分）', inputs.label || inputs.crane_image_tag || github.ref_name, inputs.matches, inputs.match_duration,
   (inputs.baseline_ref || inputs.baseline_overrides) && format(' vs {0} {1}', inputs.baseline_ref, inputs.baseline_overrides) || '', inputs.opponent,
   inputs.opponent == 'crane' && format(' {0}', inputs.opponent_ref || 'develop') || '')
+  || github.event_name == 'schedule' && format('定期 対戦: {0}', github.event.schedule == '30 0 * * 1' && 'erforce' || 'tigers')
   || '対戦CI' }}
 
 on:
@@ -74,8 +75,10 @@ on:
         description: 'rosbag（1試合 約1.2GB）の保存日数。0 なら保存しない'
         default: '14'
   schedule:
-    # 毎週月曜日 9:00 (JST) に実行
+    # 毎週月曜日 9:00 (JST) に tigers と戦う
     - cron: '0 0 * * 1'
+    # 毎週月曜日 9:30 (JST) に erforce と戦う。時刻を変えるときは、この文字列と比べている run-name と OPPONENT も直す
+    - cron: '30 0 * * 1'
 
 permissions:
   contents: read
@@ -105,7 +108,7 @@ jobs:
         env:
           HEAD_SHA: ${{ github.sha }}
           REF_NAME: ${{ github.ref_name }}
-          OPPONENT: ${{ inputs.opponent }}
+          OPPONENT: ${{ inputs.opponent || github.event.schedule == '30 0 * * 1' && 'erforce' || '' }}
           OPPONENT_REF: ${{ inputs.opponent_ref }}
           MATCHES: ${{ inputs.matches }}
           MATCH_DURATION: ${{ inputs.match_duration }}

@@ -19,7 +19,7 @@ CRANE_TAG=<利用可能なタグ> ./scripts/match/run_local.sh
 gh workflow run match.yaml --ref <ブランチ> -f matches=10 -f label=<条件の名前>
 ```
 
-- 相手は `-f opponent=<相手>` で選びます。1 回の起動で 1 チームです。push と定期実行の相手は `tigers` です。
+- 相手は `-f opponent=<相手>` で選びます。1 回の起動で 1 チームです。push の相手は `tigers` です。定期実行は毎週月曜に、`tigers` と `erforce` を 1 試合ずつ走らせます。
 - crane のビルドはコミットごとに 1 回です。作ってあるイメージは使い回します。
 - 入力の一覧と既定値は[ワークフロー](https://github.com/ibis-ssl/crane/blob/develop/.github/workflows/match.yaml)の `workflow_dispatch` を参照してください。
 - 最後まで終わらなかった試合と、途中でサービスや crane のノードが落ちた試合は集計から除き、そのジョブを失敗にします。「失敗したジョブを再実行」で、その試合だけ補えます（集計も更新されます）。
