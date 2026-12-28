@@ -16,6 +16,7 @@ import json
 import math
 import time
 
+import pytest
 from field_helpers import ATTACKING_SIDE, DEFENDED_SIDE, Field
 from moving_ball_helpers import (
     RolledBallResult,
@@ -33,6 +34,9 @@ GOALKEEPER_ID = 0
 # 「届かない」ことを確かめる用途では安全側にずれる。
 SIM_BALL_DECELERATION = 0.36
 
+
+# 消した機体を crane が見失うまでの時間 [s]。トラッカーの外挿と、見失った後の保持を含む。
+FORGET_ROBOTS_SEC = 3.0
 
 # アタッカーのスキルが指令に載せる planning factor の名前。値は状態名（RECEIVE など）。
 ATTACKER_FACTOR = "attacker"
@@ -99,6 +103,17 @@ def _report(
     record["sessions"] = sessions
     record.update(decision)
     print("MOVING_BALL_RESULT " + json.dumps(record, ensure_ascii=False))
+
+
+@pytest.fixture(autouse=True)
+def _forget_initial_robots(field: Field):
+    """シミュレータが起動時に置く機体を消し、crane が忘れるまで待つ。
+
+    待たないと、最初の試行だけ、消えた機体が担当に選ばれた状態から始まる。
+    """
+    field.comm.change_referee_command("HALT", 0.1)
+    field.send_empty_world()
+    time.sleep(FORGET_ROBOTS_SEC)
 
 
 def _sessions_at(pass_plan_log, when: float) -> dict | None:
