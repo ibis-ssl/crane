@@ -68,7 +68,7 @@ protected:
   void start(bool abort)
   {
     std::ofstream out(path);
-    out << "defaults: {waypoint_timeout_sec: 0.005, lookahead_waypoints: 1, "
+    out << "robot_id: 8\ndefaults: {waypoint_timeout_sec: 0.005, lookahead_waypoints: 1, "
            "sleep_sec: 0, terminal_velocity: 0.6, arrival_radius: 0.15";
     if (abort) {
       out << ", abort_on_waypoint_timeout: true";
@@ -165,7 +165,7 @@ TEST_F(TestSessionTimeoutTest, ExplicitRestartDropsOnlyStopReason)
 
 TEST_F(TestSessionTimeoutTest, TimeWithoutRobotDoesNotCountAsArrivalHold)
 {
-  std::ofstream(path) << "defaults: {arrival_hold_sec: 0.05, arrival_radius: 0.15}\n"
+  std::ofstream(path) << "robot_id: 8\ndefaults: {arrival_hold_sec: 0.05, arrival_radius: 0.15}\n"
                          "scenarios:\n  trial:\n    waypoints:\n      - {position: [0.58, 0]}\n";
   session = std::make_unique<TestSession>(world, *node);
   world->getOurRobot(8)->pose.pos = Point(0.5, 0.0);
@@ -179,6 +179,66 @@ TEST_F(TestSessionTimeoutTest, TimeWithoutRobotDoesNotCountAsArrivalHold)
   EXPECT_FALSE(arrived());
   std::this_thread::sleep_for(std::chrono::milliseconds(80));
   EXPECT_TRUE(arrived());
+}
+
+// 対象の機体を 8 から 3 へ替えるシナリオ切替を、機体がいるときといないときの両方で受け付ける
+TEST_F(TestSessionTimeoutTest, SwitchingTargetRobotStopsPreviousRobotAndRequestsReallocation)
+{
+  std::ofstream(path) << "robot_id: 8\nactive_scenario: trial\n"
+                         "defaults: {terminal_velocity: 0.6}\nscenarios:\n"
+                         "  trial:\n    waypoints:\n      - {position: [0.58, 0]}\n"
+                         "  other:\n    robot_id: 3\n    waypoints:\n"
+                         "      - {position: [-0.58, 0]}\n";
+  for (uint8_t id : {3, 8}) {
+    world->getOurRobot(id)->available_vision = true;
+    world->getOurRobot(id)->available_hardware = true;
+  }
+  std_msgs::msg::String select;
+  select.data = "other";
+  auto pub = node->create_publisher<std_msgs::msg::String>("~/scenario", 1);
+  for (bool has_robot : {true, false}) {
+    session = std::make_unique<TestSession>(world, *node);
+    if (has_robot) {
+      session->setAllocatedRobots({8});
+      ASSERT_FALSE(session->needsReallocation());
+      ASSERT_GT(tick().at(0).local_planner_config.terminal_velocity, 0.0);
+    } else {
+      world->getOurRobot(8)->available_vision = false;
+      ASSERT_EQ(session->getDesiredRobotNumber(1), 0);
+      ASSERT_FALSE(session->needsReallocation());
+    }
+
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!session->needsReallocation() && std::chrono::steady_clock::now() < until) {
+      pub->publish(select);
+      rclcpp::spin_some(node);
+      session->getPositionCommands();
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(session->needsReallocation());
+    EXPECT_EQ(session->getDesiredRobotNumber(1), 1);
+    if (has_robot) {
+      const auto cmds = tick();
+      ASSERT_EQ(cmds.size(), 1u);
+      EXPECT_TRUE(hasFactor(cmds[0], "CommandAction", "STOP_HERE"));
+      EXPECT_EQ(cmds[0].local_planner_config.terminal_velocity, 0.0);
+    }
+    session->setAllocatedRobots({3});
+    EXPECT_FALSE(session->needsReallocation());
+    const auto cmds = session->getPositionCommands().robot_commands;
+    ASSERT_EQ(cmds.size(), 1u);
+    EXPECT_EQ(cmds[0].robot_id, 3);
+    EXPECT_NEAR(cmds[0].position_target_mode.at(0).target_x, -0.58, 1e-6);
+  }
+}
+
+TEST_F(TestSessionTimeoutTest, OutOfRangeTargetRobotIsTreatedAsUnavailable)
+{
+  std::ofstream(path) << "robot_id: 99\nscenarios:\n  trial:\n    waypoints:\n"
+                         "      - {position: [0.58, 0]}\n";
+  session = std::make_unique<TestSession>(world, *node);
+  EXPECT_EQ(session->getDesiredRobotNumber(1), 0);
+  EXPECT_FALSE(session->needsReallocation());
 }
 
 TEST_F(TestSessionTimeoutTest, DefaultTimeoutStillSkipsToNextBenchmarkTarget)

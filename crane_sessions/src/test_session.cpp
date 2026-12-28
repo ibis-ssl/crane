@@ -514,12 +514,7 @@ std::pair<SessionBase::Status, std::vector<crane_msgs::msg::RobotCommand>>
 TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robots)
 {
   std::vector<crane_msgs::msg::RobotCommand> robot_commands;
-  if (robots.empty()) {
-    // 機体が見えていない時間を、到着後の連続滞留に数えない
-    arrival_tracker_.reset();
-    return {SessionBase::Status::RUNNING, robot_commands};
-  }
-
+  // 切替・再読込は機体がいなくても受け付ける。対象の番号を直せば試験に戻れるようにするため
   // リロード要求に対応
   if (reload_requested) {
     loadConfigFromFile(config_file_path, true);
@@ -530,6 +525,19 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
   if (requested_scenario_.has_value()) {
     selectScenario(*requested_scenario_);
     requested_scenario_.reset();
+  }
+
+  if (robots.empty()) {
+    // 機体が見えていない時間を、到着後の連続滞留に数えない
+    arrival_tracker_.reset();
+    const auto now = rclcpp::Clock().now();
+    if (!last_no_target_log_time_ || crane::isTimeout(*last_no_target_log_time_, 1.0, now)) {
+      RCLCPP_WARN(
+        logger(), "対象の機体 %u が使えないため、試験を待機しています（ほかの機体は走らせません）",
+        target_robot_id);
+      last_no_target_log_time_ = now;
+    }
+    return {SessionBase::Status::RUNNING, robot_commands};
   }
 
   const auto robot_id = robots[0];
@@ -544,6 +552,14 @@ TestSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robot
     pm.path_vertex_x.clear();
     pm.path_vertex_y.clear();
     pm.path_vertex_tolerance.clear();
+  }
+
+  // 対象が切り替わった直後は、割り当て直されるまで前の機体を止める
+  if (robot_id.id != target_robot_id) {
+    command->setTerminalVelocity(0.0);
+    command->stopHere();
+    robot_commands.emplace_back(command->getMsg());
+    return {SessionBase::Status::RUNNING, robot_commands};
   }
 
   // 有効なシナリオ・経由点が無い場合、または非ループ完了時は安全に停止維持

@@ -7,6 +7,7 @@
 #ifndef CRANE_SESSIONS__TEST_SESSION_HPP_
 #define CRANE_SESSIONS__TEST_SESSION_HPP_
 
+#include <algorithm>
 #include <crane_geometry/boost_geometry.hpp>
 #include <crane_msg_wrappers/position_command_wrapper.hpp>
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
@@ -168,7 +169,20 @@ public:
     };
   }
 
-  // 1 台で試験中に機体が一瞬見えなくなると割当が 0 台になる。作り直されると、中断・完了や
+  // 対象の機体が使えない間は 1 台も要求しない。ほかの機体に試験を引き継がせると、
+  // 走らせるつもりのない機体が動き出す
+  int getDesiredRobotNumber(int max_robots) const override
+  {
+    return isTargetAvailable() ? std::min(max_robots, 1) : 0;
+  }
+
+  // シナリオの切替や設定の再読込で対象の機体が変わったら、すぐ割り当て直す
+  bool needsReallocation() const override
+  {
+    return robots.empty() ? isTargetAvailable() : robots.front().id != target_robot_id;
+  }
+
+  // 対象の機体が一瞬見えなくなると割当が 0 台になる。作り直されると、中断・完了や
   // 選択中のシナリオを忘れ、機体が戻った瞬間に設定ファイルの既定シナリオで走り出してしまう。
   bool keepsStateWithoutRobots() const override { return true; }
 
@@ -176,6 +190,12 @@ public:
     const std::vector<RobotIdentifier> & robots) override;
 
 private:
+  auto isTargetAvailable() const -> bool
+  {
+    const auto ids = world_model->ours().robotsWhere().available().getIds();
+    return std::ranges::find(ids, target_robot_id) != ids.end();
+  }
+
   TestPlannerConfig config_;
   std::string active_scenario_name_;
   const TestScenarioConfig * active_scenario_ = nullptr;
@@ -189,6 +209,7 @@ private:
   std::optional<rclcpp::Time> sleep_until = std::nullopt;
   std::optional<rclcpp::Time> last_sleep_log_time_ = std::nullopt;
   std::optional<rclcpp::Time> waypoint_started_at_ = std::nullopt;
+  std::optional<rclcpp::Time> last_no_target_log_time_ = std::nullopt;
   TestArrivalTracker arrival_tracker_;
 
   rclcpp::node_interfaces::NodeTopicsInterface::SharedPtr topics_interface = nullptr;
