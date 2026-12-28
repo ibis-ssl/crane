@@ -51,8 +51,6 @@ VisibilityGraphPlanner::VisibilityGraphPlanner(rclcpp::Node & node)
   crane::get_or_declare_parameter(node, "max_vel", max_velocity_);
   crane::get_or_declare_parameter(node, "stop_state_max_velocity", stop_state_max_velocity_);
   crane::get_or_declare_parameter(node, "field_boundary_offset", field_boundary_offset_);
-  crane::get_or_declare_parameter(node, "penalty_area_offset", penalty_area_offset_);
-  crane::get_or_declare_parameter(node, "penalty_area_offset_stop", penalty_area_offset_stop_);
   crane::get_or_declare_parameter(node, "penalty_area_reaction_time", penalty_area_reaction_time_);
 
   crane::get_or_declare_parameter(node, "crash_speed_limit", crash_avoidance_.speed_limit);
@@ -303,24 +301,17 @@ auto VisibilityGraphPlanner::selectPath(
 auto VisibilityGraphPlanner::penaltyAreasToAvoid(
   const crane_msgs::msg::RobotCommand & command) const -> std::vector<Box>
 {
-  // 自陣側は STOP のときだけ余白を広げる。相手側は、ボールが動き出すまで 0.2 m 以上離れる
-  // 規則（SSL Rule 5.2.4）があるので、STOP に加えてセットプレー中も広げる。
   if (
     command.local_planner_config.disable_goal_area_avoidance ||
     world_model->getMsg().play_situation.command.value == crane_msgs::msg::PlaySituation::HALT) {
     return {};
   }
-  const bool stop = world_model->getMsg().play_situation.referee_raw.command.value ==
-                    robocup_ssl_msgs::msg::RefereeCommand::STOP;
-  const bool set_play =
-    needsExpandedPenaltyAreaOffset(world_model->getMsg().play_situation.command.value);
-  const double our_offset = stop ? penalty_area_offset_stop_ : penalty_area_offset_;
-  const double their_offset = (stop || set_play) ? penalty_area_offset_stop_ : penalty_area_offset_;
+  const auto margin = getPenaltyAreaMargin(world_model->getMsg().play_situation);
   return {
     expandedPenaltyAreaForAvoidance(
-      world_model->getOurPenaltyArea(), world_model->getOurGoalCenter(), our_offset),
+      world_model->getOurPenaltyArea(), world_model->getOurGoalCenter(), margin.ours),
     expandedPenaltyAreaForAvoidance(
-      world_model->getTheirPenaltyArea(), world_model->getTheirGoalCenter(), their_offset)};
+      world_model->getTheirPenaltyArea(), world_model->getTheirGoalCenter(), margin.theirs)};
 }
 
 auto VisibilityGraphPlanner::addPenaltyAreaApproachFactor(
