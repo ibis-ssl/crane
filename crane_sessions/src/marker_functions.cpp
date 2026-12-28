@@ -4,6 +4,7 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
+#include <algorithm>
 #include <boost/math/constants/constants.hpp>
 #include <crane_geometry/geometry_operations.hpp>
 #include <crane_sessions/defense_functions.hpp>
@@ -114,7 +115,8 @@ auto assignMarkersToEnemies(
       near_end = enemy_robot->pose.pos + dir * mark_dist;
       far_end = enemy_robot->pose.pos + dir * max_mark_dist;
       if (is_save_goal) {
-        constexpr double penalty_offset = 0.15;
+        const double penalty_offset =
+          std::max(0.15, getPenaltyAreaMargin(world_model->getMsg().play_situation).ours);
         Segment enemy_to_goal{enemy_robot->pose.pos, world_model->getOurGoalCenter()};
         auto intersection =
           world_model->getIntersectionOurPenaltyArea(enemy_to_goal, penalty_offset, penalty_offset);

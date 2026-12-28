@@ -16,7 +16,7 @@ namespace crane
 /// @brief ペナルティエリア迂回を考慮した移動距離推定
 ///
 /// ロボットが start から target まで移動する際、経路がペナルティエリアを横切る場合は
-/// ローカルプランナー（adjustForPenaltyAreaAvoidance）と同等のロジックで
+/// 局所経路計画のおおよその代わりとして、
 /// ペナルティエリアの角を経由する迂回距離を返す。
 /// 交差しない場合はユークリッド距離をそのまま返す。
 ///
@@ -32,7 +32,7 @@ inline double estimatePenaltyAwareDistance(
   const Point & start, const Point & target, const Box & our_pa, const Point & our_goal,
   const Box & their_pa, const Point & their_goal, const Point & pa_size)
 {
-  // 局所経路計画の回避余白（penalty_area_offset の既定）と、角を回るときの余裕
+  // 局所経路計画の回避余白（INPLAY の値）と、角を回るときの余裕
   constexpr double PENALTY_AREA_OFFSET = 0.1;
   constexpr double SURROUNDING_OFFSET = 0.2;
 

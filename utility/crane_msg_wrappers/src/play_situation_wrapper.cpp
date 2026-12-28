@@ -122,4 +122,25 @@ auto getSituationCommandNamedInt(uint32_t id) -> crane_msgs::msg::NamedInt
   return named_int;
 }
 
+auto getPenaltyAreaMargin(const crane_msgs::msg::PlaySituation & situation) -> PenaltyAreaMargin
+{
+  using crane_msgs::msg::PlaySituation;
+  constexpr double NORMAL = 0.1;
+  constexpr double EXPANDED = 0.4;
+  const bool is_stop =
+    situation.referee_raw.command.value == robocup_ssl_msgs::msg::RefereeCommand::STOP;
+  const bool is_set_play = [&]() {
+    switch (situation.command.value) {
+      case PlaySituation::INPLAY:
+      case PlaySituation::HALT:
+      case PlaySituation::HALF_TIME:
+      case PlaySituation::POST_GAME:
+        return false;
+      default:
+        return true;
+    }
+  }();
+  return {
+    .ours = is_stop ? EXPANDED : NORMAL, .theirs = is_stop || is_set_play ? EXPANDED : NORMAL};
+}
 }  // namespace crane

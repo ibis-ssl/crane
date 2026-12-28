@@ -59,8 +59,8 @@ DefenderSession::calculatePositionCommand(const std::vector<RobotIdentifier> & r
         } else {
           command->disableAnyAreaAvoidance();
           // INPLAY時のみPA回避を有効化
-          // INPLAY: PA回避offset=0.1m < defense_offset=0.2m → 有効で安全
-          // STOP/セットプレイ: PA回避offset=0.3m > defense_offset=0.2m → 競合するため無効
+          // 自陣側の余白（getPenaltyAreaMargin）は、STOP では守備ラインの 0.2 m より広いので
+          // 競合する。セットプレー中は INPLAY と同じ余白で競合しないが、今は無効のままにしている
           if (
             world_model->getMsg().play_situation.command.value ==
             crane_msgs::msg::PlaySituation::INPLAY) {
