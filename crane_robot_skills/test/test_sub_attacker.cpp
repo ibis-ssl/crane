@@ -8,6 +8,7 @@
 
 #include <crane_robot_skills/sub_attacker.hpp>
 #include <memory>
+#include <optional>
 #include <rclcpp/rclcpp.hpp>
 
 namespace crane
@@ -89,23 +90,19 @@ TEST_F(SubAttackerTest, WaitsWhenBallIsStopped)
   EXPECT_FLOAT_EQ(command.local_planner_config.target_kick_ball_speed, 6.0f);
 }
 
-// 確定したパスの線に近い点へは行かず、線も横切らない
-TEST_F(SubAttackerTest, StaysClearOfCommittedPass)
+// ボールが来ない間は、渡された待ち位置へ動く。なければその場で待つ
+TEST_F(SubAttackerTest, MovesToGivenWaitPosition)
 {
-  const auto get_target = [&]() {
-    const auto target = run(Point(0.0, 0.0), Vector2::Zero()).position_target_mode.front();
-    return Point(target.target_x, target.target_y);
-  };
-  const Point robot(1.0, 1.0);
-  msg.robot_info_ours.front().pose.x = robot.x();
-  msg.robot_info_ours.front().pose.y = robot.y();
-  // パスがなければ選ぶ点を、線が通るようにする
-  const Point preferred = get_target();
-  wm->pass_line = Segment{Point(0.0, 0.0), preferred};
-  const Point target = get_target();
-  EXPECT_GT((target - preferred).norm(), 0.5);
-  EXPECT_GT((target - robot).norm(), 0.1);
-  EXPECT_TRUE(wm->isClearOfPass(robot, target));
+  run(Point(3.0, 0.4), Vector2::Zero());
+  skill->setWaitPosition(Point(2.0, 1.5));
+  const auto command = run(Point(3.0, 0.4), Vector2::Zero());
+  EXPECT_FLOAT_EQ(command.position_target_mode.front().target_x, 2.0f);
+  EXPECT_FLOAT_EQ(command.position_target_mode.front().target_y, 1.5f);
+
+  skill->setWaitPosition(std::nullopt);
+  const auto stay = run(Point(3.0, 0.4), Vector2::Zero());
+  EXPECT_FLOAT_EQ(stay.position_target_mode.front().target_x, 0.0f);
+  EXPECT_FLOAT_EQ(stay.position_target_mode.front().target_y, 0.0f);
 }
 
 // 受け手へ向かうパスを、横から蹴り返さない
@@ -116,25 +113,6 @@ TEST_F(SubAttackerTest, DoesNotRedirectCommittedPass)
   wm->pass_line = Segment{ball, Point(-1.0 * side, 0.4)};
   const auto command = run(ball, Vector2(-3.0 * side, 0.0));
   EXPECT_FALSE(command.local_planner_config.disable_ball_avoidance);
-}
-
-// 飛んでいるパスの線の上にいたら、軌道から離れる動きの途中で止まらず、線の外まで出る
-TEST_F(SubAttackerTest, LeavesPassLineCompletely)
-{
-  const double side = wm->getAttackGoalCenter().x() > 0.0 ? 1.0 : -1.0;
-  auto & robot = msg.robot_info_ours.front().pose;
-  robot.y = 0.1;
-  const Point receive_point(2.0 * side, 0.0);
-  for (double x = -1.5; x < 1.5; x += 0.02) {
-    const Point ball(x * side, 0.0);
-    wm->pass_line = Segment{ball, receive_point};
-    const auto target = run(ball, Vector2(2.0 * side, 0.0)).position_target_mode.front();
-    const Vector2 move(target.target_x - robot.x, target.target_y - robot.y);
-    const Vector2 step = move.normalized() * std::min(0.015, move.norm());  // 1.5 m/s
-    robot.x += step.x();
-    robot.y += step.y();
-  }
-  EXPECT_GE(getClosestPointAndDistance(Point(robot.x, robot.y), *wm->pass_line).distance, 0.59);
 }
 }  // namespace crane
 

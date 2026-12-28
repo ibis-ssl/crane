@@ -34,8 +34,7 @@ enum class MetricId {
   RECOMMENDED_DEFENDERS,  ///< 推奨守備者数
 
   // 役割決定（新規）
-  ATTACKER_CANDIDATE,     ///< 推奨アタッカー
-  SUB_ATTACKER_POSITION,  ///< SubAttacker推奨位置
+  ATTACKER_CANDIDATE,  ///< 推奨アタッカー
 
   // キック検出
   ONGOING_KICK,  ///< 進行中キック検出

@@ -155,6 +155,15 @@ public:
   virtual void onDeactivated(const crane_msgs::msg::PlaySituation &) {}
 
   /**
+   * @brief 割当の直前に呼ばれる。台数・機体選び・指令で共有する決定は、ここで行う
+   *
+   * getDesiredRobotNumber() と getRobotSuitabilityFunc() より先に、割当のたびに呼ばれる。
+   *
+   * @param max_robots YAML設定の最大ロボット数
+   */
+  virtual void prepareAllocation(int /* max_robots */) {}
+
+  /**
    * @brief ロボット適性評価関数を取得（GlobalRobotAllocator用）
    *
    * 各Sessionに適したロボットを評価するための関数を返す。

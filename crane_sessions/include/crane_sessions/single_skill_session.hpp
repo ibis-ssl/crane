@@ -35,6 +35,7 @@ public:
       skill = createSkill(robots.front().id);
       visualizer->layer = "skill/" + skill->name;
     }
+    configureSkill(*skill);
     auto status = skill->run();
     return {static_cast<SessionBase::Status>(status), {skill->getRobotCommand()}};
   }
@@ -44,6 +45,9 @@ protected:
 
   /// スキルインスタンスを生成するファクトリメソッド（派生クラスで実装）
   virtual auto createSkill(uint8_t robot_id) -> std::shared_ptr<SkillType> = 0;
+
+  /// 毎周期、スキルを動かす直前に呼ばれる。セッションの決定をスキルへ渡す
+  virtual void configureSkill(SkillType &) {}
 };
 
 }  // namespace crane

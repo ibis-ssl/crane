@@ -71,6 +71,10 @@ if (BUILD_TESTING)
   ament_auto_add_gtest(test_forward_session test/test_forward_session.cpp)
   target_link_libraries(test_forward_session ${PROJECT_NAME})
   set_tests_properties(test_forward_session PROPERTIES ENVIRONMENT "ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST")
+
+  ament_auto_add_gtest(test_sub_attacker_skill_session test/test_sub_attacker_skill_session.cpp)
+  target_link_libraries(test_sub_attacker_skill_session ${PROJECT_NAME})
+  set_tests_properties(test_sub_attacker_skill_session PROPERTIES ENVIRONMENT "ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST")
 endif ()
 
 ament_auto_package(INSTALL_TO_SHARE config USE_SCOPED_HEADER_INSTALL_DIR)

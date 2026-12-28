@@ -30,11 +30,16 @@ public:
 
   Status update() override;
 
+  /// ボールが来ないときに待つ位置。nullopt ならその場で待つ
+  void setWaitPosition(const std::optional<Point> & position) { wait_position_ = position; }
+
 private:
   /// 向かってくるボールを、自分の近くでゴールへ蹴り返す。触れてよい点がなければ false
   bool redirectToGoal();
 
-  void moveToBestPosition();
+  void moveToWaitPosition();
+
+  std::optional<Point> wait_position_;
 
   /// 蹴り返すボールの軌道上で、受けると決めたときの最も近い点。
   /// ここから離れた点は選ばず、ほかの味方とボールを取り合わないようにする
@@ -42,10 +47,6 @@ private:
 
   /// 前の周期に選んだ、ボールに触れる点
   std::optional<Point> prev_contact_;
-
-public:
-  static double getPointScore(
-    const Point & p, const Point & next_target, const WorldModelWrapper::SharedPtr & world_model);
 };
 }  // namespace crane::skills
 #endif  // CRANE_ROBOT_SKILLS__SUB_ATTACKER_HPP_
