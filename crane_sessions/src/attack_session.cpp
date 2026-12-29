@@ -510,7 +510,7 @@ void AttackSession::commit(const PassCandidate & candidate)
   infeasible_since_.reset();
   deflected_since_.reset();
 
-  const auto & [feasible, flight, rating] = candidate.evaluation;
+  const auto & [failure, feasible, flight, rating] = candidate.evaluation;
   // セッションが作り直されても番号が重ならないようにする
   static uint32_t last_plan_id = 0;
   plan_ = Plan();
@@ -599,6 +599,9 @@ void AttackSession::updateCommitted()
   // 蹴った後なら出し手が使えなくなってもパスは続くので、先に確かめる
   const Point receive_point = getReceivePoint(plan_);
   if (isPassKicked()) {
+    RCLCPP_INFO(
+      rclcpp::get_logger("AttackSession"), "パスのキック: id=%u 確定から%.2f秒", plan_.plan_id,
+      (now() - phase_started_at_).seconds());
     phase_ = Phase::KICKED;
     phase_started_at_ = now();
     plan_.state = Plan::STATE_KICKED;
@@ -642,6 +645,19 @@ void AttackSession::updateCommitted()
   can_kick_pass_ = world_model->ball().detected &&
                    evaluation.isAcceptable(planner_config_.min_score * KEEP_SCORE_RATIO);
   if (const auto reason = getAbortReason(); !reason.empty()) {
+    if (reason == "INFEASIBLE") {
+      const auto & [failure, feasible, flight, rating] = evaluation;
+      RCLCPP_INFO(
+        rclcpp::get_logger("AttackSession"),
+        "パス不成立: id=%u %s %s 受け手の余裕%.2f秒 確定から%.2f秒", plan_.plan_id,
+        getRejectionReason(evaluation, planner_config_.min_score * KEEP_SCORE_RATIO).c_str(),
+        feasible
+          ? std::format("敵の余裕{:.2f} 遮蔽{:.2f}", rating.intercept_score, rating.shadow_score)
+              .c_str()
+          : "未採点",
+        flight.ball_travel_time - flight.receiver_travel_time,
+        (now() - phase_started_at_).seconds());
+    }
     finish(Plan::STATE_ABORTED, reason);
     return;
   }

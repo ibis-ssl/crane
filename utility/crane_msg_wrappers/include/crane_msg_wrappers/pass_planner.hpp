@@ -13,6 +13,7 @@
 #include <crane_physics/pass_rating_math.hpp>
 #include <functional>
 #include <optional>
+#include <string>
 
 namespace crane
 {
@@ -44,9 +45,19 @@ struct PassPlannerConfig
   int max_candidates = 800;  // 評価する点の上限
 };
 
+/// 採点の前にパスが成立しないとわかった理由
+enum class PassFailure {
+  NONE,
+  BAD_RECEIVE_POINT,  ///< 受領点に使えない場所
+  BALL_SHORT,         ///< ボールが届かない
+  RECEIVER_LATE,      ///< 受け手が間に合わない
+  FRIEND_FIRST,       ///< ほかの味方が先に触る
+};
+
 /// あるパスを今の状況で評価した結果
 struct PassEvaluation
 {
+  PassFailure failure = PassFailure::NONE;
   bool feasible = false;      ///< 受領点が使え、受け手が間に合い、ほかの味方が先に触らないか
   ReceiveFeasibility flight;  ///< 所要時間と初速。feasible が false でも入る
   PassRating rating;          ///< feasible のときだけ入る
@@ -56,6 +67,12 @@ struct PassEvaluation
     return feasible && std::isfinite(rating.score) && rating.score >= min_score;
   }
 };
+
+/// @brief 採用できない理由を表す、集計用の名前。採用できるなら空
+///
+/// スコアが足りないときは、迎撃と遮蔽のうち、より大きく減点したほうを返す。
+/// どちらも減点していなければ LOW_VALUE。
+auto getRejectionReason(const PassEvaluation & evaluation, double min_score) -> std::string;
 
 struct PassCandidate
 {
