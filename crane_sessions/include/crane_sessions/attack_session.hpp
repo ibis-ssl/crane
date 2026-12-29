@@ -89,6 +89,8 @@ private:
   void startFreeKick();
   void endFreeKick(bool launched);
   void recordFreeKick(const crane_msgs::msg::PlaySituation & play_situation);
+  /// フリーキックの時間切れが近く、狙う向きを変えると蹴るのが間に合わないか
+  auto isFreeKickAimFixed() const -> bool;
   void decideFreeKick();
 
   /// owner_id_ がボールを扱えず、パスを出せない理由。なければ空
@@ -141,6 +143,8 @@ private:
     /// 蹴り終えたら空にする。その後は、ほかのロボットが触るまで kicker_id にボールを触らせない
     std::shared_ptr<skills::FreeKicker> skill;
     bool launched = false;
+    /// 最後に狙ったパスの受領点
+    std::optional<Point> pass_target;
   };
   std::optional<FreeKick> free_kick_;
 

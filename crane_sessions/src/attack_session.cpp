@@ -68,6 +68,9 @@ constexpr double NOT_RECOMMENDED_COST = 2.0;
 // フリーキックは相手が構えているので、通常プレーより広く開いたときだけ狙う
 constexpr double FREE_KICK_SHOOT_ANGLE = deg2rad(6.0);
 constexpr double FREE_KICK_MAX_CHIP_DISTANCE = 6.0;  // [m]
+// 残り時間がこれを切ったら、狙う向きを変えない [s]。向きを変えると回り込みと静止をやり直し、
+// ボールのそばにいても蹴るまで 1.4〜2.2 秒かかる（TIGERs 戦 10 試合）
+constexpr double FREE_KICK_AIM_FIXED_TIME = 2.5;
 
 /// condition が続いた時間 [s] を返す
 auto updateDuration(std::optional<rclcpp::Time> & since, bool condition, const rclcpp::Time & now)
@@ -198,6 +201,24 @@ auto AttackSession::isFreeKickCommand() const -> bool
 {
   return world_model->getMsg().play_situation.command.value ==
          crane_msgs::msg::PlaySituation::OUR_DIRECT_FREE;
+}
+
+auto AttackSession::isFreeKickAimFixed() const -> bool
+{
+  // 時間切れなどで INPLAY になったら、敵も近づいてくる
+  if (!isFreeKickCommand()) {
+    return true;
+  }
+  using robocup_ssl_msgs::msg::Referee;
+  const auto & situation = world_model->getMsg().play_situation;
+  const auto & referee = situation.referee_raw;
+  if ((referee.has_field & Referee::CURRENT_ACTION_TIME_REMAINING_FIELD_SET) == 0) {
+    return false;
+  }
+  // /play_situation は状況が変わったときしか届かないので、残り時間は届いた時点の値のまま変わらない
+  const double elapsed =
+    (now() - rclcpp::Time(situation.header.stamp, now().get_clock_type())).seconds();
+  return referee.current_action_time_remaining * 1e-6 - elapsed < FREE_KICK_AIM_FIXED_TIME;
 }
 
 auto AttackSession::canPlay() const -> bool
@@ -368,6 +389,23 @@ void AttackSession::decideFreeKick()
       name, skill.action.target.x(), skill.action.target.y());
   };
   const Point ball_pos = world_model->ball().pos;
+  const auto get_chip_distance = [&](const Point & target) {
+    return std::clamp((target - ball_pos).norm(), 1.0, FREE_KICK_MAX_CHIP_DISTANCE);
+  };
+  if (isFreeKickAimFixed()) {
+    if (!is_undecided) {
+      return;
+    }
+    if (free_kick_->pass_target) {
+      // 中断したパスと同じ向きなら、回り込み直さずに、塞いだ敵の上を越せる
+      action_ = {.type = skills::AttackActionType::MOVE_BALL_TO_OPPONENT_HALF};
+      skill.action = {
+        .target = *free_kick_->pass_target,
+        .chip_distance = get_chip_distance(*free_kick_->pass_target)};
+      log_action("パスの向きへのチップ");
+      return;
+    }
+  }
   const double goal_angle_width =
     world_model->getLargestAttackGoalAngleRangeFromPoint(ball_pos).angle_width;
   if (action_.type == skills::AttackActionType::GOAL_KICK) {
@@ -384,7 +422,7 @@ void AttackSession::decideFreeKick()
     return;
   }
 
-  if (getPassBlockedReason().empty()) {
+  if (!isFreeKickAimFixed() && getPassBlockedReason().empty()) {
     if (const auto candidate = findPass()) {
       commit(*candidate);
       return;
@@ -398,9 +436,7 @@ void AttackSession::decideFreeKick()
       world_model->getAttackSideSign() * half_field.x() * 0.4,
       std::clamp(ball_pos.y(), -half_field.y() * 0.3, half_field.y() * 0.3));
     action_ = {.type = skills::AttackActionType::MOVE_BALL_TO_OPPONENT_HALF};
-    skill.action = {
-      .target = target,
-      .chip_distance = std::clamp((target - ball_pos).norm(), 1.0, FREE_KICK_MAX_CHIP_DISTANCE)};
+    skill.action = {.target = target, .chip_distance = get_chip_distance(target)};
     log_action("前方へのチップ");
   }
 }
@@ -740,6 +776,7 @@ auto AttackSession::runFreeKicker() -> crane_msgs::msg::RobotCommand
   auto & skill = *free_kick_->skill;
   if (phase_ == Phase::COMMITTED) {
     skill.action = {.target = action_.pass_target, .speed = action_.pass_speed};
+    free_kick_->pass_target = action_.pass_target;
   }
   skill.can_kick = phase_ != Phase::COMMITTED || (can_kick_pass_ && isAssigned(plan_.receiver_id));
   skill.run();

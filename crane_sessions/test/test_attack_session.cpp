@@ -31,7 +31,6 @@ public:
   using AttackSession::AttackSession;
   double time = 100.0;
 
-protected:
   auto now() const -> rclcpp::Time override
   {
     return rclcpp::Time(static_cast<int64_t>(time * 1e9), RCL_ROS_TIME);
@@ -524,6 +523,9 @@ protected:
     // 出し手は、近い順（同じ条件なら 1）に選ばれる
     msg.robot_info_ours[0].pose.x = -0.5;
     msg.play_situation.command.value = PlaySituation::OUR_DIRECT_FREE;
+    // 指令が変わったときの値。その後は更新されない
+    msg.play_situation.header.stamp = session->now();
+    msg.play_situation.referee_raw.current_action_time_remaining = 5'000'000;
     history_path = std::filesystem::temp_directory_path() /
                    ("test_free_kick_history_" + std::to_string(::getpid()) + ".yaml");
     std::filesystem::remove(history_path);
@@ -827,6 +829,40 @@ TEST_F(FreeKickTest, FallbackIsChippedForward)
   const auto command = step().front();
   EXPECT_TRUE(command.chip_enable);
   EXPECT_NEAR(command.local_planner_config.target_chip_distance, 2.4, 1e-3);
+}
+
+TEST_F(FreeKickTest, KeepsChipWhenPassAppearsAfterAimIsFixed)
+{
+  msg.robot_info_ours[1].pose.x = -4.0;
+  msg.robot_info_ours[2].pose.x = -4.0;
+  const auto theta = step().front().target_theta;
+  stepFor(2.6);
+  msg.robot_info_ours[1].pose.x = 2.5;
+  stepFor(0.2);
+  EXPECT_EQ(session->getPhase(), Phase::DECIDE);
+  EXPECT_NEAR(step().front().target_theta, theta, 0.01);
+}
+
+// 残り時間が少ないときに塞がれたら、回り込み直さず、同じ向きのまま敵の上を越す
+TEST_F(FreeKickTest, ChipsInSameDirectionWhenPassIsBlockedAfterAimIsFixed)
+{
+  // 正面を狙う普段のチップと区別できるよう、横へのパスにする
+  msg.robot_info_ours[1].pose.x = 1.0;
+  msg.robot_info_ours[1].pose.y = 3.0;
+  msg.robot_info_ours[2].pose.x = -4.0;
+  const auto plan = commit();
+  ASSERT_GT(std::abs(getAngle(getDirection(plan))), 0.3);
+  stepFor(2.6);
+  ASSERT_EQ(session->getPhase(), Phase::COMMITTED);
+  addEnemyOnPassLine(plan);
+  stepFor(0.6);
+  EXPECT_EQ(getEndReason(), "INFEASIBLE");
+  EXPECT_EQ(session->getPhase(), Phase::DECIDE);
+  startKick(getDirection(plan));
+  const auto command = findCommand(step(), 1);
+  ASSERT_TRUE(command);
+  EXPECT_TRUE(command->chip_enable);
+  EXPECT_NEAR(command->target_theta, getAngle(getDirection(plan)), 0.05);
 }
 
 // コーナーやタッチライン際のボールでも、計算が壊れず、パスを選べる
