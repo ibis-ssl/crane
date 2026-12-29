@@ -86,6 +86,9 @@ auto ratePassCandidate(
                  config.enemy_slack.robot_max_acceleration, config.enemy_slack.robot_max_velocity));
     };
     for (const auto & enemy : enemies) {
+      if (worst <= 0.0) {
+        break;  // 迎撃の点はもう 0 なので、残りの敵を調べても変わらない
+      }
       update_worst(enemy->pose.pos, enemy->vel.linear);
       if (config.kick_lead_time > 0.0) {
         update_worst(

@@ -438,6 +438,18 @@ TEST_F(AttackSessionTest, DoesNotKickBeforeReceiverIsAllocated)
   EXPECT_FALSE(isKicking(commands.front()));
 }
 
+// 採用の判定は蹴るまでの時間を見込んでいる。確定した周期には、今蹴ってよいかをまだ確かめていない
+TEST_F(AttackSessionTest, DoesNotKickInTheCycleOfCommitment)
+{
+  const auto plan = commit();
+  aim(plan);
+  session = std::make_unique<TestableAttackSession>(wm, *node);
+  session->setAllocatedRobots({1, static_cast<uint8_t>(plan.receiver_id)});
+  EXPECT_FALSE(isKicking(step().front()));
+  ASSERT_EQ(session->getPhase(), Phase::COMMITTED);
+  EXPECT_TRUE(isKicking(step().front()));
+}
+
 // 中断を待つ間も、成立しないパスは蹴らない。成立に戻れば蹴る
 TEST_F(AttackSessionTest, HoldsKickWhilePassIsBlocked)
 {

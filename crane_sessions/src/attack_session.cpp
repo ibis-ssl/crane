@@ -506,7 +506,8 @@ void AttackSession::commit(const PassCandidate & candidate)
 {
   phase_ = Phase::COMMITTED;
   phase_started_at_ = now();
-  can_kick_pass_ = true;
+  // 採用の判定は蹴るまでの時間を見込むので、今蹴ってよいかは次の周期に確かめる
+  can_kick_pass_ = false;
   last_kick_command_at_.reset();
   ball_lost_since_.reset();
   infeasible_since_.reset();
@@ -665,18 +666,24 @@ void AttackSession::updateCommitted()
   can_kick_pass_ = infeasible_reason_.empty();
   // 今蹴ると成立しなくても、見込んだ時間が残っていれば、受け手が走るのを待つ
   const double remaining_time = kick_lead_time_ - (now() - phase_started_at_).seconds();
+  auto keep_evaluation = evaluation;
   if (!can_kick_pass_ && world_model->ball().detected && remaining_time > 0.0) {
+    keep_evaluation = evaluate(remaining_time);
     infeasible_reason_ =
-      getRejectionReason(evaluate(remaining_time), planner_config_.min_score * WAIT_SCORE_RATIO);
+      getRejectionReason(keep_evaluation, planner_config_.min_score * WAIT_SCORE_RATIO);
   }
   if (const auto reason = getAbortReason(); !reason.empty()) {
     if (reason == "INFEASIBLE") {
+      const auto & [failure, lead_time, feasible, flight, rating] = keep_evaluation;
       RCLCPP_INFO(
         rclcpp::get_logger("AttackSession"),
-        "パス不成立: id=%u %s 敵の余裕%.2f 遮蔽%.2f 受け手の余裕%.2f 確定から%.2f秒", plan_.plan_id,
-        infeasible_reason_.c_str(), evaluation.rating.intercept_score,
-        evaluation.rating.shadow_score,
-        evaluation.flight.ball_travel_time - evaluation.flight.receiver_travel_time,
+        "パス不成立: id=%u %s %s 受け手の余裕%.2f 見込み%.2f秒 確定から%.2f秒", plan_.plan_id,
+        infeasible_reason_.c_str(),
+        feasible
+          ? std::format("敵の余裕{:.2f} 遮蔽{:.2f}", rating.intercept_score, rating.shadow_score)
+              .c_str()
+          : "未採点",
+        flight.ball_travel_time - flight.receiver_travel_time, lead_time,
         (now() - phase_started_at_).seconds());
     }
     finish(Plan::STATE_ABORTED, reason);
