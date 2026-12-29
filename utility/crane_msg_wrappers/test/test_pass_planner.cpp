@@ -119,7 +119,7 @@ TEST_F(PassPlannerTest, ReceiverRunsWhileKickerApproachesBall)
 {
   const Point target(2.0, 0.0);
   msg.robot_info_ours[1].pose.x = 2.0;
-  msg.robot_info_ours[1].pose.y = 2.0;
+  msg.robot_info_ours[1].pose.y = 1.2;
   const auto evaluate_from = [&](double kicker_x) {
     msg.robot_info_ours[0].pose.x = kicker_x;
     wm->update(msg);

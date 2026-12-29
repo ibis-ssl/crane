@@ -30,7 +30,8 @@ namespace crane
 /// ボールを持つロボットと、パスの受け手を動かす。
 ///
 /// シュート・パス・クリアのどれにするか、パスなら誰にどこで渡すかは、ここだけで決める。
-/// パスは一度確定したら、蹴るか、getAbortReason() の条件に当てはまるまで変えない。
+/// 確定したパスは、出し手がすぐ蹴れる位置に着くまでは、より良いパスに選び直せる。
+/// 着いた後は、蹴るか、getAbortReason() の条件に当てはまるまで変えない。
 /// フリーキックも同じ決定を使い、出し手の選び方と蹴り方（FreeKicker）だけが違う。
 class AttackSession : public SessionBase
 {
@@ -103,6 +104,8 @@ private:
   /// 初速・所要時間・スコアの内訳を plan_ に入れる
   void setPlanEvaluation(const PassEvaluation & evaluation);
   void updateCommitted();
+  /// 出し手の準備ができていない間に、確定したパスより良いパスがあれば返す
+  auto findBetterPass(const PassEvaluation & current) const -> std::optional<PassCandidate>;
   void updateKicked();
   void finish(uint8_t state, const std::string & reason);
 
@@ -123,6 +126,8 @@ private:
   PassPlannerConfig planner_config_;
 
   rclcpp::Time phase_started_at_;
+  /// パスを出そうとし始めた時刻。選び直しても変えない
+  rclcpp::Time pass_attempt_started_at_;
   Vector2 pass_direction_ = Vector2::Zero();  // 蹴ったときの、受領点への向き
   /// 直近の再評価で、確定したパスを今蹴っても成立するか
   bool can_kick_pass_ = false;

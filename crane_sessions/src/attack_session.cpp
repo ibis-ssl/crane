@@ -39,6 +39,11 @@ constexpr double KEEP_TIME_TOLERANCE = 0.3;  // [s]
 // 見込んだ時間のうちは、今は蹴れなくても、このスコアまでは蹴れるようになるのを待つ
 constexpr double WAIT_SCORE_RATIO = 0.3;
 
+// 蹴るまでの時間がこれより長い間は、パスを選び直せる [s]。ボールの後ろまで約 0.1 m に当たる
+constexpr double READY_LEAD_TIME = 0.7;
+// 選び直すのに要る、スコアの比。小さいと受け手の行き先が揺れる
+constexpr double REPLAN_SCORE_RATIO = 1.3;
+
 constexpr double COMMIT_TIMEOUT = 5.0;  // [s]
 // FreeKicker の回り込み（最大 6 秒）と静止（1 秒）が 1 回分収まる長さ [s]。
 // 蹴り始めた後は時間切れにしないので、キックの 3 秒は含めない
@@ -388,6 +393,7 @@ void AttackSession::decideFreeKick()
 
   if (getPassBlockedReason().empty()) {
     if (const auto candidate = findPass()) {
+      pass_attempt_started_at_ = now();
       commit(*candidate);
       return;
     }
@@ -479,6 +485,7 @@ void AttackSession::decide()
   if (no_pass_reason.empty()) {
     if (const auto candidate = findPass()) {
       last_no_pass_reason_.clear();
+      pass_attempt_started_at_ = now();
       commit(*candidate);
       return;
     }
@@ -596,11 +603,30 @@ auto AttackSession::getAbortReason() -> std::string
     return world_model->ball().detected ? "INFEASIBLE" : "BALL_NOT_DETECTED";
   }
   if (
-    (now() - phase_started_at_).seconds() >=
+    (now() - pass_attempt_started_at_).seconds() >=
     (isTakingFreeKick() ? FREE_KICK_TIMEOUT : COMMIT_TIMEOUT)) {
     return "TIMEOUT";
   }
   return "";
+}
+
+auto AttackSession::findBetterPass(const PassEvaluation & current) const
+  -> std::optional<PassCandidate>
+{
+  // フリーキックは回り込みに時間がかかり、狙いを変えると最初からやり直しになる
+  if (
+    isTakingFreeKick() || isKickCommandRecent() || !getPassBlockedReason().empty() ||
+    estimateKickLeadTime(
+      *world_model, world_model->ball().pos, plan_.kicker_id, getReceivePoint(plan_)) <=
+      READY_LEAD_TIME) {
+    return std::nullopt;
+  }
+  auto candidate = findPass();
+  const double current_score = infeasible_reason_.empty() ? current.rating.score : 0.0;
+  if (!candidate || candidate->evaluation.rating.score <= current_score * REPLAN_SCORE_RATIO) {
+    return std::nullopt;
+  }
+  return candidate;
 }
 
 void AttackSession::updateCommitted()
@@ -690,6 +716,11 @@ void AttackSession::updateCommitted()
         (now() - phase_started_at_).seconds());
     }
     finish(Plan::STATE_ABORTED, reason);
+    return;
+  }
+  if (const auto better = findBetterPass(keep_evaluation)) {
+    finish(Plan::STATE_ABORTED, "REPLANNED");
+    commit(*better);
     return;
   }
   // 受領点は変えず、ボールを運んで変わった距離に初速だけを合わせる

@@ -313,7 +313,7 @@ TEST_F(AttackSessionTest, WaitsForRunningReceiverOnlyDuringLeadTime)
   const double receiver_time = plan.ball_travel_time + 0.4;
   auto & receiver = msg.robot_info_ours[1];
   receiver.pose.x = plan.receive_point.x;
-  receiver.pose.y = plan.receive_point.y - motion_profiles::PASS_RECEIVER.max_acceleration *
+  receiver.pose.y = plan.receive_point.y - motion_profiles::FRIEND_INTERCEPT.max_acceleration *
                                              std::pow(receiver_time / 2, 2);
   EXPECT_FALSE(isKicking(step().front()));
   stepFor(0.4);  // 見込みがなければ、0.3 秒で中断する
@@ -342,7 +342,7 @@ TEST_F(AttackSessionTest, KeepsWaitingWhileFriendIsNearReceivePoint)
   auto & receiver = msg.robot_info_ours[plan.receiver_id - 1];
   auto & other = msg.robot_info_ours[plan.receiver_id == 2 ? 2 : 1];
   receiver.pose.x = plan.receive_point.x;
-  receiver.pose.y = plan.receive_point.y - motion_profiles::PASS_RECEIVER.max_acceleration *
+  receiver.pose.y = plan.receive_point.y - motion_profiles::FRIEND_INTERCEPT.max_acceleration *
                                              std::pow(plan.ball_travel_time / 2, 2);
   other.pose.x = plan.receive_point.x + 0.3;
   other.pose.y = plan.receive_point.y;
@@ -350,6 +350,32 @@ TEST_F(AttackSessionTest, KeepsWaitingWhileFriendIsNearReceivePoint)
   EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
   expectSamePass(plan);
   EXPECT_FALSE(isKicking(step().front()));
+}
+
+// 出し手が着くまでは、敵に塞がれたパスにこだわらず、もう一方の受け手へ選び直す
+TEST_F(AttackSessionTest, ReplansUntilKickerIsReady)
+{
+  msg.robot_info_ours[0].pose.x = -0.6;
+  const auto plan = commit();
+  addEnemyOnPassLine(plan);
+  step();
+  EXPECT_EQ(getEndReason(), "REPLANNED");
+  ASSERT_EQ(session->getPhase(), Phase::COMMITTED);
+  EXPECT_NE(session->getPlan().plan_id, plan.plan_id);
+  EXPECT_NE(session->getPlan().receiver_id, plan.receiver_id);
+}
+
+// 選び直しを繰り返しても、蹴れないままなら時間切れにする
+TEST_F(AttackSessionTest, ReplanningDoesNotExtendTimeout)
+{
+  msg.robot_info_ours[0].pose.x = -0.6;
+  const auto plan = commit();
+  stepFor(3.0);
+  addEnemyOnPassLine(plan);
+  step();
+  ASSERT_EQ(getEndReason(), "REPLANNED");
+  stepFor(2.1);
+  EXPECT_EQ(getEndReason(), "TIMEOUT");
 }
 
 TEST_F(AttackSessionTest, AbortsWhenKickTakesTooLong)

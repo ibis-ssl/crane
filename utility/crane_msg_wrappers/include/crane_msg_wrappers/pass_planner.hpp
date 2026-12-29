@@ -25,7 +25,13 @@ struct PassPlannerConfig
   /// 出し手自身が追いついて触り直し、成功が 15 試行中 7 回から 4 回に落ちた。
   /// 上限を上げると飛行時間が縮み、受け手の届く範囲が狭くなって候補がなくなる。
   /// ball_deceleration は、評価のたびにボールの物理モデルの値で上書きする。
-  ReceiveFeasibilityParams feasibility{.min_initial_speed = 2.0, .max_initial_speed = 5.5};
+  /// 受け手の加速度は、蹴った後に受けに行く Receive と同じ値にする。指令の上限（5.0）で
+  /// 見積もると、間に合わない受け手を選び、受領点のずれと受け損ねが増えた。
+  ReceiveFeasibilityParams feasibility{
+    .receiver_max_acceleration = motion_profiles::FRIEND_INTERCEPT.max_acceleration,
+    .receiver_max_velocity = motion_profiles::FRIEND_INTERCEPT.max_velocity,
+    .min_initial_speed = 2.0,
+    .max_initial_speed = 5.5};
 
   /// 採用するスコアの下限。構造の異なる 3 配置で最良スコアは 0.13〜0.46 だった。
   /// 自ゴールの減点が自ゴールから約 6.8 m 以内で上限に張り付くため、0.5 では成立しない。
