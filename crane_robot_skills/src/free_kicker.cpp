@@ -58,6 +58,7 @@ void FreeKicker::resetInternalState()
   kick_actually_launched_ = false;
   approach_final_latched_ = false;
   latched_ball_pos_ = Point::Zero();
+  orbit_ball_pos_ = std::nullopt;
   latched_standoff_ = Point::Zero();
 }
 
@@ -131,7 +132,13 @@ void FreeKicker::initialize()
       // 周回半径はフィールド境界までの余裕で上限を切り、standoff をフィールド内に保つ。
       // 以前は disableFieldBoundary() でプランナのクランプを外していたが、コーナーでは
       // 周回目標がタッチライン外へ出てロボットが境界へ向かう原因になっていた。
-      standoff_ = getOrbitTarget(ball_pos, interval);
+      // 観測の揺れで近回りと遠回りが入れ替わらないよう、ボールが動くまで同じ位置で考える
+      if (
+        !orbit_ball_pos_ ||
+        (ball_pos - *orbit_ball_pos_).norm() > getParameter<double>("approach_relatch_ball_move")) {
+        orbit_ball_pos_ = ball_pos;
+      }
+      standoff_ = getOrbitTarget(*orbit_ball_pos_, interval);
     }
 
     command->setMaxVelocity("FreeKicker::APPROACH", getParameter<double>("approach_max_velocity"))
@@ -288,7 +295,8 @@ auto FreeKicker::getOrbitTarget(const Point & ball, double interval) const -> Po
   for (const auto & box : {field, Box(-half, half)}) {
     for (const double angle : {shorter, longer}) {
       if (can_pass(angle, box)) {
-        return get_point(std::copysign(std::min(FK_ORBIT_LOOKAHEAD, get_remaining(angle)), angle));
+        const double step = std::min(FK_ORBIT_LOOKAHEAD, get_remaining(angle));
+        return clampPoint(get_point(std::copysign(step, angle)), -half, half);
       }
     }
   }

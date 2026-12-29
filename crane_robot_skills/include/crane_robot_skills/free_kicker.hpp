@@ -85,6 +85,7 @@ private:
   // 満たしたときには減速していない。ラッチ時のボール位置からボールが離れたら解除して再判定する
   bool approach_final_latched_ = false;
   Point latched_ball_pos_{Point::Zero()};
+  std::optional<Point> orbit_ball_pos_;  // 回り込み方を決めるのに使うボールの位置
   Point latched_standoff_{Point::Zero()};
 
   bool kick_started_ = false;

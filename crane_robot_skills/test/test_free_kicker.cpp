@@ -97,14 +97,18 @@ TEST_F(FreeKickerTest, ReachesKickPositionNearFieldLines)
          {Point(-5.82, -4.31), Point(-3.7, -3.5)},    // コーナー
          {Point(-5.82, -4.31), Point(-4.31, -3.04)},  // コーナーから斜め
          {Point(-1.91, 4.318), Point(-2.41, 1.35)},   // どちら回りもできるかが、わずかな差で決まる
+         {Point(5.8, 4.29), Point(4.77, 1.47)},       // ボールが 1 mm 動くと、通れる向きが変わる
        }) {
-    for (int start_deg = 0; start_deg < 360; start_deg += 10) {
-      const Point start = ball + 0.3 * getNormVec(deg2rad(static_cast<double>(start_deg)));
-      if (std::abs(start.x()) > 5.9 || std::abs(start.y()) > 4.4) {
+    for (int i = 0; i < 72; ++i) {
+      const int start_deg = i / 2 * 10;
+      const double distance = i % 2 == 0 ? 0.3 : 0.125;
+      const Point start = ball + distance * getNormVec(deg2rad(static_cast<double>(start_deg)));
+      if (std::abs(start.x()) > 6.0 || std::abs(start.y()) > 4.5) {
         continue;
       }
       SCOPED_TRACE(
-        ::testing::Message() << "ball " << ball.transpose() << " start " << start_deg << " deg");
+        ::testing::Message() << "ball " << ball.transpose() << " start " << distance << " m "
+                             << start_deg << " deg");
       pose.x = start.x();
       pose.y = start.y();
       msg.ball_info.position.x = ball.x();
@@ -113,9 +117,12 @@ TEST_F(FreeKickerTest, ReachesKickPositionNearFieldLines)
       skill = std::make_shared<skills::FreeKicker>(0, wm);
       skill->action = {.target = target, .speed = 3.2};
       double min_ball_distance = 1.0;
-      double max_overrun = -1.0;
+      double max_target_overrun = -1.0;
       // 1 回に 1 cm ずつ目標へ動く。1 周しても 3 m に満たない
-      for (int i = 0; i < 300 && skill->getCurrentState() != State::ALIGN; ++i) {
+      for (int step = 0; step < 300 && skill->getCurrentState() != State::ALIGN; ++step) {
+        // 観測の揺れ
+        msg.ball_info.position.x = ball.x() + (step % 2 == 0 ? 0.002 : -0.002);
+        wm->update(msg);
         skill->run();
         const auto command = skill->getRobotCommand().position_target_mode.front();
         const Point position(pose.x, pose.y);
@@ -125,11 +132,12 @@ TEST_F(FreeKickerTest, ReachesKickPositionNearFieldLines)
         pose.y = next.y();
         wm->update(msg);
         min_ball_distance = std::min(min_ball_distance, (next - ball).norm());
-        max_overrun = std::max({max_overrun, std::abs(next.x()) - 6.0, std::abs(next.y()) - 4.5});
+        max_target_overrun = std::max(
+          {max_target_overrun, std::abs(command.target_x) - 6.0, std::abs(command.target_y) - 4.5});
       }
       EXPECT_EQ(skill->getCurrentState(), State::ALIGN);
       EXPECT_GT(min_ball_distance, 0.1115);  // ロボットとボールの半径の和
-      EXPECT_LT(max_overrun, 0.11);
+      EXPECT_LE(max_target_overrun, 0.1 + 1e-6);
     }
   }
 }
