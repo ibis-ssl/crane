@@ -56,6 +56,19 @@ protected:
     ASSERT_EQ(skill->getCurrentState(), state);
   }
 
+  /// スキルを作り直し、ALIGN に入ってから KICK に移るまでの時間 [s] を測る
+  auto measureAlignTime() -> double
+  {
+    wm->update(msg);
+    const auto action = skill->action;
+    skill = std::make_shared<skills::FreeKicker>(0, wm);
+    skill->action = action;
+    runUntil(State::ALIGN);
+    const auto start = std::chrono::steady_clock::now();
+    runUntil(State::KICK);
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  }
+
   rclcpp::Node::SharedPtr node;
   WorldModelWrapper::SharedPtr wm;
   crane_msgs::msg::WorldModel msg;
@@ -140,6 +153,26 @@ TEST_F(FreeKickerTest, ReachesKickPositionNearFieldLines)
       EXPECT_LE(max_target_overrun, 0.1 + 1e-6);
     }
   }
+}
+
+TEST_F(FreeKickerTest, KicksSoonAfterSettling) { EXPECT_LT(measureAlignTime(), 0.5); }
+
+// 1 つでも収まっていなければ早く蹴らない。それでも、止まったままにはならない
+TEST_F(FreeKickerTest, WaitsLongerUnlessSettled)
+{
+  auto & robot = msg.robot_info_ours.front();
+  const auto settled = robot;
+
+  robot.pose.theta = 0.1;
+  EXPECT_GT(measureAlignTime(), 0.9);
+
+  robot = settled;
+  robot.pose.y = 0.03;
+  EXPECT_GT(measureAlignTime(), 0.9);
+
+  robot = settled;
+  robot.velocity.x = 0.2;
+  EXPECT_GT(measureAlignTime(), 0.9);
 }
 
 // 蹴ってはいけない間は、ボールへ進まずに待つ

@@ -77,6 +77,8 @@ private:
   auto keepStandoffInField(const Point & ball, const Point & standoff) const -> Point;
   // ボールから kick_target_ への単位ベクトル。一致する退行ケースでは攻撃方向（NaN を作らない）
   auto kickDirection(const Point & ball) const -> Vector2;
+  /// ボールの手前で止まり、狙う方を向いているか
+  auto isAligned() const -> bool;
 
   Point kick_target_{Point::Zero()};
   Point standoff_{Point::Zero()};
@@ -93,6 +95,8 @@ private:
 
   std::optional<std::chrono::steady_clock::time_point> approach_entry_time_;
   std::optional<std::chrono::steady_clock::time_point> align_entry_time_;
+  /// ALIGN で isAligned() が続いている間、その始まった時刻
+  std::optional<std::chrono::steady_clock::time_point> settled_since_;
 
   Point align_target_locked_{Point::Zero()};
 
