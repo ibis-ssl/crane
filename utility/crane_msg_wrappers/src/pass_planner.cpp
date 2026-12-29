@@ -13,6 +13,7 @@
 #include <crane_physics/ball_physics_model.hpp>
 #include <crane_physics/travel_time.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <string>
 #include <vector>
 
 namespace crane
@@ -76,6 +77,30 @@ auto isLegalReceivePoint(
 }
 }  // namespace
 
+auto getRejectionReason(const PassEvaluation & evaluation, double min_score) -> std::string
+{
+  switch (evaluation.failure) {
+    case PassFailure::BAD_RECEIVE_POINT:
+      return "BAD_RECEIVE_POINT";
+    case PassFailure::BALL_SHORT:
+      return "BALL_SHORT";
+    case PassFailure::RECEIVER_LATE:
+      return "RECEIVER_LATE";
+    case PassFailure::FRIEND_FIRST:
+      return "FRIEND_FIRST";
+    case PassFailure::NONE:
+      break;
+  }
+  if (evaluation.isAcceptable(min_score)) {
+    return "";
+  }
+  const auto & rating = evaluation.rating;
+  if (std::min(rating.intercept_score, rating.shadow_score) >= 1.0) {
+    return "LOW_VALUE";
+  }
+  return rating.intercept_score <= rating.shadow_score ? "ENEMY_INTERCEPT" : "ENEMY_SHADOW";
+}
+
 auto evaluatePass(
   WorldModelWrapper & world_model, const Point & origin, int kicker_id, int receiver_id,
   const Point & receive_point, const PassPlannerConfig & config) -> PassEvaluation
@@ -90,12 +115,19 @@ auto evaluatePass(
 
   const StraightPassFlight flight{result.flight.kick_speed, params.ball_deceleration};
   // 採点は重いので、安く判定できるものを先に済ませる
-  if (
-    !isLegalReceivePoint(world_model, receive_point, config.field_margin) ||
-    !result.flight.feasible ||
+  if (!isLegalReceivePoint(world_model, receive_point, config.field_margin)) {
+    result.failure = PassFailure::BAD_RECEIVE_POINT;
+  } else if (!result.flight.ball_reachable) {
+    result.failure = PassFailure::BALL_SHORT;
+  } else if (!result.flight.feasible) {
+    result.failure = PassFailure::RECEIVER_LATE;
+  } else if (
     friendWouldReachFirst(
       world_model, origin, receive_point, flight, kicker_id, receiver_id,
       result.flight.receiver_travel_time, params, config.friend_lead_time)) {
+    result.failure = PassFailure::FRIEND_FIRST;
+  }
+  if (result.failure != PassFailure::NONE) {
     return result;
   }
   result.feasible = true;

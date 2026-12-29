@@ -113,6 +113,31 @@ TEST_F(PassPlannerTest, KeepsReceivePointAwayFromFieldBoundary)
   ASSERT_TRUE(best);
   EXPECT_LE(best->receive_point.y(), 4.0 + 1e-6);
 }
+
+TEST_F(PassPlannerTest, ReportsWhyPassIsRejected)
+{
+  const auto reason = [&](const Point & target) {
+    wm->update(msg);
+    return getRejectionReason(
+      evaluatePass(*wm, Point(0, 0), 1, 2, target, config), config.min_score);
+  };
+  const Point target(1.5, 1.0);
+  msg.robot_info_ours[1].pose.x = target.x();
+  msg.robot_info_ours[1].pose.y = target.y();
+  EXPECT_EQ(reason(target), "");
+  EXPECT_EQ(reason(Point(-3, 2)), "BAD_RECEIVE_POINT");
+  EXPECT_EQ(reason(Point(0.5, -2)), "RECEIVER_LATE");
+  addFriend(4, 0.75, 0.5);
+  EXPECT_EQ(reason(target), "FRIEND_FIRST");
+  msg.robot_info_ours.pop_back();
+  crane_msgs::msg::RobotInfo enemy;
+  enemy.id = 1;
+  enemy.available_vision = true;
+  enemy.pose.x = 0.75;
+  enemy.pose.y = 0.5;
+  msg.robot_info_theirs.push_back(enemy);
+  EXPECT_EQ(reason(target), "ENEMY_INTERCEPT");
+}
 }  // namespace crane
 
 auto main(int argc, char ** argv) -> int
