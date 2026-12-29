@@ -37,7 +37,7 @@ namespace motion_profiles
 /// 味方がボールに先着できるか（slack）の見積もり。SlackTimeConfig の既定。
 inline constexpr RobotMotionProfile FRIEND_INTERCEPT{2.5, 5.0};
 
-/// パスの受け手が受領点に間に合うかの見積もり。
+/// 味方が指令の上限で動いたときの見積もり。パスの線を横切る味方の判定に使う。
 /// local planner が INPLAY 中に解決する上限（planning_acceleration 5.0、max_vel 5.0）に揃えている。
 inline constexpr RobotMotionProfile PASS_RECEIVER{5.0, 5.0};
 

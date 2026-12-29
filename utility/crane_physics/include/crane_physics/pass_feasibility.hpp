@@ -20,6 +20,7 @@ struct ReceiveFeasibilityParams
   /// ここを低く見積もると「受け手が間に合わない」として候補を落とすが、指令上は
   /// 届くので機会を捨てるだけになる。ただしこれは指令上限であって達成値の保証では
   /// ないため、実挙動はシナリオテストで確認すること。
+  /// planPass は、蹴った後の Receive と揃えた値（PassPlannerConfig）で上書きする。
   double receiver_max_acceleration = motion_profiles::PASS_RECEIVER.max_acceleration;
   /// 受け手の最大速度 [m/s]。同じく INPLAY 中に解決される上限（max_vel 既定 5.0。
   /// STOP 制限の factor は INPLAY では積まれない）と揃える。

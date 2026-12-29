@@ -43,6 +43,9 @@ constexpr double WAIT_SCORE_RATIO = 0.3;
 constexpr double READY_LEAD_TIME = 0.7;
 // 選び直すのに要る、スコアの比。小さいと受け手の行き先が揺れる
 constexpr double REPLAN_SCORE_RATIO = 1.3;
+// 対戦では、これらがないと 0.1 秒ほどで選び直しを繰り返し、受け手が入れ替わり続けた
+constexpr double MIN_PLAN_DURATION = 0.2;           // 選び直すまでに、確定を保つ時間 [s]
+constexpr double REPLAN_INFEASIBLE_DURATION = 0.1;  // 不成立を外れ値とみなさない時間 [s]
 
 constexpr double COMMIT_TIMEOUT = 5.0;  // [s]
 // FreeKicker の回り込み（最大 6 秒）と静止（1 秒）が 1 回分収まる長さ [s]。
@@ -551,6 +554,10 @@ void AttackSession::setPlanEvaluation(const PassEvaluation & evaluation)
   plan_.kick_speed = flight.kick_speed;
   plan_.ball_travel_time = flight.ball_travel_time;
   plan_.receiver_travel_time = flight.receiver_travel_time;
+  // 採点の前に不成立とわかった周期は、最後に採点した値を残す
+  if (!evaluation.feasible) {
+    return;
+  }
   plan_.score = rating.score;
   plan_.distance_factor = rating.distance_factor;
   plan_.goal_angle_bonus = rating.goal_angle_bonus;
@@ -614,15 +621,23 @@ auto AttackSession::findBetterPass(const PassEvaluation & current) const
   -> std::optional<PassCandidate>
 {
   // フリーキックは回り込みに時間がかかり、狙いを変えると最初からやり直しになる
+  const Point ball_pos = world_model->ball().pos;
+  // キック指令は、ボールから離れていても向きが合えば出る。触れる距離のときだけ、蹴る直前とみなす
+  const bool is_kicking =
+    isKickCommandRecent() &&
+    world_model->getOurRobot(plan_.kicker_id)->getDistance(ball_pos) < CARRY_DISTANCE;
+  const bool is_feasible = infeasible_reason_.empty();
   if (
-    isTakingFreeKick() || isKickCommandRecent() || !getPassBlockedReason().empty() ||
-    estimateKickLeadTime(
-      *world_model, world_model->ball().pos, plan_.kicker_id, getReceivePoint(plan_)) <=
+    isTakingFreeKick() || is_kicking || !getPassBlockedReason().empty() ||
+    (now() - phase_started_at_).seconds() < MIN_PLAN_DURATION ||
+    (!is_feasible &&
+     (!infeasible_since_ || (now() - *infeasible_since_).seconds() < REPLAN_INFEASIBLE_DURATION)) ||
+    estimateKickLeadTime(*world_model, ball_pos, plan_.kicker_id, getReceivePoint(plan_)) <=
       READY_LEAD_TIME) {
     return std::nullopt;
   }
   auto candidate = findPass();
-  const double current_score = infeasible_reason_.empty() ? current.rating.score : 0.0;
+  const double current_score = is_feasible ? current.rating.score : 0.0;
   if (!candidate || candidate->evaluation.rating.score <= current_score * REPLAN_SCORE_RATIO) {
     return std::nullopt;
   }
@@ -723,7 +738,7 @@ void AttackSession::updateCommitted()
     commit(*better);
     return;
   }
-  // 受領点は変えず、ボールを運んで変わった距離に初速だけを合わせる
+  // 受領点は変えず、ボールを運んで変わった距離に初速を合わせる
   setPlanEvaluation(evaluation);
   action_.pass_speed = evaluation.flight.kick_speed;
 }

@@ -357,12 +357,31 @@ TEST_F(AttackSessionTest, ReplansUntilKickerIsReady)
 {
   msg.robot_info_ours[0].pose.x = -0.6;
   const auto plan = commit();
+  stepFor(0.2);
   addEnemyOnPassLine(plan);
   step();
+  expectSamePass(plan);  // 一瞬の外れ値では選び直さない
+  stepFor(0.12);
   EXPECT_EQ(getEndReason(), "REPLANNED");
   ASSERT_EQ(session->getPhase(), Phase::COMMITTED);
   EXPECT_NE(session->getPlan().plan_id, plan.plan_id);
   EXPECT_NE(session->getPlan().receiver_id, plan.receiver_id);
+}
+
+// キック指令はボールに触れない距離でも出る。それだけで選び直しを止めない
+TEST_F(AttackSessionTest, ReplansWhileApproachingStraightBehindBall)
+{
+  msg.robot_info_ours[0].pose.x = -0.6;
+  const auto plan = commit();
+  const Vector2 direction = getDirection(plan);
+  msg.robot_info_ours[0].pose.x = -0.4 * direction.x();
+  msg.robot_info_ours[0].pose.y = -0.4 * direction.y();
+  msg.robot_info_ours[0].pose.theta = getAngle(direction);
+  stepFor(0.2);
+  ASSERT_TRUE(isKicking(step().front()));
+  addEnemyOnPassLine(plan);
+  stepFor(0.14);
+  EXPECT_EQ(getEndReason(), "REPLANNED");
 }
 
 // 選び直しを繰り返しても、蹴れないままなら時間切れにする
@@ -372,9 +391,9 @@ TEST_F(AttackSessionTest, ReplanningDoesNotExtendTimeout)
   const auto plan = commit();
   stepFor(3.0);
   addEnemyOnPassLine(plan);
-  step();
+  stepFor(0.14);
   ASSERT_EQ(getEndReason(), "REPLANNED");
-  stepFor(2.1);
+  stepFor(2.0);
   EXPECT_EQ(getEndReason(), "TIMEOUT");
 }
 

@@ -49,7 +49,10 @@ auto friendWouldReachFirst(
     return false;
   }
   // 停止状態から動いて止まるまでに、この時間で進める最大距離。届かない味方を先に除く
-  const double max_reach = 0.25 * params.receiver_max_acceleration * ball_time * ball_time;
+  // 受領点への先着は受け手と同じ能力で比べる。途中の横切りは、ほかの役割の指令で動く味方
+  // なので、指令の上限で見積もる
+  constexpr auto CROSSING = motion_profiles::PASS_RECEIVER;
+  const double max_reach = 0.25 * CROSSING.max_acceleration * ball_time * ball_time;
   const Segment pass_line{origin, target};
   const auto friends = world_model.ours().robotsWhere().available().excludeGoalie().get();
   return std::ranges::any_of(friends, [&](const auto & robot) {
@@ -64,8 +67,8 @@ auto friendWouldReachFirst(
     }
     const auto crosses_from = [&](const Point & position) {
       return straightPassInterceptionSlack(
-               origin, target, flight, position, robot->vel.linear,
-               params.receiver_max_acceleration, params.receiver_max_velocity,
+               origin, target, flight, position, robot->vel.linear, CROSSING.max_acceleration,
+               CROSSING.max_velocity,
                PassPathRange{0.0, pass_distance - RECEIVE_POINT_CLEARANCE}) <= -lead_time;
     };
     if (
