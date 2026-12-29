@@ -13,6 +13,7 @@
 #include <crane_physics/pass_rating_math.hpp>
 #include <functional>
 #include <optional>
+#include <string>
 
 namespace crane
 {
@@ -30,12 +31,19 @@ struct PassPlannerConfig
   /// 自ゴールの減点が自ゴールから約 6.8 m 以内で上限に張り付くため、0.5 では成立しない。
   double min_score = 0.2;
 
+  /// 採用するのに要る、敵がボールに間に合わない余裕 [s]。蹴るまでに縮むぶんを見込む。
+  double min_enemy_slack = 0.2;
+
   /// 受領点とフィールド境界の間に要る余裕 [m]。境界の近くでは、受け手が後ろへ回り込めず
   /// 受け損なったボールがそのまま外へ出る（9 試行中 5 回）。
   double field_margin = 0.5;
 
   /// ほかの味方が先に触れるとみなすのに要る、時間の差 [s]
   double friend_lead_time = 0.0;
+
+  /// 蹴るまでの時間 [s]。その間も受け手は走れるが、敵とほかの味方も動く。
+  /// planPass は候補ごとに estimateKickLeadTime() で上書きする。
+  double kick_lead_time = 0.0;
 
   // 受け手の周りの探索点
   double search_resolution = 0.3;  // [m]
@@ -44,12 +52,23 @@ struct PassPlannerConfig
   int max_candidates = 800;  // 評価する点の上限
 };
 
+/// 採点の前にパスが成立しないとわかった理由
+enum class PassFailure {
+  NONE,
+  BAD_RECEIVE_POINT,  ///< 受領点に使えない場所
+  BALL_SHORT,         ///< ボールが届かない
+  RECEIVER_LATE,      ///< 受け手が間に合わない
+  FRIEND_FIRST,       ///< ほかの味方が先に触る
+};
+
 /// あるパスを今の状況で評価した結果
 struct PassEvaluation
 {
-  bool feasible = false;      ///< 受領点が使え、受け手が間に合い、ほかの味方が先に触らないか
-  ReceiveFeasibility flight;  ///< 所要時間と初速。feasible が false でも入る
-  PassRating rating;          ///< feasible のときだけ入る
+  PassFailure failure = PassFailure::NONE;
+  double kick_lead_time = 0.0;  ///< 評価に使った、蹴るまでの時間 [s]
+  bool feasible = false;        ///< 受領点が使え、受け手が間に合い、ほかの味方が先に触らないか
+  ReceiveFeasibility flight;    ///< 所要時間と初速。feasible が false でも入る
+  PassRating rating;            ///< feasible のときだけ入る
 
   [[nodiscard]] auto isAcceptable(double min_score) const -> bool
   {
@@ -57,12 +76,23 @@ struct PassEvaluation
   }
 };
 
+/// @brief 採用できない理由を表す、集計用の名前。採用できるなら空
+///
+/// スコアが足りないときは、迎撃と遮蔽のうち、より大きく減点したほうを返す。
+/// どちらも減点していなければ LOW_VALUE。
+auto getRejectionReason(const PassEvaluation & evaluation, double min_score) -> std::string;
+
 struct PassCandidate
 {
   int receiver_id = -1;
   Point receive_point = Point::Zero();
   PassEvaluation evaluation;
 };
+
+/// @brief 出し手が origin のボールを receive_point へ蹴るまでの時間 [s] を見積もる
+auto estimateKickLeadTime(
+  WorldModelWrapper & world_model, const Point & origin, int kicker_id, const Point & receive_point)
+  -> double;
 
 /// @brief origin から receive_point へ直進で蹴り、receiver_id が受けるパスを評価する
 auto evaluatePass(

@@ -30,6 +30,9 @@ struct PassRatingConfig
   /// 指定時はこの初速・減速で全敵の経路上迎撃を評価する（直進パス用。planPass はこれを使う）。
   /// 未指定なら初速を距離から決め、パス起点に近い敵はチップで越えられるとみなして除く。
   std::optional<StraightPassFlight> straight_flight = std::nullopt;
+  /// 蹴るまでの時間 [s]。straight_flight を指定したときだけ使う。
+  /// 敵が今の位置で止まる場合と、今の速度でこの時間だけ動く場合の、悪いほうで評価する。
+  double kick_lead_time = 0.0;
 };
 
 /**

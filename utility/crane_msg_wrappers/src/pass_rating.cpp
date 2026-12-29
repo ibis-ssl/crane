@@ -79,11 +79,18 @@ auto ratePassCandidate(
     }
     // 直進計画ではチップによる救済を仮定しない。受領点の先から寄せる敵も含める。
     double worst = config.slack_scale;
-    for (const auto & enemy : enemies) {
+    const auto update_worst = [&](const Point & position, const Vector2 & velocity) {
       worst = std::min(
         worst, straightPassInterceptionSlack(
-                 pass_origin, target, *config.straight_flight, enemy->pose.pos, enemy->vel.linear,
+                 pass_origin, target, *config.straight_flight, position, velocity,
                  config.enemy_slack.robot_max_acceleration, config.enemy_slack.robot_max_velocity));
+    };
+    for (const auto & enemy : enemies) {
+      update_worst(enemy->pose.pos, enemy->vel.linear);
+      if (config.kick_lead_time > 0.0) {
+        update_worst(
+          enemy->pose.pos + enemy->vel.linear * config.kick_lead_time, enemy->vel.linear);
+      }
     }
     return worst;
   }();

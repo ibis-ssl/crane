@@ -100,6 +100,8 @@ private:
   void decide();
   auto findPass() const -> std::optional<PassCandidate>;
   void commit(const PassCandidate & candidate);
+  /// 初速・所要時間・スコアの内訳を plan_ に入れる
+  void setPlanEvaluation(const PassEvaluation & evaluation);
   void updateCommitted();
   void updateKicked();
   void finish(uint8_t state, const std::string & reason);
@@ -122,8 +124,12 @@ private:
 
   rclcpp::Time phase_started_at_;
   Vector2 pass_direction_ = Vector2::Zero();  // 蹴ったときの、受領点への向き
-  /// 直近の再評価で、確定したパスが成立しているか
+  /// 直近の再評価で、確定したパスを今蹴っても成立するか
   bool can_kick_pass_ = false;
+  /// 確定したときに見積もった、蹴るまでの時間 [s]
+  double kick_lead_time_ = 0.0;
+  /// 直近の再評価で、確定したパスを続けられない理由。続けられるなら空
+  std::string infeasible_reason_;
   std::optional<rclcpp::Time> last_kick_command_at_;
   // 条件が続いているかを見るための、始まった時刻
   std::optional<rclcpp::Time> ball_lost_since_;

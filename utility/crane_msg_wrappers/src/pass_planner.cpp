@@ -13,6 +13,7 @@
 #include <crane_physics/ball_physics_model.hpp>
 #include <crane_physics/travel_time.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <string>
 #include <vector>
 
 namespace crane
@@ -24,6 +25,13 @@ namespace
 /// （563 候補中 427 がこれで落ちた）。終端は、受け手と味方のどちらが先に着くかで見る。
 constexpr double RECEIVE_POINT_CLEARANCE = 0.6;
 
+// 蹴るまでの時間の見積もり。TIGERs との対戦 4 試合で、確定からキックまでを測れた 32 回の
+// 中央値は 0.84 秒。ボールの後ろまでの距離ごとの中央値は次のとおりで、下の式と 0.1 秒以内で合う。
+//   0.04 m -> 0.47 秒 / 0.16 m -> 0.80 秒 / 0.29 m -> 0.99 秒
+constexpr double KICKING_DISTANCE = 0.11;      // 蹴るときの、ボールと出し手の中心の距離 [m]
+constexpr double KICK_PREPARATION_TIME = 0.3;  // 向きを合わせて蹴るまで [s]
+constexpr double MAX_KICK_LEAD_TIME = 1.0;     // これより先の敵の動きは読めない [s]
+
 /// 受け手より先に、別の味方がボールに触れるか。
 ///
 /// lead_time 以上の差で、ボールより先に経路へ入れる味方がいるか、受け手より先に受領点へ
@@ -32,7 +40,7 @@ constexpr double RECEIVE_POINT_CLEARANCE = 0.6;
 auto friendWouldReachFirst(
   const WorldModelWrapper & world_model, const Point & origin, const Point & target,
   const StraightPassFlight & flight, int kicker_id, int receiver_id, double receiver_travel_time,
-  const ReceiveFeasibilityParams & params, double lead_time) -> bool
+  const ReceiveFeasibilityParams & params, double lead_time, double kick_lead_time) -> bool
 {
   const double pass_distance = (target - origin).norm();
   const double ball_time =
@@ -46,16 +54,23 @@ auto friendWouldReachFirst(
   const auto friends = world_model.ours().robotsWhere().available().excludeGoalie().get();
   return std::ranges::any_of(friends, [&](const auto & robot) {
     const int id = static_cast<int>(robot->id);
+    // 蹴るまでに動くぶん
+    const Vector2 movement = robot->vel.linear * kick_lead_time;
     if (
       id == kicker_id || id == receiver_id ||
-      getClosestPointAndDistance(robot->pose.pos, pass_line).distance > max_reach) {
+      getClosestPointAndDistance(robot->pose.pos, pass_line).distance >
+        max_reach + movement.norm()) {
       return false;
     }
+    const auto crosses_from = [&](const Point & position) {
+      return straightPassInterceptionSlack(
+               origin, target, flight, position, robot->vel.linear,
+               params.receiver_max_acceleration, params.receiver_max_velocity,
+               PassPathRange{0.0, pass_distance - RECEIVE_POINT_CLEARANCE}) <= -lead_time;
+    };
     if (
-      straightPassInterceptionSlack(
-        origin, target, flight, robot->pose.pos, robot->vel.linear,
-        params.receiver_max_acceleration, params.receiver_max_velocity,
-        PassPathRange{0.0, pass_distance - RECEIVE_POINT_CLEARANCE}) <= -lead_time) {
+      crosses_from(robot->pose.pos) ||
+      (kick_lead_time > 0.0 && crosses_from(robot->pose.pos + movement))) {
       return true;
     }
     const double friend_time = getTravelTimeTrapezoidal(
@@ -76,31 +91,80 @@ auto isLegalReceivePoint(
 }
 }  // namespace
 
+auto getRejectionReason(const PassEvaluation & evaluation, double min_score) -> std::string
+{
+  switch (evaluation.failure) {
+    case PassFailure::BAD_RECEIVE_POINT:
+      return "BAD_RECEIVE_POINT";
+    case PassFailure::BALL_SHORT:
+      return "BALL_SHORT";
+    case PassFailure::RECEIVER_LATE:
+      return "RECEIVER_LATE";
+    case PassFailure::FRIEND_FIRST:
+      return "FRIEND_FIRST";
+    case PassFailure::NONE:
+      break;
+  }
+  if (evaluation.isAcceptable(min_score)) {
+    return "";
+  }
+  const auto & rating = evaluation.rating;
+  if (std::min(rating.intercept_score, rating.shadow_score) >= 1.0) {
+    return "LOW_VALUE";
+  }
+  return rating.intercept_score <= rating.shadow_score ? "ENEMY_INTERCEPT" : "ENEMY_SHADOW";
+}
+
+auto estimateKickLeadTime(
+  WorldModelWrapper & world_model, const Point & origin, int kicker_id, const Point & receive_point)
+  -> double
+{
+  const auto kicker = world_model.getOurRobot(static_cast<uint8_t>(kicker_id));
+  const Vector2 to_target = receive_point - origin;
+  const double distance = to_target.norm();
+  const Point kick_position =
+    distance > 1e-6 ? Point(origin - to_target / distance * KICKING_DISTANCE) : origin;
+  const double approach_time = getTravelTime(
+    kicker->pose.pos, kicker->vel.linear, kick_position, motion_profiles::FRIEND_INTERCEPT);
+  return std::clamp(approach_time + KICK_PREPARATION_TIME, 0.0, MAX_KICK_LEAD_TIME);
+}
+
 auto evaluatePass(
   WorldModelWrapper & world_model, const Point & origin, int kicker_id, int receiver_id,
   const Point & receive_point, const PassPlannerConfig & config) -> PassEvaluation
 {
   auto params = config.feasibility;
   params.ball_deceleration = world_model.ball().getPhysicsModel()->getDeceleration();
+  // 受け手は、蹴るのを待たずに走り出せる
+  params.margin -= config.kick_lead_time;
   const auto receiver = world_model.getOurRobot(static_cast<uint8_t>(receiver_id));
 
   PassEvaluation result;
+  result.kick_lead_time = config.kick_lead_time;
   result.flight =
     feasibleReceivePoint(origin, receive_point, receiver->pose.pos, receiver->vel.linear, params);
 
   const StraightPassFlight flight{result.flight.kick_speed, params.ball_deceleration};
   // 採点は重いので、安く判定できるものを先に済ませる
-  if (
-    !isLegalReceivePoint(world_model, receive_point, config.field_margin) ||
-    !result.flight.feasible ||
+  if (!isLegalReceivePoint(world_model, receive_point, config.field_margin)) {
+    result.failure = PassFailure::BAD_RECEIVE_POINT;
+  } else if (!result.flight.ball_reachable) {
+    result.failure = PassFailure::BALL_SHORT;
+  } else if (!result.flight.feasible) {
+    result.failure = PassFailure::RECEIVER_LATE;
+  } else if (
     friendWouldReachFirst(
       world_model, origin, receive_point, flight, kicker_id, receiver_id,
-      result.flight.receiver_travel_time, params, config.friend_lead_time)) {
+      result.flight.receiver_travel_time, params, config.friend_lead_time, config.kick_lead_time)) {
+    result.failure = PassFailure::FRIEND_FIRST;
+  }
+  if (result.failure != PassFailure::NONE) {
     return result;
   }
   result.feasible = true;
   PassRatingConfig rating_config;
   rating_config.straight_flight = flight;
+  rating_config.kick_lead_time = config.kick_lead_time;
   result.rating = ratePassCandidate(&world_model, origin, receive_point, rating_config);
   return result;
 }
@@ -122,6 +186,9 @@ auto planPass(
   std::ranges::stable_sort(offsets, {}, [](const Point & p) { return p.squaredNorm(); });
   offsets.insert(offsets.begin(), Point::Zero());
 
+  // 迎撃の点は、敵の余裕 [s] を slack_scale で割って 0〜1 に収めたもの
+  const double min_intercept_score = config.min_enemy_slack / PassRatingConfig{}.slack_scale;
+  auto candidate_config = config;
   std::optional<PassCandidate> best;
   int evaluated = 0;
   for (const auto & offset : offsets) {
@@ -138,10 +205,12 @@ auto planPass(
           "候補の評価が上限 %d に達したため、残りを調べません", config.max_candidates);
         return best;
       }
-      const auto evaluation =
-        evaluatePass(world_model, origin, kicker_id, static_cast<int>(receiver->id), point, config);
+      candidate_config.kick_lead_time = estimateKickLeadTime(world_model, origin, kicker_id, point);
+      const auto evaluation = evaluatePass(
+        world_model, origin, kicker_id, static_cast<int>(receiver->id), point, candidate_config);
       if (
         evaluation.isAcceptable(config.min_score) &&
+        evaluation.rating.intercept_score >= min_intercept_score &&
         (!best || evaluation.rating.score > best->evaluation.rating.score)) {
         best = PassCandidate{static_cast<int>(receiver->id), point, evaluation};
       }

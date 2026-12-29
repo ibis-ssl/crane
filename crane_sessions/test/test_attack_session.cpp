@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <cmath>
 #include <crane_sessions/attack_session.hpp>
 #include <crane_sessions/skill_assignment_history.hpp>
 #include <filesystem>
@@ -299,6 +300,36 @@ TEST_F(AttackSessionTest, AbortsWhenPassIsBlocked)
   stepFor(0.2);
   EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
   stepFor(0.2);
+  EXPECT_EQ(getEndReason(), "INFEASIBLE");
+}
+
+// 今蹴ると受け手が間に合わなくても、見込んだ時間のうちは、蹴らずに受け手が走るのを待つ
+TEST_F(AttackSessionTest, WaitsForRunningReceiverOnlyDuringLeadTime)
+{
+  msg.robot_info_ours[0].pose.x = -0.6;  // ボールへ着くまで時間がかかる
+  msg.robot_info_ours.pop_back();        // 先に着くほかの味方をなくす
+  const auto plan = commit();
+  aim(plan);
+  const double receiver_time = plan.ball_travel_time + 0.4;
+  auto & receiver = msg.robot_info_ours[1];
+  receiver.pose.x = plan.receive_point.x;
+  receiver.pose.y = plan.receive_point.y - motion_profiles::PASS_RECEIVER.max_acceleration *
+                                             std::pow(receiver_time / 2, 2);
+  EXPECT_FALSE(isKicking(step().front()));
+  stepFor(0.4);  // 見込みがなければ、0.3 秒で中断する
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+  expectSamePass(plan);
+  EXPECT_FALSE(isKicking(step().front()));
+
+  // 受け手が着けば蹴る
+  auto arrived = receiver;
+  arrived.pose.y = plan.receive_point.y;
+  std::swap(receiver, arrived);
+  EXPECT_TRUE(isKicking(step().front()));
+
+  // 着かないまま時間を使い切れば中断する
+  std::swap(receiver, arrived);
+  stepFor(1.0);
   EXPECT_EQ(getEndReason(), "INFEASIBLE");
 }
 

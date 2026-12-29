@@ -36,6 +36,8 @@ constexpr double INFEASIBLE_DURATION = 0.3;
 // 確定後に使う、採用時より緩い基準
 constexpr double KEEP_SCORE_RATIO = 0.6;
 constexpr double KEEP_TIME_TOLERANCE = 0.3;  // [s]
+// 見込んだ時間のうちは、今は蹴れなくても、このスコアまでは蹴れるようになるのを待つ
+constexpr double WAIT_SCORE_RATIO = 0.3;
 
 constexpr double COMMIT_TIMEOUT = 5.0;  // [s]
 // FreeKicker の回り込み（最大 6 秒）と静止（1 秒）が 1 回分収まる長さ [s]。
@@ -509,8 +511,9 @@ void AttackSession::commit(const PassCandidate & candidate)
   ball_lost_since_.reset();
   infeasible_since_.reset();
   deflected_since_.reset();
+  infeasible_reason_.clear();
+  kick_lead_time_ = candidate.evaluation.kick_lead_time;
 
-  const auto & [feasible, flight, rating] = candidate.evaluation;
   // セッションが作り直されても番号が重ならないようにする
   static uint32_t last_plan_id = 0;
   plan_ = Plan();
@@ -520,6 +523,23 @@ void AttackSession::commit(const PassCandidate & candidate)
   plan_.receiver_id = candidate.receiver_id;
   plan_.receive_point.x = candidate.receive_point.x();
   plan_.receive_point.y = candidate.receive_point.y();
+  setPlanEvaluation(candidate.evaluation);
+
+  action_ = {
+    .type = skills::AttackActionType::STANDARD_PASS,
+    .pass_target = candidate.receive_point,
+    .pass_speed = plan_.kick_speed};
+  RCLCPP_INFO(
+    rclcpp::get_logger("AttackSession"),
+    "パス確定: id=%u %d -> %d 受領点(%.2f, %.2f) スコア%.2f 蹴るまで%.2f秒 敵の余裕%.2f",
+    plan_.plan_id, plan_.kicker_id, plan_.receiver_id, plan_.receive_point.x, plan_.receive_point.y,
+    plan_.score, kick_lead_time_, plan_.intercept_score);
+}
+
+void AttackSession::setPlanEvaluation(const PassEvaluation & evaluation)
+{
+  const auto & flight = evaluation.flight;
+  const auto & rating = evaluation.rating;
   plan_.kick_speed = flight.kick_speed;
   plan_.ball_travel_time = flight.ball_travel_time;
   plan_.receiver_travel_time = flight.receiver_travel_time;
@@ -530,15 +550,6 @@ void AttackSession::commit(const PassCandidate & candidate)
   plan_.their_goal_factor = rating.their_goal_factor;
   plan_.intercept_score = rating.intercept_score;
   plan_.shadow_score = rating.shadow_score;
-
-  action_ = {
-    .type = skills::AttackActionType::STANDARD_PASS,
-    .pass_target = candidate.receive_point,
-    .pass_speed = flight.kick_speed};
-  RCLCPP_INFO(
-    rclcpp::get_logger("AttackSession"), "パス確定: id=%u %d -> %d 受領点(%.2f, %.2f) スコア%.2f",
-    plan_.plan_id, plan_.kicker_id, plan_.receiver_id, plan_.receive_point.x, plan_.receive_point.y,
-    plan_.score);
 }
 
 auto AttackSession::isKickCommandRecent() const -> bool
@@ -579,7 +590,8 @@ auto AttackSession::getAbortReason() -> std::string
   if (updateDuration(ball_lost_since_, !ball_lost_reason.empty(), now()) >= BALL_LOST_DURATION) {
     return ball_lost_reason;
   }
-  if (updateDuration(infeasible_since_, !can_kick_pass_, now()) >= INFEASIBLE_DURATION) {
+  if (
+    updateDuration(infeasible_since_, !infeasible_reason_.empty(), now()) >= INFEASIBLE_DURATION) {
     return world_model->ball().detected ? "INFEASIBLE" : "BALL_NOT_DETECTED";
   }
   if (
@@ -599,6 +611,9 @@ void AttackSession::updateCommitted()
   // 蹴った後なら出し手が使えなくなってもパスは続くので、先に確かめる
   const Point receive_point = getReceivePoint(plan_);
   if (isPassKicked()) {
+    RCLCPP_INFO(
+      rclcpp::get_logger("AttackSession"), "パスのキック: id=%u 確定から%.2f秒", plan_.plan_id,
+      (now() - phase_started_at_).seconds());
     phase_ = Phase::KICKED;
     phase_started_at_ = now();
     plan_.state = Plan::STATE_KICKED;
@@ -635,20 +650,40 @@ void AttackSession::updateCommitted()
   auto config = planner_config_;
   config.feasibility.margin -= KEEP_TIME_TOLERANCE;
   config.friend_lead_time += KEEP_TIME_TOLERANCE;
-  const auto evaluation = evaluatePass(
-    *world_model, world_model->ball().pos, plan_.kicker_id, plan_.receiver_id, receive_point,
-    config);
+  const auto evaluate = [&](double kick_lead_time) {
+    config.kick_lead_time = kick_lead_time;
+    return evaluatePass(
+      *world_model, world_model->ball().pos, plan_.kicker_id, plan_.receiver_id, receive_point,
+      config);
+  };
+  const auto evaluation = evaluate(0.0);
   // 一瞬の外れ値ではパスをやめないが、成立しない間は蹴らせない
-  can_kick_pass_ = world_model->ball().detected &&
-                   evaluation.isAcceptable(planner_config_.min_score * KEEP_SCORE_RATIO);
+  infeasible_reason_ =
+    world_model->ball().detected
+      ? getRejectionReason(evaluation, planner_config_.min_score * KEEP_SCORE_RATIO)
+      : "BALL_NOT_DETECTED";
+  can_kick_pass_ = infeasible_reason_.empty();
+  // 今蹴ると成立しなくても、見込んだ時間が残っていれば、受け手が走るのを待つ
+  const double remaining_time = kick_lead_time_ - (now() - phase_started_at_).seconds();
+  if (!can_kick_pass_ && world_model->ball().detected && remaining_time > 0.0) {
+    infeasible_reason_ =
+      getRejectionReason(evaluate(remaining_time), planner_config_.min_score * WAIT_SCORE_RATIO);
+  }
   if (const auto reason = getAbortReason(); !reason.empty()) {
+    if (reason == "INFEASIBLE") {
+      RCLCPP_INFO(
+        rclcpp::get_logger("AttackSession"),
+        "パス不成立: id=%u %s 敵の余裕%.2f 遮蔽%.2f 受け手の余裕%.2f 確定から%.2f秒", plan_.plan_id,
+        infeasible_reason_.c_str(), evaluation.rating.intercept_score,
+        evaluation.rating.shadow_score,
+        evaluation.flight.ball_travel_time - evaluation.flight.receiver_travel_time,
+        (now() - phase_started_at_).seconds());
+    }
     finish(Plan::STATE_ABORTED, reason);
     return;
   }
   // 受領点は変えず、ボールを運んで変わった距離に初速だけを合わせる
-  plan_.kick_speed = evaluation.flight.kick_speed;
-  plan_.ball_travel_time = evaluation.flight.ball_travel_time;
-  plan_.receiver_travel_time = evaluation.flight.receiver_travel_time;
+  setPlanEvaluation(evaluation);
   action_.pass_speed = evaluation.flight.kick_speed;
 }
 
