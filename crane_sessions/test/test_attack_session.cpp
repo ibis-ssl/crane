@@ -333,6 +333,25 @@ TEST_F(AttackSessionTest, WaitsForRunningReceiverOnlyDuringLeadTime)
   EXPECT_EQ(getEndReason(), "INFEASIBLE");
 }
 
+// 受け手が走っている間に、受領点の近くに味方がいても中断しない。ただし、いる間は蹴らない
+TEST_F(AttackSessionTest, KeepsWaitingWhileFriendIsNearReceivePoint)
+{
+  msg.robot_info_ours[0].pose.x = -0.6;
+  const auto plan = commit();
+  aim(plan);
+  auto & receiver = msg.robot_info_ours[plan.receiver_id - 1];
+  auto & other = msg.robot_info_ours[plan.receiver_id == 2 ? 2 : 1];
+  receiver.pose.x = plan.receive_point.x;
+  receiver.pose.y = plan.receive_point.y - motion_profiles::PASS_RECEIVER.max_acceleration *
+                                             std::pow(plan.ball_travel_time / 2, 2);
+  other.pose.x = plan.receive_point.x + 0.3;
+  other.pose.y = plan.receive_point.y;
+  stepFor(0.4);
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+  expectSamePass(plan);
+  EXPECT_FALSE(isKicking(step().front()));
+}
+
 TEST_F(AttackSessionTest, AbortsWhenKickTakesTooLong)
 {
   commit();

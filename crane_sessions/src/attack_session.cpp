@@ -668,6 +668,9 @@ void AttackSession::updateCommitted()
   const double remaining_time = kick_lead_time_ - (now() - phase_started_at_).seconds();
   auto keep_evaluation = evaluation;
   if (!can_kick_pass_ && world_model->ball().detected && remaining_time > 0.0) {
+    // 受け手が走っている途中は、受領点の近くにいる味方のほうが先に着ける。味方は確定した
+    // パスの線を避けるので、ここでは中断せず、蹴ってよいかの判定でだけ見る
+    config.friend_lead_time = std::numeric_limits<double>::infinity();
     keep_evaluation = evaluate(remaining_time);
     infeasible_reason_ =
       getRejectionReason(keep_evaluation, planner_config_.min_score * WAIT_SCORE_RATIO);
