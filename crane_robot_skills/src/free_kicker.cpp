@@ -19,7 +19,14 @@ namespace
 constexpr double FK_KICK_DETECT_VEL = 0.7;
 constexpr double FK_KICK_DIRECTION_COS_THRESHOLD = 0.7;
 constexpr double FK_APPROACH_PHASE_TIMEOUT = 6.0;
-constexpr double FK_ALIGN_WAIT_SEC = 1.0;
+// 位置・向き・速度がこの範囲に収まり続けたら、蹴り始める。TIGERs 戦 10 試合の軌跡に当てはめると、
+// 1 秒待ってから蹴るのと同じ精度（向き 0.8°、位置 1 cm）のまま、待ちが中央値で 0.3 秒になる
+constexpr double FK_SETTLED_POSITION_ERROR = 0.02;       // [m]
+constexpr double FK_SETTLED_ANGLE_ERROR = deg2rad(2.0);  // [rad]
+constexpr double FK_SETTLED_SPEED = 0.1;                 // [m/s]
+constexpr double FK_SETTLED_DURATION = 0.1;              // [s]
+// 収まらなくても蹴り始めるまでの時間 [s]。ライン際では目標の位置まで行けないことがある
+constexpr double FK_ALIGN_TIMEOUT_SEC = 1.0;
 constexpr double FK_KICK_TIMEOUT_SEC = 3.0;
 // フィールド余裕の計算に使う実機半径。RobotInfo::geometry() は 0.06 で実機より小さい
 constexpr double FK_ROBOT_RADIUS = 0.09;
@@ -48,6 +55,7 @@ void FreeKicker::resetInternalState()
   kick_target_ = action.target;
   approach_entry_time_ = std::nullopt;
   align_entry_time_ = std::nullopt;
+  settled_since_ = std::nullopt;
   align_target_locked_ = Point::Zero();
   kick_actually_launched_ = false;
   approach_final_latched_ = false;
@@ -173,15 +181,22 @@ void FreeKicker::initialize()
       .disableBallAvoidance()
       .disablePlacementAvoidance();
 
+    if (!isAligned()) {
+      settled_since_ = std::nullopt;
+    } else if (!settled_since_) {
+      settled_since_ = std::chrono::steady_clock::now();
+    }
+
     return Status::RUNNING;
   });
   addTransition(s(S::ALIGN), s(S::KICK), [this]() -> bool {
     using std::chrono::duration;
-    using std::chrono::duration_cast;
     using std::chrono::steady_clock;
-    return can_kick && align_entry_time_.has_value() &&
-           duration_cast<duration<double>>(steady_clock::now() - *align_entry_time_).count() >=
-             FK_ALIGN_WAIT_SEC;
+    const auto has_passed = [](const auto & since, double seconds) {
+      return since && duration<double>(steady_clock::now() - *since).count() >= seconds;
+    };
+    return can_kick && (has_passed(settled_since_, FK_SETTLED_DURATION) ||
+                        has_passed(align_entry_time_, FK_ALIGN_TIMEOUT_SEC));
   });
 
   addStateFunction(s(S::KICK), [this]() -> Status {
@@ -270,6 +285,17 @@ auto FreeKicker::kickDirection(const Point & ball) const -> Vector2
     return Vector2(world_model()->getAttackSideSign(), 0.0);
   }
   return kick_dir.normalized();
+}
+
+auto FreeKicker::isAligned() const -> bool
+{
+  // 固定した目標ではなく今のボールを基準にし、ボールが動いたら早く蹴り始めない
+  const Point & ball = world_model()->ball().pos;
+  const Vector2 kick_dir = kickDirection(ball);
+  const Point standoff = ball - kick_dir * getParameter<double>("approach_distance");
+  return robot()->getDistance(standoff) < FK_SETTLED_POSITION_ERROR &&
+         std::abs(getAngleDiff(robot()->pose.theta, getAngle(kick_dir))) < FK_SETTLED_ANGLE_ERROR &&
+         robot()->vel.linear.norm() < FK_SETTLED_SPEED;
 }
 
 auto FreeKicker::keepStandoffInField(const Point & ball, const Point & standoff) const -> Point
