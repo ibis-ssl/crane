@@ -12,6 +12,7 @@
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
 #include <thread>
+#include <vector>
 
 namespace crane
 {
@@ -77,6 +78,60 @@ TEST_F(FreeKickerTest, ChipsWithRequestedDistance)
   const auto command = skill->getRobotCommand();
   EXPECT_TRUE(command.chip_enable);
   EXPECT_FLOAT_EQ(command.local_planner_config.target_chip_distance, 4.0f);
+}
+
+// ライン際では、近い側の回り込みがフィールドの外に当たる。そこで止まらず、蹴る位置に着く
+TEST_F(FreeKickerTest, ReachesKickPositionNearFieldLines)
+{
+  struct Case
+  {
+    Point ball;
+    Point target;
+  };
+  auto & pose = msg.robot_info_ours.front().pose;
+  for (const auto & [ball, target] : std::vector<Case>{
+         {Point(-0.2, 4.31), Point(-0.2, 1.7)},       // タッチライン際
+         {Point(3.0, 4.31), Point(0.0, 4.0)},         // タッチラインとほぼ平行に蹴る
+         {Point(5.52, 4.31), Point(-2.4, 1.4)},       // コーナーの近く
+         {Point(5.82, -4.31), Point(-2.4, -1.4)},     // コーナー
+         {Point(-5.82, -4.31), Point(-3.7, -3.5)},    // コーナー
+         {Point(-5.82, -4.31), Point(-4.31, -3.04)},  // コーナーから斜め
+         {Point(-1.91, 4.318), Point(-2.41, 1.35)},   // どちら回りもできるかが、わずかな差で決まる
+       }) {
+    for (int start_deg = 0; start_deg < 360; start_deg += 10) {
+      const Point start = ball + 0.3 * getNormVec(deg2rad(static_cast<double>(start_deg)));
+      if (std::abs(start.x()) > 5.9 || std::abs(start.y()) > 4.4) {
+        continue;
+      }
+      SCOPED_TRACE(
+        ::testing::Message() << "ball " << ball.transpose() << " start " << start_deg << " deg");
+      pose.x = start.x();
+      pose.y = start.y();
+      msg.ball_info.position.x = ball.x();
+      msg.ball_info.position.y = ball.y();
+      wm->update(msg);
+      skill = std::make_shared<skills::FreeKicker>(0, wm);
+      skill->action = {.target = target, .speed = 3.2};
+      double min_ball_distance = 1.0;
+      double max_overrun = -1.0;
+      // 1 回に 1 cm ずつ目標へ動く。1 周しても 3 m に満たない
+      for (int i = 0; i < 300 && skill->getCurrentState() != State::ALIGN; ++i) {
+        skill->run();
+        const auto command = skill->getRobotCommand().position_target_mode.front();
+        const Point position(pose.x, pose.y);
+        const Vector2 to_target = Point(command.target_x, command.target_y) - position;
+        const Point next = position + clampNorm(to_target, 0.01);
+        pose.x = next.x();
+        pose.y = next.y();
+        wm->update(msg);
+        min_ball_distance = std::min(min_ball_distance, (next - ball).norm());
+        max_overrun = std::max({max_overrun, std::abs(next.x()) - 6.0, std::abs(next.y()) - 4.5});
+      }
+      EXPECT_EQ(skill->getCurrentState(), State::ALIGN);
+      EXPECT_GT(min_ball_distance, 0.1115);  // ロボットとボールの半径の和
+      EXPECT_LT(max_overrun, 0.11);
+    }
+  }
 }
 
 // 蹴ってはいけない間は、ボールへ進まずに待つ
