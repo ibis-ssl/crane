@@ -19,7 +19,14 @@ namespace
 constexpr double FK_KICK_DETECT_VEL = 0.7;
 constexpr double FK_KICK_DIRECTION_COS_THRESHOLD = 0.7;
 constexpr double FK_APPROACH_PHASE_TIMEOUT = 6.0;
-constexpr double FK_ALIGN_WAIT_SEC = 1.0;
+// 位置・向き・速度がこの範囲に収まり続けたら、蹴り始める。TIGERs 戦 10 試合の軌跡に当てはめると、
+// 1 秒待ってから蹴るのと同じ精度（向き 0.8°、位置 1 cm）のまま、待ちが中央値で 0.3 秒になる
+constexpr double FK_SETTLED_POSITION_ERROR = 0.02;       // [m]
+constexpr double FK_SETTLED_ANGLE_ERROR = deg2rad(2.0);  // [rad]
+constexpr double FK_SETTLED_SPEED = 0.1;                 // [m/s]
+constexpr double FK_SETTLED_DURATION = 0.1;              // [s]
+// 収まらなくても蹴り始めるまでの時間 [s]。ライン際では目標の位置まで行けないことがある
+constexpr double FK_ALIGN_TIMEOUT_SEC = 1.0;
 constexpr double FK_KICK_TIMEOUT_SEC = 3.0;
 // フィールド余裕の計算に使う実機半径。RobotInfo::geometry() は 0.06 で実機より小さい
 constexpr double FK_ROBOT_RADIUS = 0.09;
@@ -30,6 +37,12 @@ constexpr double FK_BALL_RADIUS = 0.0215;
 // 角度（ボール後方 ±45°）で判定すると、ライン際でフィールド内に収めた周回目標からは満たせず、
 // 6 秒タイムアウトで APPROACH をやり直し続ける
 constexpr double FK_APPROACH_BALL_CLEARANCE = FK_ROBOT_RADIUS + FK_BALL_RADIUS + 0.02;
+// 周回で、ボールの真後ろからこの角度以内まで来れば、最終 standoff へ直進できる [rad]
+constexpr double FK_ORBIT_GOAL_ANGLE = deg2rad(70.0);
+constexpr double FK_ORBIT_LOOKAHEAD = deg2rad(60.0);  // 周回の目標を、どれだけ先に置くか [rad]
+// どちら回りでもフィールド内を通れないコーナーで、ロボット中心がラインから出てよい距離 [m]。
+// プランナは 0.2 m まで許す
+constexpr double FK_ORBIT_MAX_OVERRUN = 0.1;
 
 auto segmentClearsBall(const Point & from, const Point & to, const Point & ball) -> bool
 {
@@ -48,10 +61,12 @@ void FreeKicker::resetInternalState()
   kick_target_ = action.target;
   approach_entry_time_ = std::nullopt;
   align_entry_time_ = std::nullopt;
+  settled_since_ = std::nullopt;
   align_target_locked_ = Point::Zero();
   kick_actually_launched_ = false;
   approach_final_latched_ = false;
   latched_ball_pos_ = Point::Zero();
+  orbit_ball_pos_ = std::nullopt;
   latched_standoff_ = Point::Zero();
 }
 
@@ -125,10 +140,13 @@ void FreeKicker::initialize()
       // 周回半径はフィールド境界までの余裕で上限を切り、standoff をフィールド内に保つ。
       // 以前は disableFieldBoundary() でプランナのクランプを外していたが、コーナーでは
       // 周回目標がタッチライン外へ出てロボットが境界へ向かう原因になっていた。
-      standoff_ = keepStandoffInField(
-        ball_pos, computeAroundBallApproachTargetDynamic(
-                    ball_pos, kick_target_, robot()->pose.pos, interval,
-                    orbitRadiusLimit(ball_pos, interval)));
+      // 観測の揺れで近回りと遠回りが入れ替わらないよう、ボールが動くまで同じ位置で考える
+      if (
+        !orbit_ball_pos_ ||
+        (ball_pos - *orbit_ball_pos_).norm() > getParameter<double>("approach_relatch_ball_move")) {
+        orbit_ball_pos_ = ball_pos;
+      }
+      standoff_ = getOrbitTarget(*orbit_ball_pos_, interval);
     }
 
     command->setMaxVelocity("FreeKicker::APPROACH", getParameter<double>("approach_max_velocity"))
@@ -173,15 +191,22 @@ void FreeKicker::initialize()
       .disableBallAvoidance()
       .disablePlacementAvoidance();
 
+    if (!isAligned()) {
+      settled_since_ = std::nullopt;
+    } else if (!settled_since_) {
+      settled_since_ = std::chrono::steady_clock::now();
+    }
+
     return Status::RUNNING;
   });
   addTransition(s(S::ALIGN), s(S::KICK), [this]() -> bool {
     using std::chrono::duration;
-    using std::chrono::duration_cast;
     using std::chrono::steady_clock;
-    return can_kick && align_entry_time_.has_value() &&
-           duration_cast<duration<double>>(steady_clock::now() - *align_entry_time_).count() >=
-             FK_ALIGN_WAIT_SEC;
+    const auto has_passed = [](const auto & since, double seconds) {
+      return since && duration<double>(steady_clock::now() - *since).count() >= seconds;
+    };
+    return can_kick && (has_passed(settled_since_, FK_SETTLED_DURATION) ||
+                        has_passed(align_entry_time_, FK_ALIGN_TIMEOUT_SEC));
   });
 
   addStateFunction(s(S::KICK), [this]() -> Status {
@@ -250,6 +275,49 @@ auto FreeKicker::fieldBoxWithMargin() const -> Box
     Point(-half.x() + margin, -half.y() + margin), Point(half.x() - margin, half.y() - margin));
 }
 
+auto FreeKicker::getOrbitTarget(const Point & ball, double interval) const -> Point
+{
+  const Point direct = computeAroundBallApproachTargetDynamic(
+    ball, kick_target_, robot()->pose.pos, interval, orbitRadiusLimit(ball, interval));
+
+  const double from = getAngle(robot()->pose.pos - ball);
+  const double shorter = getAngleDiff(getAngle(-kickDirection(ball)), from);
+  const double longer = shorter - std::copysign(2.0 * M_PI, shorter);
+  const auto get_point = [&](double angle) -> Point {
+    return ball + interval * 2.0 * getNormVec(from + angle);
+  };
+  const auto get_remaining = [](double angle) {
+    return std::max(0.0, std::abs(angle) - FK_ORBIT_GOAL_ANGLE);
+  };
+  const auto can_pass = [&](double angle, const Box & box) {
+    // 今の位置から刻むと、少し動くたびに判定が変わって往復するので、ボールの後ろ側から刻む
+    constexpr double STEP = deg2rad(5.0);
+    for (double a = get_remaining(angle); a > 0.0; a -= STEP) {
+      if (!isInBox(box, get_point(std::copysign(a, angle)))) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const Box field = fieldBoxWithMargin();
+  if (isInBox(field, direct) && can_pass(shorter, field)) {
+    return direct;
+  }
+  // 近回りがフィールドの外に当たるなら遠回りする。箱に収めるだけだと、その手前で止まってしまう
+  const Point half =
+    world_model()->fieldSize() * 0.5 + Point(FK_ORBIT_MAX_OVERRUN, FK_ORBIT_MAX_OVERRUN);
+  for (const auto & box : {field, Box(-half, half)}) {
+    for (const double angle : {shorter, longer}) {
+      if (can_pass(angle, box)) {
+        const double step = std::min(FK_ORBIT_LOOKAHEAD, get_remaining(angle));
+        return clampPoint(get_point(std::copysign(step, angle)), -half, half);
+      }
+    }
+  }
+  return keepStandoffInField(ball, direct);
+}
+
 auto FreeKicker::orbitRadiusLimit(const Point & ball, double interval) const -> double
 {
   // ボールから余裕付き境界までの距離を周回半径の上限にする。半径 <= room なら周回点は必ず箱の中。
@@ -270,6 +338,17 @@ auto FreeKicker::kickDirection(const Point & ball) const -> Vector2
     return Vector2(world_model()->getAttackSideSign(), 0.0);
   }
   return kick_dir.normalized();
+}
+
+auto FreeKicker::isAligned() const -> bool
+{
+  // 固定した目標ではなく今のボールを基準にし、ボールが動いたら早く蹴り始めない
+  const Point & ball = world_model()->ball().pos;
+  const Vector2 kick_dir = kickDirection(ball);
+  const Point standoff = ball - kick_dir * getParameter<double>("approach_distance");
+  return robot()->getDistance(standoff) < FK_SETTLED_POSITION_ERROR &&
+         std::abs(getAngleDiff(robot()->pose.theta, getAngle(kick_dir))) < FK_SETTLED_ANGLE_ERROR &&
+         robot()->vel.linear.norm() < FK_SETTLED_SPEED;
 }
 
 auto FreeKicker::keepStandoffInField(const Point & ball, const Point & standoff) const -> Point
