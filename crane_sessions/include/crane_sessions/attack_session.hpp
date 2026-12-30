@@ -99,6 +99,8 @@ private:
 
   void decide();
   auto findPass() const -> std::optional<PassCandidate>;
+  /// これから確定するパスで、蹴る前に受け手が走れる時間 [s]
+  auto getNewReceiverLeadTime() const -> double;
   void commit(const PassCandidate & candidate);
   void updateCommitted();
   void updateKicked();
@@ -122,7 +124,10 @@ private:
 
   rclcpp::Time phase_started_at_;
   Vector2 pass_direction_ = Vector2::Zero();  // 蹴ったときの、受領点への向き
-  /// 直近の再評価で、確定したパスが成立しているか
+  double receiver_lead_time_ = 0.0;           // 確定してから、受け手が走るのを待つ時間 [s]
+  /// 直近の再評価で、確定したパスが成立しているか。受け手がまだ走っている途中のこともある
+  bool is_pass_feasible_ = false;
+  /// 今蹴っても、受け手が間に合うか
   bool can_kick_pass_ = false;
   std::optional<rclcpp::Time> last_kick_command_at_;
   // 条件が続いているかを見るための、始まった時刻

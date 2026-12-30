@@ -68,6 +68,11 @@ constexpr double NOT_RECOMMENDED_COST = 2.0;
 // フリーキックは相手が構えているので、通常プレーより広く開いたときだけ狙う
 constexpr double FREE_KICK_SHOOT_ANGLE = deg2rad(6.0);
 constexpr double FREE_KICK_MAX_CHIP_DISTANCE = 6.0;  // [m]
+// フリーキックは蹴る時刻を選べるので、受け手が先に走る時間を見込んで受領点を選ぶ [s]
+constexpr double FREE_KICK_RECEIVER_LEAD_TIME = 1.0;
+// 始めてからこの時間を過ぎたら、受け手を待たない。
+// 間に合わずに狙いを変えても、制限時間の 5 秒までに蹴り終えるため [s]
+constexpr double FREE_KICK_WAIT_LIMIT = 2.5;
 
 /// condition が続いた時間 [s] を返す
 auto updateDuration(std::optional<rclcpp::Time> & since, bool condition, const rclcpp::Time & now)
@@ -497,14 +502,28 @@ auto AttackSession::findPass() const -> std::optional<PassCandidate>
     return !usesCandidateRobots() || candidate_robots_.empty() ||
            std::ranges::find(candidate_robots_, id) != candidate_robots_.end();
   };
-  return planPass(*world_model, world_model->ball().pos, owner_id_, can_receive, planner_config_);
+  auto config = planner_config_;
+  config.feasibility.margin -= getNewReceiverLeadTime();
+  return planPass(*world_model, world_model->ball().pos, owner_id_, can_receive, config);
+}
+
+auto AttackSession::getNewReceiverLeadTime() const -> double
+{
+  if (!isTakingFreeKick() || !isFreeKickCommand()) {
+    return 0.0;
+  }
+  return std::clamp(
+    FREE_KICK_WAIT_LIMIT - (now() - free_kick_->started_at).seconds(), 0.0,
+    FREE_KICK_RECEIVER_LEAD_TIME);
 }
 
 void AttackSession::commit(const PassCandidate & candidate)
 {
   phase_ = Phase::COMMITTED;
   phase_started_at_ = now();
-  can_kick_pass_ = true;
+  receiver_lead_time_ = getNewReceiverLeadTime();
+  can_kick_pass_ = receiver_lead_time_ <= 0.0;
+  is_pass_feasible_ = true;
   last_kick_command_at_.reset();
   ball_lost_since_.reset();
   infeasible_since_.reset();
@@ -579,7 +598,7 @@ auto AttackSession::getAbortReason() -> std::string
   if (updateDuration(ball_lost_since_, !ball_lost_reason.empty(), now()) >= BALL_LOST_DURATION) {
     return ball_lost_reason;
   }
-  if (updateDuration(infeasible_since_, !can_kick_pass_, now()) >= INFEASIBLE_DURATION) {
+  if (updateDuration(infeasible_since_, !is_pass_feasible_, now()) >= INFEASIBLE_DURATION) {
     return world_model->ball().detected ? "INFEASIBLE" : "BALL_NOT_DETECTED";
   }
   if (
@@ -635,15 +654,25 @@ void AttackSession::updateCommitted()
     return;
   }
 
+  // 受け手が走れる残り時間。相手が動けるようになったら待たない
+  const double lead_time =
+    isFreeKickCommand() ? std::max(0.0, receiver_lead_time_ - (now() - phase_started_at_).seconds())
+                        : 0.0;
   auto config = planner_config_;
   config.feasibility.margin -= KEEP_TIME_TOLERANCE;
+  const double kick_margin = config.feasibility.margin;
+  config.feasibility.margin -= lead_time;
   config.friend_lead_time += KEEP_TIME_TOLERANCE;
   const auto evaluation = evaluatePass(
     *world_model, world_model->ball().pos, plan_.kicker_id, plan_.receiver_id, receive_point,
     config);
   // 一瞬の外れ値ではパスをやめないが、成立しない間は蹴らせない
-  can_kick_pass_ = world_model->ball().detected &&
-                   evaluation.isAcceptable(planner_config_.min_score * KEEP_SCORE_RATIO);
+  is_pass_feasible_ = world_model->ball().detected &&
+                      evaluation.isAcceptable(planner_config_.min_score * KEEP_SCORE_RATIO);
+  // 受け手が走っている間は、パスを続けるがまだ蹴らない
+  can_kick_pass_ = is_pass_feasible_ && isReceiveFeasible(
+                                          evaluation.flight.receiver_travel_time,
+                                          evaluation.flight.ball_travel_time, kick_margin);
   if (const auto reason = getAbortReason(); !reason.empty()) {
     if (reason == "INFEASIBLE") {
       const auto & [failure, feasible, flight, rating] = evaluation;

@@ -575,6 +575,19 @@ protected:
     FAIL() << "キックが始まらない";
   }
 
+  /// 受け手を、今蹴ると約 0.4 秒間に合わない所へ移す。先に着ける味方もなくす
+  auto moveReceiverAway(const Plan & plan) -> crane_msgs::msg::RobotInfo &
+  {
+    msg.robot_info_ours[plan.receiver_id == 2 ? 2 : 1].available_vision = false;
+    auto & receiver = msg.robot_info_ours[plan.receiver_id - 1];
+    receiver.pose.x = plan.receive_point.x;
+    // 止まった状態から走って止まる時間が、ボールの到達時間 + 0.4 秒になる距離
+    const double acceleration = ReceiveFeasibilityParams{}.receiver_max_acceleration;
+    const double distance = acceleration * std::pow((plan.ball_travel_time + 0.4) * 0.5, 2);
+    receiver.pose.y = plan.receive_point.y - std::copysign(distance, plan.receive_point.y);
+    return receiver;
+  }
+
   auto getCost(uint8_t id) const -> double
   {
     return session->getRobotSuitabilityFunc()(wm->getOurRobot(id));
@@ -671,6 +684,68 @@ TEST_F(FreeKickTest, AllowsTimeToApproachBeforeTimeout)
   EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
   stepFor(0.6);
   EXPECT_EQ(getEndReason(), "TIMEOUT");
+}
+
+// 受け手が自陣にいて、先に走らないと敵陣の受領点に間に合わない
+TEST_F(FreeKickTest, ChoosesReceivePointThatNeedsRunning)
+{
+  for (const int i : {1, 2}) {
+    msg.robot_info_ours[i].pose.x = -2.0;
+    msg.robot_info_ours[i].pose.y = i == 1 ? 2.0 : -2.0;
+  }
+  const auto plan = commit();
+  EXPECT_GT(plan.receiver_travel_time, plan.ball_travel_time);
+}
+
+// 受け手が走っている間は、パスを続けたまま蹴らずに待つ
+TEST_F(FreeKickTest, WaitsForRunningReceiver)
+{
+  const auto plan = commit();
+  auto & receiver = moveReceiverAway(plan);
+  const auto direction = getDirection(plan);
+  msg.robot_info_ours[0].pose.x = -0.15 * direction.x();
+  msg.robot_info_ours[0].pose.y = -0.15 * direction.y();
+  msg.robot_info_ours[0].pose.theta = getAngle(direction);
+  // FreeKicker は実時間で測るので、同じ速さで進める
+  for (int i = 0; i < 60; ++i) {
+    const auto command = findCommand(step(0.01), 1);
+    ASSERT_TRUE(command);
+    ASSERT_FALSE(isKicking(*command));
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  ASSERT_EQ(session->getPhase(), Phase::COMMITTED);
+  expectSamePass(plan);
+
+  receiver.pose.x = plan.receive_point.x;
+  receiver.pose.y = plan.receive_point.y;
+  startKick(direction);
+  expectSamePass(plan);
+}
+
+TEST_F(FreeKickTest, DoesNotWaitForeverForReceiver)
+{
+  const auto plan = commit();
+  moveReceiverAway(plan);
+  stepFor(1.4);
+  EXPECT_EQ(getEndReason(), "INFEASIBLE");
+}
+
+// 制限時間に間に合わなくなるので、始めてから時間がたっていれば受け手を待たない
+TEST_F(FreeKickTest, DoesNotWaitForReceiverWhenLittleTimeIsLeft)
+{
+  for (const int i : {1, 2}) {
+    msg.robot_info_ours[i].available_vision = false;
+  }
+  session->setAllocatedRobots({1});
+  stepFor(3.1);
+  ASSERT_EQ(session->getPhase(), Phase::DECIDE);
+  for (const int i : {1, 2}) {
+    msg.robot_info_ours[i].available_vision = true;
+  }
+  const auto plan = commit();
+  moveReceiverAway(plan);
+  stepFor(0.4);
+  EXPECT_EQ(getEndReason(), "INFEASIBLE");
 }
 
 TEST_F(FreeKickTest, StopAbortsPassAndRecordsFailure)
