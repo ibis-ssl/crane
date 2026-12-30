@@ -38,6 +38,10 @@ struct PassPlannerConfig
   /// ほかの味方が先に触れるとみなすのに要る、時間の差 [s]
   double friend_lead_time = 0.0;
 
+  /// 敵の機体がボールに触れるまでの余裕の下限 [s]。空なら調べない。
+  /// スコアの迎撃評価は敵の中心で見るので、機体の大きさの分だけ甘い
+  std::optional<double> min_contact_slack = std::nullopt;
+
   // 受け手の周りの探索点
   double search_resolution = 0.3;  // [m]
   double search_radius = 2.5;      // [m]
@@ -52,13 +56,14 @@ enum class PassFailure {
   BALL_SHORT,         ///< ボールが届かない
   RECEIVER_LATE,      ///< 受け手が間に合わない
   FRIEND_FIRST,       ///< ほかの味方が先に触る
+  ENEMY_FIRST,        ///< 敵の機体が先に触る（min_contact_slack を満たさない）
 };
 
 /// あるパスを今の状況で評価した結果
 struct PassEvaluation
 {
   PassFailure failure = PassFailure::NONE;
-  bool feasible = false;      ///< 受領点が使え、受け手が間に合い、ほかの味方が先に触らないか
+  bool feasible = false;      ///< 受領点が使え、受け手が間に合い、ほかのロボットが先に触らないか
   ReceiveFeasibility flight;  ///< 所要時間と初速。feasible が false でも入る
   PassRating rating;          ///< feasible のときだけ入る
 

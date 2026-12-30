@@ -68,6 +68,17 @@ constexpr double NOT_RECOMMENDED_COST = 2.0;
 // フリーキックは相手が構えているので、通常プレーより広く開いたときだけ狙う
 constexpr double FREE_KICK_SHOOT_ANGLE = deg2rad(6.0);
 constexpr double FREE_KICK_MAX_CHIP_DISTANCE = 6.0;  // [m]
+// フリーキックのパスに要る、敵の機体がボールに触れるまでの余裕 [s]。
+// 出し手がボールへ寄ると相手も動くので、蹴ると決めてからボールが離れるまでに 0.1〜0.2 秒減る。
+// 離れるときに 0 を下回っていたパスは、約 2 割しか通らなかった
+constexpr double FREE_KICK_MIN_ENEMY_SLACK = 0.2;       // 選ぶとき
+constexpr double FREE_KICK_MIN_ENEMY_SLACK_KEEP = 0.1;  // 選んだ後、蹴り始めるまで
+// 始めてからこの時間を過ぎたら、新しいパスを選ばない。
+// 選び直しを繰り返して、制限時間の 5 秒を過ぎるのを防ぐ [s]
+constexpr double FREE_KICK_PASS_LIMIT = 2.5;
+// この時間を過ぎたら、敵の機体が先に触れそうでも、選んだパスを蹴る。
+// ここから狙いを変えても間に合わないため [s]
+constexpr double FREE_KICK_HOLD_LIMIT = 3.5;
 
 /// condition が続いた時間 [s] を返す
 auto updateDuration(std::optional<rclcpp::Time> & since, bool condition, const rclcpp::Time & now)
@@ -384,7 +395,9 @@ void AttackSession::decideFreeKick()
     return;
   }
 
-  if (getPassBlockedReason().empty()) {
+  if (
+    (now() - free_kick_->started_at).seconds() < FREE_KICK_PASS_LIMIT &&
+    getPassBlockedReason().empty()) {
     if (const auto candidate = findPass()) {
       commit(*candidate);
       return;
@@ -497,7 +510,11 @@ auto AttackSession::findPass() const -> std::optional<PassCandidate>
     return !usesCandidateRobots() || candidate_robots_.empty() ||
            std::ranges::find(candidate_robots_, id) != candidate_robots_.end();
   };
-  return planPass(*world_model, world_model->ball().pos, owner_id_, can_receive, planner_config_);
+  auto config = planner_config_;
+  if (isTakingFreeKick()) {
+    config.min_contact_slack = FREE_KICK_MIN_ENEMY_SLACK;
+  }
+  return planPass(*world_model, world_model->ball().pos, owner_id_, can_receive, config);
 }
 
 void AttackSession::commit(const PassCandidate & candidate)
@@ -638,6 +655,9 @@ void AttackSession::updateCommitted()
   auto config = planner_config_;
   config.feasibility.margin -= KEEP_TIME_TOLERANCE;
   config.friend_lead_time += KEEP_TIME_TOLERANCE;
+  if (isTakingFreeKick() && (now() - free_kick_->started_at).seconds() < FREE_KICK_HOLD_LIMIT) {
+    config.min_contact_slack = FREE_KICK_MIN_ENEMY_SLACK_KEEP;
+  }
   const auto evaluation = evaluatePass(
     *world_model, world_model->ball().pos, plan_.kicker_id, plan_.receiver_id, receive_point,
     config);

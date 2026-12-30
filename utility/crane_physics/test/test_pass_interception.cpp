@@ -52,6 +52,19 @@ TEST(PassInterception, DistantEnemyCannotIntercept)
     0.0);
 }
 
+// 機体の大きさの分だけ、敵が近くにいるのと同じになる
+TEST(PassInterception, ContactDistanceShortensEnemyTravel)
+{
+  const auto slack = [](double enemy_y, double contact_distance) {
+    return straightPassInterceptionSlack(
+      Point(0, 0), Point(4, 0), {5.0, 0.0}, Point(2, enemy_y), Vector2::Zero(), 3.0, 5.5, {},
+      contact_distance);
+  };
+  EXPECT_LT(slack(1.0, 0.1), slack(1.0, 0.0));
+  // 触れる距離の内側にいる敵は、もう着いている
+  EXPECT_NEAR(slack(0.1, 0.11), -2.0 / 5.0, 0.1);
+}
+
 TEST(PassInterception, UnreachableBallIsNotSafe)
 {
   EXPECT_LT(

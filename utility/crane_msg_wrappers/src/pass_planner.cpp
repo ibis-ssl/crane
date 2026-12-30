@@ -11,7 +11,10 @@
 #include <crane_msg_wrappers/pass_planner.hpp>
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
 #include <crane_physics/ball_physics_model.hpp>
+#include <crane_physics/pass_interception.hpp>
+#include <crane_physics/robot_motion_profile.hpp>
 #include <crane_physics/travel_time.hpp>
+#include <limits>
 #include <rclcpp/rclcpp.hpp>
 #include <string>
 #include <vector>
@@ -66,6 +69,23 @@ auto friendWouldReachFirst(
   });
 }
 
+/// 敵の機体がボールに触れるまでの余裕 [s]。全敵の最小値で、負なら先に触られる
+auto getEnemyContactSlack(
+  const WorldModelWrapper & world_model, const Point & origin, const Point & target,
+  const StraightPassFlight & flight) -> double
+{
+  constexpr double CONTACT_DISTANCE = 0.09 + 0.0215;  // 機体とボールの半径の和 [m]
+  constexpr auto PROFILE = motion_profiles::ENEMY_INTERCEPT;
+  double slack = std::numeric_limits<double>::infinity();
+  for (const auto & enemy : world_model.theirs().robotsWhere().available().get()) {
+    slack = std::min(
+      slack, straightPassInterceptionSlack(
+               origin, target, flight, enemy->pose.pos, enemy->vel.linear, PROFILE.max_acceleration,
+               PROFILE.max_velocity, {}, CONTACT_DISTANCE));
+  }
+  return slack;
+}
+
 /// 受領点にしてよい場所か（相手側の半分で、ペナルティエリアの外、境界から余裕がある）
 auto isLegalReceivePoint(
   const WorldModelWrapper & world_model, const Point & point, double field_margin) -> bool
@@ -88,6 +108,8 @@ auto getRejectionReason(const PassEvaluation & evaluation, double min_score) -> 
       return "RECEIVER_LATE";
     case PassFailure::FRIEND_FIRST:
       return "FRIEND_FIRST";
+    case PassFailure::ENEMY_FIRST:
+      return "ENEMY_FIRST";
     case PassFailure::NONE:
       break;
   }
@@ -126,6 +148,10 @@ auto evaluatePass(
       world_model, origin, receive_point, flight, kicker_id, receiver_id,
       result.flight.receiver_travel_time, params, config.friend_lead_time)) {
     result.failure = PassFailure::FRIEND_FIRST;
+  } else if (
+    config.min_contact_slack &&
+    getEnemyContactSlack(world_model, origin, receive_point, flight) < *config.min_contact_slack) {
+    result.failure = PassFailure::ENEMY_FIRST;
   }
   if (result.failure != PassFailure::NONE) {
     return result;

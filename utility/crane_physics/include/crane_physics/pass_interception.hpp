@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <crane_geometry/geometry_operations.hpp>
 #include <crane_physics/intercept.hpp>
 #include <crane_physics/pass_kick.hpp>
 #include <crane_physics/travel_time.hpp>
@@ -39,10 +40,12 @@ struct PassPathRange
   double along_max = -1.0;
 };
 
+/// contact_distance は、機体の中心とボールの中心がこの距離まで近づけば触れるとみなす長さ [m]。
+/// 既定の 0 では、機体の中心が通り道に着くまでの時間で見る。
 inline auto straightPassInterceptionSlack(
   const Point & origin, const Point & target, const StraightPassFlight & flight,
   const Point & enemy_pos, const Vector2 & enemy_vel, double max_acceleration, double max_velocity,
-  const PassPathRange & range = {}) -> double
+  const PassPathRange & range = {}, double contact_distance = 0.0) -> double
 {
   const double distance = (target - origin).norm();
   if (
@@ -54,7 +57,9 @@ inline auto straightPassInterceptionSlack(
   }
   const Vector2 direction = (target - origin) / distance;
   const auto slack_at = [&](double along) {
-    const Point point = origin + along * direction;
+    const Point ball_point = origin + along * direction;
+    // 機体の中心が通り道に届かなくても、contact_distance まで寄ればボールに触れる
+    const Point point = ball_point + clampNorm(enemy_pos - ball_point, contact_distance);
     const double ball_time = rollingTravelTime(along, flight.initial_speed, flight.deceleration);
     // この関数は「敵の到達時間 − ボール到達時間」を返すので、共通の slack の符号を反転する。
     return -evaluateIntercept(

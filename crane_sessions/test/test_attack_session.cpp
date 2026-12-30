@@ -575,6 +575,26 @@ protected:
     FAIL() << "キックが始まらない";
   }
 
+  /// 敵を、中心だけを見ればパスを続けられる、最も近い位置に置く
+  void addEnemyWhoseBodyReachesBall(const Plan & plan)
+  {
+    const Point receive_point(plan.receive_point.x, plan.receive_point.y);
+    const Vector2 normal = getVerticalVec(getDirection(plan));
+    addEnemyOnPassLine(plan);
+    auto & enemy = msg.robot_info_theirs.front().pose;
+    for (double distance = 0.1; distance < 3.0; distance += 0.01) {
+      enemy.x = receive_point.x() * 0.25 + normal.x() * distance;
+      enemy.y = receive_point.y() * 0.25 + normal.y() * distance;
+      wm->update(msg);
+      const auto evaluation = evaluatePass(
+        *wm, wm->ball().pos, plan.kicker_id, plan.receiver_id, receive_point, PassPlannerConfig{});
+      if (evaluation.isAcceptable(PassPlannerConfig{}.min_score * 0.6)) {
+        return;
+      }
+    }
+    FAIL() << "敵を置ける位置がない";
+  }
+
   auto getCost(uint8_t id) const -> double
   {
     return session->getRobotSuitabilityFunc()(wm->getOurRobot(id));
@@ -827,6 +847,42 @@ TEST_F(FreeKickTest, FallbackIsChippedForward)
   const auto command = step().front();
   EXPECT_TRUE(command.chip_enable);
   EXPECT_NEAR(command.local_planner_config.target_chip_distance, 2.4, 1e-3);
+}
+
+// 敵の中心は間に合わなくても、機体がボールに触れるなら、蹴らずにやめる
+TEST_F(FreeKickTest, AbortsPassWhenEnemyBodyReachesBallFirst)
+{
+  const auto plan = commit();
+  addEnemyWhoseBodyReachesBall(plan);
+  for (int i = 0; i < 20 && getEndReason().empty(); ++i) {
+    for (const auto & command : step()) {
+      ASSERT_FALSE(isKicking(command));
+    }
+  }
+  EXPECT_EQ(getEndReason(), "INFEASIBLE");
+}
+
+// 狙いを変えても間に合わない時刻になったら、選んだパスを続ける
+TEST_F(FreeKickTest, KeepsPassNearEnemyBodyWhenLittleTimeIsLeft)
+{
+  const auto plan = commit();
+  stepFor(3.6);
+  ASSERT_EQ(session->getPhase(), Phase::COMMITTED);
+  addEnemyWhoseBodyReachesBall(plan);
+  stepFor(0.4);
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+  expectSamePass(plan);
+}
+
+// 選び直して 5 秒を過ぎないよう、遅くなったらチップのまま蹴る
+TEST_F(FreeKickTest, DoesNotStartNewPassWhenLittleTimeIsLeft)
+{
+  msg.robot_info_ours[1].pose.x = -4.0;
+  msg.robot_info_ours[2].pose.x = -4.0;
+  stepFor(2.6);
+  msg.robot_info_ours[1].pose.x = 2.5;
+  stepFor(0.1);
+  EXPECT_EQ(session->getPhase(), Phase::DECIDE);
 }
 
 // コーナーやタッチライン際のボールでも、計算が壊れず、パスを選べる
