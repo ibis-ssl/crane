@@ -38,7 +38,7 @@ constexpr double KEEP_SCORE_RATIO = 0.6;
 constexpr double KEEP_TIME_TOLERANCE = 0.3;  // [s]
 
 constexpr double COMMIT_TIMEOUT = 5.0;  // [s]
-// FreeKicker の回り込み（最大 6 秒）と静止（1 秒）が 1 回分収まる長さ [s]。
+// FreeKicker の回り込み（最大 6 秒）と静止（最大 1 秒）が 1 回分収まる長さ [s]。
 // 蹴り始めた後は時間切れにしないので、キックの 3 秒は含めない
 constexpr double FREE_KICK_TIMEOUT = 8.0;
 // 蹴れない・割り当てられないパスを、すぐ選び直さないようにする時間 [s]

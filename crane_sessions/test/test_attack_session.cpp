@@ -562,7 +562,7 @@ protected:
     kicker.x = msg.ball_info.position.x - 0.15 * direction.x();
     kicker.y = msg.ball_info.position.y - 0.15 * direction.y();
     kicker.theta = getAngle(direction);
-    // FreeKicker が蹴る前に止まる時間（1 秒）は実時間で測られる
+    // FreeKicker が蹴る前に止まる時間（最大 1 秒）は実時間で測られる
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     while (std::chrono::steady_clock::now() < deadline) {
       const auto command = findCommand(step(0.005), 1);
