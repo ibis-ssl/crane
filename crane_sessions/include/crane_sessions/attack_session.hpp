@@ -98,7 +98,9 @@ private:
   auto getPassBlockedReason() const -> std::string;
 
   void decide();
-  auto findPass() const -> std::optional<PassCandidate>;
+  /// @param max_kicker_turn 出し手の回り込みの上限 [rad]。空なら制限しない
+  auto findPass(std::optional<double> max_kicker_turn = std::nullopt) const
+    -> std::optional<PassCandidate>;
   void commit(const PassCandidate & candidate);
   void updateCommitted();
   void updateKicked();

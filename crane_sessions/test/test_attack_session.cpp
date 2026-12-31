@@ -243,6 +243,21 @@ TEST_F(AttackSessionTest, KeepsWideShotWhenGoalNarrowsSlightly)
   EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
 }
 
+// 出し手がボールの前にいて大きく回り込むなら、確定しても蹴る前に成立しなくなりやすい
+TEST_F(AttackSessionTest, TakesNarrowShotInsteadOfPassWithLargeTurn)
+{
+  msg.robot_info_ours[0].pose.x = 0.11;
+  msg.robot_info_ours[0].pose.theta = M_PI;
+  msg.goal_size.y = 0.8;
+  session->setAllocatedRobots({1});
+  stepFor(0.2);
+  EXPECT_EQ(session->getPhase(), Phase::DECIDE);
+  // シュートできないときは、これまでどおり、大きく回り込むパスも選ぶ
+  msg.goal_size.y = 0.0;
+  step();
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+}
+
 TEST_F(AttackSessionTest, TakesNarrowShotWhenThereIsNoPass)
 {
   msg.goal_size.y = 0.8;

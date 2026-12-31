@@ -154,13 +154,22 @@ auto planPass(
   std::ranges::stable_sort(offsets, {}, [](const Point & p) { return p.squaredNorm(); });
   offsets.insert(offsets.begin(), Point::Zero());
 
+  const double approach_angle =
+    getAngle(origin - world_model.getOurRobot(static_cast<uint8_t>(kicker_id))->pose.pos);
+  const auto needs_large_turn = [&](const Point & point) {
+    return config.max_kicker_turn &&
+           std::abs(getAngleDiff(getAngle(point - origin), approach_angle)) >
+             *config.max_kicker_turn;
+  };
+
   std::optional<PassCandidate> best;
   int evaluated = 0;
   for (const auto & offset : offsets) {
     for (const auto & receiver : receivers) {
       const Point point = receiver->pose.pos + offset;
       // 使えない点は、評価した数に入れない
-      if (!isLegalReceivePoint(world_model, point, config.field_margin)) {
+      if (
+        !isLegalReceivePoint(world_model, point, config.field_margin) || needs_large_turn(point)) {
         continue;
       }
       if (evaluated++ >= config.max_candidates) {

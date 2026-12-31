@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <crane_geometry/geometry_operations.hpp>
 #include <crane_msg_wrappers/pass_planner.hpp>
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
 #include <crane_physics/ball_physics_model.hpp>
@@ -76,6 +78,25 @@ TEST_F(PassPlannerTest, ChoosesReceiverOnlyFromAllowedRobots)
     EXPECT_EQ(best->receiver_id, allowed);
   }
   EXPECT_FALSE(plan([](int) { return false; }));
+}
+
+// 出し手はボールの右側にいて、左へ蹴る向き。上限を付けると、左側の受け手だけが候補になる
+TEST_F(PassPlannerTest, LimitsHowFarKickerGoesAroundBall)
+{
+  msg.robot_info_ours[0].pose.x = -0.06;
+  msg.robot_info_ours[0].pose.y = -0.09;
+  const auto turn = [&](const PassCandidate & candidate) {
+    return std::abs(getAngleDiff(getAngle(candidate.receive_point), std::atan2(0.09, 0.06)));
+  };
+  const auto to_right = [](int id) { return id == 3; };
+  const auto free = plan(to_right);
+  ASSERT_TRUE(free);
+  EXPECT_GT(turn(*free), M_PI_4);
+  config.max_kicker_turn = M_PI_4;
+  const auto limited = plan();
+  ASSERT_TRUE(limited);
+  EXPECT_EQ(limited->receiver_id, 2);
+  EXPECT_LE(turn(*limited), M_PI_4);
 }
 
 // 評価できる点が少なくても、2 人目の受け手まで調べる。

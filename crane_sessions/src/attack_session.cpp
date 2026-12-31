@@ -44,6 +44,10 @@ constexpr double FREE_KICK_TIMEOUT = 8.0;
 // 蹴れない・割り当てられないパスを、すぐ選び直さないようにする時間 [s]
 constexpr double PASS_DISABLE_DURATION = 1.0;
 
+// 狭い隙間へのシュートの代わりに選ぶパスの、出し手の回り込みの上限 [rad]。
+// 対戦の記録では、確定したパスのうち蹴れたのは、45° 以内で 25%、90° 以上で 5% だった
+constexpr double MAX_TURN_INSTEAD_OF_SHOT = deg2rad(45.0);
+
 // 自分が出したキック指令から、この時間内にボールが離れれば、そのキックとみなす [s]
 constexpr double KICK_COMMAND_VALID_DURATION = 0.5;
 constexpr double KICKED_BALL_DISTANCE = 0.2;   // [m]
@@ -482,7 +486,7 @@ void AttackSession::decide()
     return;
   }
 
-  // 隙間が狭ければ、先にパスを探す。確定しても蹴る前に成立しなくなることが多いので、
+  // 隙間が狭ければ、先に、大きく回り込まずに蹴れるパスを探す。確定しても蹴る前に成立しなくなることが多いので、
   // 選び直しを繰り返して球を失わないよう、一度成立しなくなったら、しばらくはシュートする
   const bool can_shoot = skills::shouldShoot(goal_angle_width, action_.type);
   auto no_pass_reason = getPassBlockedReason();
@@ -492,7 +496,9 @@ void AttackSession::decide()
     no_pass_reason = "SHOOT_AFTER_INFEASIBLE";
   }
   if (no_pass_reason.empty()) {
-    if (const auto candidate = findPass()) {
+    if (
+      const auto candidate =
+        findPass(can_shoot ? std::optional(MAX_TURN_INSTEAD_OF_SHOT) : std::nullopt)) {
       last_no_pass_reason_.clear();
       commit(*candidate);
       return;
@@ -512,13 +518,16 @@ void AttackSession::decide()
       world_model->fieldSize().x())};
 }
 
-auto AttackSession::findPass() const -> std::optional<PassCandidate>
+auto AttackSession::findPass(std::optional<double> max_kicker_turn) const
+  -> std::optional<PassCandidate>
 {
+  auto config = planner_config_;
+  config.max_kicker_turn = max_kicker_turn;
   const auto can_receive = [&](int id) {
     return !usesCandidateRobots() || candidate_robots_.empty() ||
            std::ranges::find(candidate_robots_, id) != candidate_robots_.end();
   };
-  return planPass(*world_model, world_model->ball().pos, owner_id_, can_receive, planner_config_);
+  return planPass(*world_model, world_model->ball().pos, owner_id_, can_receive, config);
 }
 
 void AttackSession::commit(const PassCandidate & candidate)

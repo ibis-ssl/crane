@@ -38,6 +38,10 @@ struct PassPlannerConfig
   /// ほかの味方が先に触れるとみなすのに要る、時間の差 [s]
   double friend_lead_time = 0.0;
 
+  /// 出し手がボールの周りを回り込む角度の上限 [rad]。出し手からボールへの向きと、蹴る向きの差。
+  /// planPass が候補を選ぶときだけ使い、確定したパスの再評価には使わない。空なら制限しない
+  std::optional<double> max_kicker_turn;
+
   // 受け手の周りの探索点
   double search_resolution = 0.3;  // [m]
   double search_radius = 2.5;      // [m]
