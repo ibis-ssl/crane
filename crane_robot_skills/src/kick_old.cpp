@@ -187,7 +187,8 @@ auto KickOld::straightKickSpeed() -> double
 {
   // 蹴った後の球速は、蹴る前の球速にキックの速さが足されたものになる。
   // 前進して球を押しながら蹴ると、審判の上限（6.5 m/s）を超えるので、前進の分だけ弱める
-  constexpr double MAX_BALL_SPEED = 6.2;
+  // 同じ条件でも球速は標準偏差で約 0.5 m/s ばらつくので、上限より低く抑える
+  constexpr double MAX_BALL_SPEED = 5.9;
   constexpr double MIN_KICK_SPEED = 2.0;
   const Vector2 forward_dir = getNormVec(robot()->pose.theta);
   const double forward_speed = std::max(

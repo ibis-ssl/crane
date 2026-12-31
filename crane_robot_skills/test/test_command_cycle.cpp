@@ -136,10 +136,10 @@ TEST_F(CommandCycleTest, KickOldWeakensKickWhenBallIsPushedForward)
     skill.run();
     return skill.getRobotCommand().local_planner_config.target_kick_ball_speed;
   };
-  EXPECT_NEAR(kickSpeed(0.0, 0.0), 6.0, 1e-3);
-  EXPECT_NEAR(kickSpeed(1.2, 0.0), 5.0, 1e-3);
-  EXPECT_NEAR(kickSpeed(0.5, 1.2), 5.0, 1e-3);
-  EXPECT_NEAR(kickSpeed(-1.0, 0.0), 6.0, 1e-3);
+  EXPECT_NEAR(kickSpeed(0.0, 0.0), 5.9, 1e-3);
+  EXPECT_NEAR(kickSpeed(1.2, 0.0), 4.7, 1e-3);
+  EXPECT_NEAR(kickSpeed(0.5, 1.2), 4.7, 1e-3);
+  EXPECT_NEAR(kickSpeed(-1.0, 0.0), 5.9, 1e-3);
 }
 
 // ゴールの脇の球の後ろへ回るとき、ゴールの中まで下がるとポストに引っかかって止まる
@@ -182,11 +182,11 @@ TEST_F(CommandCycleTest, KickOldAimsAgainstLateralBallVelocity)
     return skill.getRobotCommand().target_theta;
   };
   EXPECT_NEAR(theta(0.0), 0.0, 1e-3);
-  EXPECT_NEAR(theta(0.6), -std::asin(0.1), 1e-3);
-  EXPECT_NEAR(theta(-0.6), std::asin(0.1), 1e-3);
+  EXPECT_NEAR(theta(0.6), -std::asin(0.6 / 5.9), 1e-3);
+  EXPECT_NEAR(theta(-0.6), std::asin(0.6 / 5.9), 1e-3);
   EXPECT_NEAR(theta(3.0), -15. * M_PI / 180., 1e-3);  // ずらす量には上限がある
-  // 前進の分だけキックを弱めたら（6.2 - 2.2 = 4.0 m/s）、ずらす量もその速さで決める
-  msg.robot_info_ours.front().velocity.x = 2.2;
+  // 前進の分だけキックを弱めたら（5.9 - 1.9 = 4.0 m/s）、ずらす量もその速さで決める
+  msg.robot_info_ours.front().velocity.x = 1.9;
   EXPECT_NEAR(theta(0.8), -std::asin(0.2), 1e-3);
 }
 }  // namespace crane
