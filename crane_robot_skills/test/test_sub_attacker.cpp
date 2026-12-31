@@ -64,7 +64,7 @@ TEST_F(SubAttackerTest, RedirectsIncomingBallNearby)
   const auto & target = command.position_target_mode.front();
   EXPECT_LT((Point(target.target_x, target.target_y) - Point(0.0, 0.4)).norm(), 0.5 + 0.13);
   EXPECT_TRUE(command.local_planner_config.kick_power_override);
-  EXPECT_FLOAT_EQ(command.local_planner_config.target_kick_ball_speed, 6.0f);
+  EXPECT_FLOAT_EQ(command.local_planner_config.target_kick_ball_speed, 5.5f);
   EXPECT_TRUE(command.local_planner_config.disable_ball_avoidance);
 }
 
@@ -87,7 +87,7 @@ TEST_F(SubAttackerTest, WaitsWhenBallIsStopped)
 {
   const auto command = run(Point(3.0, 0.4), Vector2::Zero());
   EXPECT_FALSE(command.local_planner_config.disable_ball_avoidance);
-  EXPECT_FLOAT_EQ(command.local_planner_config.target_kick_ball_speed, 6.0f);
+  EXPECT_FLOAT_EQ(command.local_planner_config.target_kick_ball_speed, 5.5f);
 }
 
 // ボールが来ない間は、渡された待ち位置へ動く。なければその場で待つ

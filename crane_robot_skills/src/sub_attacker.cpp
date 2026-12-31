@@ -12,8 +12,9 @@ namespace crane::skills
 void SubAttacker::initialize()
 {
   setParameter("ball_vel_threshold", 0.2);
-  // ゴールへ蹴る初速 [m/s]。来たボールの勢いが足されても、上限の 6.5 m/s を超えにくい値にする
-  setParameter("kick_speed", 6.0);
+  // ゴールへ蹴る初速 [m/s]。来たボールや機体の前進の勢いが足されても、上限の 6.5 m/s を
+  // 超えにくい値にする（KickOld と違い、前進の分を差し引かない）
+  setParameter("kick_speed", 5.5);
 }
 
 Status SubAttacker::update()
