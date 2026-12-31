@@ -116,6 +116,7 @@ private:
 
   Phase phase_ = Phase::DECIDE;
   skills::AttackAction action_;
+  bool is_shooting_wide_ = false;  // ゴールが広く開いているので、パスを探さずにシュートしている
   crane_msgs::msg::PassPlan plan_;
   crane_msgs::msg::PassPlan last_result_;
   PassPlannerConfig planner_config_;
@@ -130,6 +131,7 @@ private:
   std::optional<rclcpp::Time> infeasible_since_;
   std::optional<rclcpp::Time> deflected_since_;
   std::optional<rclcpp::Time> pass_disabled_until_;
+  std::optional<rclcpp::Time> last_infeasible_at_;
   std::string last_no_pass_reason_;
 
   struct FreeKick

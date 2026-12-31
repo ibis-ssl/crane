@@ -197,6 +197,79 @@ TEST_F(AttackSessionTest, KeepsPassWhenGoalOpens)
   expectSamePass(plan);
 }
 
+// ゴールの幅 1.8 m は、6 m 先で約 17°に見える
+TEST_F(AttackSessionTest, ShootsWithoutLookingForPassWhenGoalIsWide)
+{
+  msg.goal_size.y = 1.8;
+  session->setAllocatedRobots({1});
+  stepFor(0.2);
+  EXPECT_EQ(session->getPhase(), Phase::DECIDE);
+  EXPECT_TRUE(isKicking(step().front()));
+}
+
+// 幅 0.8 m なら約 7.6°で、入る見込みが小さいので、パスがあれば先に選ぶ
+TEST_F(AttackSessionTest, PassesBeforeNarrowShot)
+{
+  msg.goal_size.y = 0.8;
+  commit();
+}
+
+// 球へ近づく途中はパスを探せずにシュートを選ぶが、扱えるようになったらパスを探す
+TEST_F(AttackSessionTest, LooksForPassOnceBallIsControlled)
+{
+  msg.goal_size.y = 0.8;
+  setBall(Point(0.0, 0.0), Vector2(1.0, 0.0));
+  msg.robot_info_ours[0].pose.x = -1.0;
+  session->setAllocatedRobots({1});
+  stepFor(0.2);
+  EXPECT_EQ(session->getPhase(), Phase::DECIDE);
+  setBall(Point(0.0, 0.0), Vector2(0.0, 0.0));
+  msg.robot_info_ours[0].pose.x = -0.11;
+  step();
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+}
+
+// 広く開いたのでシュートを選んだら、少し狭まっただけではパスに変えない
+TEST_F(AttackSessionTest, KeepsWideShotWhenGoalNarrowsSlightly)
+{
+  msg.goal_size.y = 1.8;
+  session->setAllocatedRobots({1});
+  step();
+  msg.goal_size.y = 0.8;
+  stepFor(0.2);
+  EXPECT_EQ(session->getPhase(), Phase::DECIDE);
+  msg.goal_size.y = 0.6;  // 約 5.7°
+  step();
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+}
+
+TEST_F(AttackSessionTest, TakesNarrowShotWhenThereIsNoPass)
+{
+  msg.goal_size.y = 0.8;
+  msg.robot_info_ours.resize(1);
+  session->setAllocatedRobots({1});
+  stepFor(0.2);
+  EXPECT_EQ(session->getPhase(), Phase::DECIDE);
+  const auto command = step().front();
+  EXPECT_TRUE(isKicking(command));
+  EXPECT_GT(command.dribble_power, 0.0f);  // クリアでなく、GOAL_KICK を選んでいる
+}
+
+// 選び直しを繰り返して球を失わないよう、パスが成立しなくなったら、しばらくはシュートする
+TEST_F(AttackSessionTest, TakesNarrowShotAfterPassBecomesInfeasible)
+{
+  msg.goal_size.y = 0.8;
+  const auto plan = commit();
+  addEnemyOnPassLine(plan);
+  stepFor(0.4);
+  EXPECT_EQ(getEndReason(), "INFEASIBLE");
+  msg.robot_info_theirs.clear();
+  stepFor(0.5);
+  EXPECT_EQ(session->getPhase(), Phase::DECIDE);
+  stepFor(0.6);
+  EXPECT_EQ(session->getPhase(), Phase::COMMITTED);
+}
+
 // 受け手が動くと、選び直した場合の最良のパスは変わる。それでも確定したパスを続ける
 TEST_F(AttackSessionTest, KeepsPassWhenBestCandidateChanges)
 {

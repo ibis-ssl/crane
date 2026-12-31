@@ -472,13 +472,25 @@ void AttackSession::decide()
   const auto & ball = world_model->ball();
   const double goal_angle_width =
     world_model->getLargestAttackGoalAngleRangeFromPoint(ball.pos).angle_width;
-  if (skills::shouldShoot(goal_angle_width, action_.type)) {
+  // 隙間が狭くて仕方なく打つときと区別する。区別しないと、球へ近づく途中でパスを探せずに
+  // シュートを選んだ後、扱えるようになってもパスを探さない
+  is_shooting_wide_ = skills::shouldShootBeforePass(
+    goal_angle_width, is_shooting_wide_ && action_.type == skills::AttackActionType::GOAL_KICK);
+  if (is_shooting_wide_) {
     log_no_pass("SHOOT", goal_angle_width);
     action_ = {.type = skills::AttackActionType::GOAL_KICK};
     return;
   }
 
+  // 隙間が狭ければ、先にパスを探す。確定しても蹴る前に成立しなくなることが多いので、
+  // 選び直しを繰り返して球を失わないよう、一度成立しなくなったら、しばらくはシュートする
+  const bool can_shoot = skills::shouldShoot(goal_angle_width, action_.type);
   auto no_pass_reason = getPassBlockedReason();
+  if (
+    no_pass_reason.empty() && can_shoot && last_infeasible_at_ &&
+    (now() - *last_infeasible_at_).seconds() < PASS_DISABLE_DURATION) {
+    no_pass_reason = "SHOOT_AFTER_INFEASIBLE";
+  }
   if (no_pass_reason.empty()) {
     if (const auto candidate = findPass()) {
       last_no_pass_reason_.clear();
@@ -488,6 +500,10 @@ void AttackSession::decide()
     no_pass_reason = "NO_CANDIDATE";
   }
   log_no_pass(no_pass_reason, goal_angle_width);
+  if (can_shoot) {
+    action_ = {.type = skills::AttackActionType::GOAL_KICK};
+    return;
+  }
 
   action_ = {
     .type = skills::chooseFallbackAction(
@@ -710,6 +726,9 @@ void AttackSession::finish(uint8_t state, const std::string & reason)
     state == Plan::STATE_COMPLETED ? "成功" : ("中断 " + reason).c_str());
   if (reason == "TIMEOUT" || reason == "NOT_ALLOCATED") {
     pass_disabled_until_ = now() + rclcpp::Duration::from_seconds(PASS_DISABLE_DURATION);
+  }
+  if (reason == "INFEASIBLE") {
+    last_infeasible_at_ = now();
   }
   phase_ = Phase::DECIDE;
   action_ = {};

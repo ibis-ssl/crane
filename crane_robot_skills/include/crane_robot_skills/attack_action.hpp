@@ -34,6 +34,10 @@ constexpr double GOAL_KICK_ANGLE = deg2rad(3.0);
 /// 一度シュートを選んだら、ここまで狭まるまで変えない
 constexpr double KEEP_GOAL_KICK_ANGLE = deg2rad(1.5);
 constexpr double LOW_CHANCE_GOAL_KICK_ANGLE = deg2rad(0.5);
+/// これより広ければ、パスを探さずにシュートする。対戦の記録では、これより狭い隙間への
+/// シュートはほとんど入らなかった
+constexpr double WIDE_GOAL_KICK_ANGLE = deg2rad(10.0);
+constexpr double KEEP_WIDE_GOAL_KICK_ANGLE = deg2rad(7.0);
 /// ロボットがボールを扱えるとみなす距離 [m]
 constexpr double BALL_CONTROL_DISTANCE = 1.0;
 // 自陣ペナルティエリアからこの距離以内のボールは、GK に任せる [m]
@@ -43,6 +47,14 @@ constexpr double OUR_PENALTY_AREA_MARGIN = 0.15;
 {
   return goal_angle_width >
          (current == AttackActionType::GOAL_KICK ? KEEP_GOAL_KICK_ANGLE : GOAL_KICK_ANGLE);
+}
+
+/// @brief パスを探さずに、すぐシュートするか
+/// @param is_shooting_wide 前の周期も、この判定でシュートを選んだか
+[[nodiscard]] constexpr auto shouldShootBeforePass(double goal_angle_width, bool is_shooting_wide)
+  -> bool
+{
+  return goal_angle_width > (is_shooting_wide ? KEEP_WIDE_GOAL_KICK_ANGLE : WIDE_GOAL_KICK_ANGLE);
 }
 
 /// @brief シュートもパスもできないときの行動を決める
