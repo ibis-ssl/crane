@@ -54,6 +54,8 @@ private:
   // 球がゴールの脇にあるとき、ゴールの中へ下がってポストに引っかからないよう、目標を手前に抑える
   auto keepOutOfGoalPost(const Point & position, const Point & ball_pos) const -> Point;
 
+  // 最後に待つかを判断した時刻。間が空いたら、待ちの状態は古いので捨てる
+  std::optional<std::chrono::steady_clock::time_point> last_hold_check_;
   // 球に触れたまま、蹴らずに待ち始めた時刻
   std::optional<std::chrono::steady_clock::time_point> hold_started_;
   // 待ちきれずに蹴ることにした。球が離れるまで続ける

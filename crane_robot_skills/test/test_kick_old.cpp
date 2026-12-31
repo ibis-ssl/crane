@@ -115,14 +115,31 @@ TEST_F(KickOldDirectionTest, KicksWhenEnemyIsAtBall)
 
 TEST_F(KickOldDirectionTest, KicksAfterHoldingTooLong)
 {
-  EXPECT_FALSE(kicks(8.0));
-  std::this_thread::sleep_for(std::chrono::milliseconds(350));
+  const auto start = std::chrono::steady_clock::now();
+  while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(350)) {
+    kicks(8.0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
   EXPECT_TRUE(kicks(8.0));
   EXPECT_TRUE(kicks(8.0));  // 球が離れるまでは、待ち直さない
   msg.robot_info_ours.front().pose.x = -0.3;
   EXPECT_FALSE(kicks(8.0));
   msg.robot_info_ours.front().pose.x = -0.11;
   EXPECT_FALSE(kicks(8.0));
+}
+
+// 待っている途中でほかの動きに移り、球に触れたまま戻ってきたら、待ち時間を数え直す
+TEST_F(KickOldDirectionTest, RestartsHoldAfterSkillWasNotRunning)
+{
+  const auto runFor = [&](int milliseconds) {
+    for (int elapsed = 0; elapsed < milliseconds; elapsed += 20) {
+      EXPECT_FALSE(kicks(8.0));
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+  };
+  runFor(200);
+  std::this_thread::sleep_for(std::chrono::milliseconds(400));
+  runFor(200);
 }
 }  // namespace crane
 

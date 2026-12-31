@@ -209,10 +209,18 @@ auto KickOld::shouldHoldKick(double aim_angle) -> bool
   constexpr double RELEASE_DISTANCE = 0.2;  // 球が離れたとみなす距離 [m]
   constexpr double ENEMY_DISTANCE = 0.15;   // 球からこれより近い敵がいれば、奪われる前に蹴る [m]
   constexpr double MAX_HOLD_SECONDS = 0.3;  // 待つと、奪われるか、押し続けて反則になる
+  constexpr double MAX_CHECK_GAP = 0.2;  // これより長く判断していなければ、別の動きをしていた [s]
   const double max_error = getParameter<double>("max_direction_error_deg") * degree<double>();
   if (max_error <= 0. || !getParameter<bool>("use_target_kick_speed")) {
     return false;
   }
+
+  const auto now = std::chrono::steady_clock::now();
+  if (last_hold_check_ && now - *last_hold_check_ > std::chrono::duration<double>(MAX_CHECK_GAP)) {
+    hold_started_ = std::nullopt;
+    is_hold_expired_ = false;
+  }
+  last_hold_check_ = now;
 
   const auto & ball = world_model()->ball();
   const double distance = robot()->getDistance(ball.pos);
@@ -240,7 +248,6 @@ auto KickOld::shouldHoldKick(double aim_angle) -> bool
     return false;
   }
 
-  const auto now = std::chrono::steady_clock::now();
   if (!hold_started_ && distance < TOUCH_DISTANCE) {
     hold_started_ = now;
   }
