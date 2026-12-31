@@ -6,9 +6,11 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <crane_robot_skills/kick_old.hpp>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
+#include <thread>
 
 namespace crane
 {
@@ -41,6 +43,86 @@ TEST(KickOldTest, AdvanceIsSymmetricForHeadingError)
   EXPECT_NEAR(targetX(0.5), targetX(-0.5), 1e-6);
   EXPECT_LT(targetX(0.5), aligned - 0.1);
   EXPECT_LT(targetX(-0.5), aligned - 0.1);
+}
+
+class KickOldDirectionTest : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    node = std::make_shared<rclcpp::Node>("test_kick_old_direction");
+    wm = std::make_shared<WorldModelWrapper>(*node, false);
+    msg.field_info.x = 12;
+    msg.field_info.y = 9;
+    msg.ball_info.detected = true;
+    crane_msgs::msg::RobotInfo robot;
+    robot.id = 0;
+    robot.available_vision = true;
+    robot.pose.x = -0.11;
+    msg.robot_info_ours.push_back(robot);
+    wm->update(msg);
+    skill = std::make_unique<skills::KickOld>(0, wm);
+    skill->setParameter("target", Point(5.0, 0.0));
+    skill->setParameter("use_target_kick_speed", true);
+    skill->setParameter("target_kick_speed", 6.0);
+    skill->setParameter("max_direction_error_deg", 4.0);
+  }
+
+  auto kicks(double theta_deg, double ball_vy = 0.0) -> bool
+  {
+    msg.robot_info_ours.front().pose.theta = theta_deg * M_PI / 180.;
+    msg.ball_info.velocity.y = ball_vy;
+    wm->update(msg);
+    skill->run();
+    return skill->getRobotCommand().local_planner_config.kick_power_override;
+  }
+
+  rclcpp::Node::SharedPtr node;
+  WorldModelWrapper::SharedPtr wm;
+  crane_msgs::msg::WorldModel msg;
+  std::unique_ptr<skills::KickOld> skill;
+};
+
+TEST_F(KickOldDirectionTest, HoldsKickUntilBallWouldFlyToTarget)
+{
+  EXPECT_FALSE(kicks(8.0));
+  EXPECT_FALSE(kicks(-8.0));
+  EXPECT_TRUE(kicks(2.0));
+  // 向きは合っていても、横へ動く球は流れて外れる（asin(0.8 / 6.0) = 7.7°）
+  EXPECT_FALSE(kicks(0.0, 0.8));
+  EXPECT_FALSE(kicks(0.0, -0.8));
+  // 流れる分だけ逆を向いていれば当たる
+  EXPECT_TRUE(kicks(-7.7, 0.8));
+  EXPECT_TRUE(kicks(7.7, -0.8));
+}
+
+TEST_F(KickOldDirectionTest, KicksRegardlessOfDirectionByDefault)
+{
+  skill->setParameter("max_direction_error_deg", 0.0);
+  EXPECT_TRUE(kicks(15.0));
+}
+
+TEST_F(KickOldDirectionTest, KicksWhenEnemyIsAtBall)
+{
+  EXPECT_FALSE(kicks(8.0));
+  crane_msgs::msg::RobotInfo enemy;
+  enemy.id = 1;
+  enemy.available_vision = true;
+  enemy.pose.x = 0.12;
+  msg.robot_info_theirs.push_back(enemy);
+  EXPECT_TRUE(kicks(8.0));
+}
+
+TEST_F(KickOldDirectionTest, KicksAfterHoldingTooLong)
+{
+  EXPECT_FALSE(kicks(8.0));
+  std::this_thread::sleep_for(std::chrono::milliseconds(350));
+  EXPECT_TRUE(kicks(8.0));
+  EXPECT_TRUE(kicks(8.0));  // 球が離れるまでは、待ち直さない
+  msg.robot_info_ours.front().pose.x = -0.3;
+  EXPECT_FALSE(kicks(8.0));
+  msg.robot_info_ours.front().pose.x = -0.11;
+  EXPECT_FALSE(kicks(8.0));
 }
 }  // namespace crane
 

@@ -5,6 +5,7 @@
 // https://opensource.org/licenses/MIT.
 
 #include <algorithm>
+#include <chrono>
 #include <crane_robot_skills/kick_old.hpp>
 #include <magic_enum/magic_enum.hpp>
 
@@ -34,6 +35,8 @@ void KickOld::initialize()
   setParameter("go_around_ball", true);
   setParameter("moving_speed_threshold", 0.2);
   setParameter("kicked_speed_threshold", 1.5);
+  // 直進キックで、球の飛ぶ向きが狙いからこれ以上外れる見込みなら蹴らない。0 以下なら確かめない
+  setParameter("max_direction_error_deg", 0.0);
 
   addStateFunction(s(S::ENTRY_POINT), [this]() {
     visualizer->text()
@@ -134,6 +137,8 @@ void KickOld::initialize()
       if (position_angle_error < 20. * degree<double>()) {
         if (getParameter<bool>("chip_kick")) {
           kickWithChip();
+        } else if (shouldHoldKick(getAngle(target - ball_pos))) {
+          command->kickStraight(0.0);
         } else {
           kickStraight();
         }
@@ -195,6 +200,68 @@ auto KickOld::straightKickSpeed() -> double
   return std::min(
     std::max(getParameter<double>("target_kick_speed"), 0.1),
     std::max(MIN_KICK_SPEED, MAX_BALL_SPEED - forward_speed));
+}
+
+auto KickOld::shouldHoldKick(double aim_angle) -> bool
+{
+  using boost::math::constants::degree;
+  constexpr double TOUCH_DISTANCE = 0.13;   // 球が口にあるとみなす、機体中心からの距離 [m]
+  constexpr double RELEASE_DISTANCE = 0.2;  // 球が離れたとみなす距離 [m]
+  constexpr double ENEMY_DISTANCE = 0.15;   // 球からこれより近い敵がいれば、奪われる前に蹴る [m]
+  constexpr double MAX_HOLD_SECONDS = 0.3;  // 待つと、奪われるか、押し続けて反則になる
+  const double max_error = getParameter<double>("max_direction_error_deg") * degree<double>();
+  if (max_error <= 0. || !getParameter<bool>("use_target_kick_speed")) {
+    return false;
+  }
+
+  const auto & ball = world_model()->ball();
+  const double distance = robot()->getDistance(ball.pos);
+  if (distance > RELEASE_DISTANCE) {
+    finishHold("球が離れた");
+    is_hold_expired_ = false;
+  }
+
+  // 蹴る前の球の横速度は、キックの後も残る。機体が横へ滑っていれば、触れている球にも表れる
+  const double theta = robot()->pose.theta;
+  const double lateral_ratio = ball.vel.dot(getNormVec(theta + M_PI_2)) / straightKickSpeed();
+  const double direction = theta + std::asin(std::clamp(lateral_ratio, -1., 1.));
+  if (std::abs(getAngleDiff(direction, aim_angle)) <= max_error) {
+    finishHold("向きが合った");
+    return false;
+  }
+  if (is_hold_expired_) {
+    return false;
+  }
+
+  const auto enemies = world_model()->theirs().robotsWhere().available().get();
+  const auto nearest = world_model()->getNearestRobotWithDistanceFromPoint(ball.pos, enemies);
+  if (nearest && nearest->distance < ENEMY_DISTANCE) {
+    finishHold("敵が近い");
+    return false;
+  }
+
+  const auto now = std::chrono::steady_clock::now();
+  if (!hold_started_ && distance < TOUCH_DISTANCE) {
+    hold_started_ = now;
+  }
+  if (hold_started_ && now - *hold_started_ > std::chrono::duration<double>(MAX_HOLD_SECONDS)) {
+    finishHold("時間切れ");
+    is_hold_expired_ = true;
+    return false;
+  }
+  return true;
+}
+
+void KickOld::finishHold(const char * reason)
+{
+  if (!hold_started_) {
+    return;
+  }
+  const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - *hold_started_;
+  RCLCPP_INFO(
+    rclcpp::get_logger("KickOld"), "キック待ち終了: robot=%d %s %.2f秒",
+    static_cast<int>(robot()->id), reason, elapsed.count());
+  hold_started_ = std::nullopt;
 }
 
 auto KickOld::kickStraight() -> void
