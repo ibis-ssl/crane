@@ -229,10 +229,9 @@ auto KickOld::shouldHoldKick(double aim_angle) -> bool
     is_hold_expired_ = false;
   }
 
-  // 蹴る前の球の横速度は、キックの後も残る。機体が横へ滑っていれば、触れている球にも表れる
-  const double theta = robot()->pose.theta;
-  const double lateral_ratio = ball.vel.dot(getNormVec(theta + M_PI_2)) / straightKickSpeed();
-  const double direction = theta + std::asin(std::clamp(lateral_ratio, -1., 1.));
+  // 蹴る前の球の速度は、キックの後も残る。機体が横へ滑っていれば、触れている球にも表れる
+  const double direction =
+    getAngle(getNormVec(robot()->pose.theta) * straightKickSpeed() + ball.vel);
   if (std::abs(getAngleDiff(direction, aim_angle)) <= max_error) {
     finishHold("向きが合った");
     return false;

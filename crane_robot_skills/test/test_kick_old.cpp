@@ -7,6 +7,8 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <crane_robot_skills/attacker.hpp>
+#include <crane_robot_skills/goal_kick.hpp>
 #include <crane_robot_skills/kick_old.hpp>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
@@ -88,12 +90,31 @@ TEST_F(KickOldDirectionTest, HoldsKickUntilBallWouldFlyToTarget)
   EXPECT_FALSE(kicks(8.0));
   EXPECT_FALSE(kicks(-8.0));
   EXPECT_TRUE(kicks(2.0));
-  // 向きは合っていても、横へ動く球は流れて外れる（asin(0.8 / 6.0) = 7.7°）
+  // 向きは合っていても、横へ動く球は流れて外れる（atan(0.8 / 6.0) = 7.6°）
   EXPECT_FALSE(kicks(0.0, 0.8));
   EXPECT_FALSE(kicks(0.0, -0.8));
   // 流れる分だけ逆を向いていれば当たる
   EXPECT_TRUE(kicks(-7.7, 0.8));
   EXPECT_TRUE(kicks(7.7, -0.8));
+}
+
+// 前へ転がる球を追って蹴るとき、横速度を打ち消す向きになっていれば待たない
+TEST_F(KickOldDirectionTest, KicksRollingBallWhenAimIsCompensated)
+{
+  msg.ball_info.velocity.x = 2.0;
+  EXPECT_TRUE(kicks(-9.0, 0.66));
+  EXPECT_FALSE(kicks(0.0, 0.66));
+}
+
+// SimpleKickOff は待つ間に押した球も蹴ったとみなすので、有効にするのは Attacker のシュートだけ
+TEST_F(KickOldDirectionTest, IsEnabledOnlyForAttackerShots)
+{
+  constexpr auto NAME = "max_direction_error_deg";
+  skills::GoalKick goal_kick(0, wm);
+  EXPECT_EQ(goal_kick.kick_skill.getParameter<double>(NAME), 0.0);
+  skills::Attacker attacker(0, wm);
+  EXPECT_EQ(attacker.goal_kick_skill.kick_skill.getParameter<double>(NAME), 4.0);
+  EXPECT_EQ(attacker.kick_skill.getParameter<double>(NAME), 0.0);
 }
 
 TEST_F(KickOldDirectionTest, KicksRegardlessOfDirectionByDefault)

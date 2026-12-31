@@ -31,8 +31,6 @@ void GoalKick::initialize()
   kick_skill.setParameter("target_kick_speed", 6.0);
   kick_skill.setParameter("chip_kick", false);
   kick_skill.setParameter("with_dribble", false);
-  // 対戦の記録では、蹴る前に 4° 以上外れると分かるシュートは、ほとんど隙間に入らなかった
-  kick_skill.setParameter("max_direction_error_deg", 4.0);
 }
 
 Status GoalKick::update()

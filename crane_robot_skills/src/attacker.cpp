@@ -29,6 +29,9 @@ constexpr double KICK_BALL_STOPPED_VEL = 0.3;          // タイムアウト判�
 void Attacker::initialize()
 {
   setParameter("moving_ball_velocity", MOVING_BALL_VELOCITY);
+  // 対戦の記録では、蹴る前に 4° 以上外れると分かるシュートは、ほとんど隙間に入らなかった。
+  // SimpleKickOff は、待つ間に押した球も蹴ったとみなして止まるので、GoalKick 全体では有効にしない
+  goal_kick_skill.kick_skill.setParameter("max_direction_error_deg", 4.0);
 
   addStateFunction(static_cast<int>(AttackerState::ENTRY_POINT), [this]() -> Status {
     command->setTargetPosition(world_model()->ball().pos);
