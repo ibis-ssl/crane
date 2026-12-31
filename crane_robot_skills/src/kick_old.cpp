@@ -16,8 +16,10 @@ namespace
 // 球が、蹴る向きからこの角度以内の前方にあれば蹴ってよい
 constexpr double KICK_POSITION_ANGLE = deg2rad(20.0);
 constexpr double PIVOT_START_ANGLE = deg2rad(20.0);
-constexpr double PIVOT_END_ANGLE = deg2rad(8.0);
+constexpr double PIVOT_END_ANGLE = deg2rad(3.0);   // 終えるとすぐ蹴るので、狙いの精度になる
 constexpr double PIVOT_LOOKAHEAD = deg2rad(40.0);  // 旋回の目標を、どれだけ先に置くか
+// 球のまわりを回る速さの上限 [m/s]。速すぎると、加速が足りずに円の外へふくらむ
+constexpr double PIVOT_MAX_SPEED = 0.5;
 constexpr std::chrono::duration<double> PIVOT_TIMEOUT{1.5};
 }  // namespace
 
@@ -172,15 +174,24 @@ void KickOld::initialize()
       pivot_started_at_ = std::chrono::steady_clock::now();
     }
     // 蹴る向きをいきなり目標にすると、機体は球を横切ってまっすぐ動き、球を押し出す。
-    // 少し先の向きを目標にし続け、位置は今いる所から円に引いた接線の上に置いて、
-    // 球との距離を保ったまま回る
-    const double lead = std::clamp(getTurnAngle(), -PIVOT_LOOKAHEAD, PIVOT_LOOKAHEAD);
-    const double theta = robot()->pose.theta + lead;
+    // 位置の目標は、今いる所から円に引いた接線の上に置き、球との距離を保ったまま回る
+    const Point ball_pos = world_model()->ball().getPredictedPosition(0.1);
+    const Point robot_pos = robot()->pose.pos;
+    const double position_angle = getAngle(world_model()->ball().pos - robot_pos);
+    const double kick_angle = getAngle(getParameter<Point>("target") - world_model()->ball().pos);
+    const double lead =
+      std::clamp(getAngleDiff(kick_angle, position_angle), -PIVOT_LOOKAHEAD, PIVOT_LOOKAHEAD);
     const double distance = robot()->getDribblerDistance() / std::cos(lead);
+    // 向きは、機体が動いた分だけ変える。蹴る向きを目標にすると、位置より先に向きが変わり、
+    // 球が正面から横へ外れる。指令の遅れの分だけ、先の位置から見た球へ向ける
+    constexpr double THETA_DELAY = 0.05;  // [s]
+    const Vector2 relative_vel = robot()->vel.linear - world_model()->ball().vel;
+    const double theta =
+      getAngle(world_model()->ball().pos - (robot_pos + relative_vel * THETA_DELAY));
     command->setTargetTheta(theta)
       .setTargetPosition(keepOutOfGoalPost(
-        world_model()->ball().getPredictedPosition(0.1) - getNormVec(theta) * distance,
-        world_model()->ball().pos))
+        ball_pos - getNormVec(position_angle + lead) * distance, world_model()->ball().pos))
+      .setMaxVelocity("KickOld::PIVOT_TURN", PIVOT_MAX_SPEED + world_model()->ball().vel.norm())
       .disableCollisionAvoidance()
       .disableBallAvoidance()
       .kickStraight(0.0)
@@ -192,7 +203,7 @@ void KickOld::initialize()
   // 蹴れる位置と向きになったか、球が離れたか、時間がかかりすぎたら、これまでの蹴り方に任せる
   addTransition(s(S::PIVOT_TURN), s(S::AROUND_BALL_AND_KICK), [this]() {
     const bool is_aligned =
-      std::abs(getTurnAngle()) < PIVOT_END_ANGLE && getPositionAngleError() < KICK_POSITION_ANGLE;
+      std::abs(getTurnAngle()) < PIVOT_END_ANGLE && getPositionAngleError() < PIVOT_END_ANGLE * 2.0;
     const bool is_timeout =
       pivot_started_at_ && std::chrono::steady_clock::now() - *pivot_started_at_ > PIVOT_TIMEOUT;
     if (!is_aligned && !is_timeout && isBallInFront(0.20, 0.08)) {

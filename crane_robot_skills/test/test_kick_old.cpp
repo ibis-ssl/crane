@@ -75,33 +75,56 @@ TEST(KickOldTest, TurnsAroundBallInFront)
     constexpr double DT = 0.01;
     double min_distance = 1.0;
     double max_distance = 0.0;
+    double max_lateral = 0.0;
     bool is_kicking = false;
     bool has_pivoted = false;
-    // 指令へ、比例制御と速度の上限で近づく機体
+    // 向きは速く変わるが、位置は加速の限界のために遅れて動く機体。
+    // 対戦では、向きだけが先に変わって、球が正面から横へ外れていた
+    Vector2 velocity = Vector2::Zero();
     for (int i = 0; i < 150 && !is_kicking; ++i) {
+      msg.robot_info_ours.front().velocity.x = velocity.x();
+      msg.robot_info_ours.front().velocity.y = velocity.y();
       wm->update(msg);
       skill.run();
       has_pivoted |= skill.getCurrentState() == skills::KickOldState::PIVOT_TURN;
       const auto command = skill.getRobotCommand();
       const auto & target = command.position_target_mode.front();
       const Point position(pose.x, pose.y);
-      const Vector2 step =
-        clampNorm((Point(target.target_x, target.target_y) - position) * 10.0, 1.5) * DT;
       min_distance = std::min(min_distance, position.norm());
       max_distance = std::max(max_distance, position.norm());
+      max_lateral = std::max(max_lateral, std::abs(position.dot(getNormVec(pose.theta + M_PI_2))));
       is_kicking = command.kick_power > 0.0f;
-      pose.x += step.x();
-      pose.y += step.y();
+
+      constexpr double ACCELERATION = 4.0;
+      double max_speed = 5.0;
+      for (const auto & factor : command.local_planner_config.max_velocity_factors) {
+        max_speed = std::min(max_speed, static_cast<double>(factor.value));
+      }
+      const Vector2 to_target = Point(target.target_x, target.target_y) - position;
+      const Vector2 target_velocity =
+        to_target.norm() > 1e-6
+          ? Vector2(
+              to_target.normalized() *
+              std::min(
+                {to_target.norm() * 10.0, std::sqrt(2.0 * ACCELERATION * to_target.norm()),
+                 max_speed}))
+          : Vector2(Vector2::Zero());
+      velocity += clampNorm(target_velocity - velocity, ACCELERATION * DT);
+      pose.x += velocity.x() * DT;
+      pose.y += velocity.y() * DT;
       pose.theta = normalizeAngle(
         pose.theta +
-        std::clamp(getAngleDiff(command.target_theta, pose.theta) * 10.0, -6.0, 6.0) * DT);
+        std::clamp(getAngleDiff(command.target_theta, pose.theta) * 10.0, -10.0, 10.0) * DT);
     }
     EXPECT_TRUE(has_pivoted);
     EXPECT_TRUE(is_kicking);
     EXPECT_GT(min_distance, 0.08);
-    EXPECT_LT(max_distance, 0.12);
+    EXPECT_LT(max_distance, 0.13);
+    EXPECT_LT(max_lateral, 0.04);  // 球がドリブラーの幅に収まっている
+    EXPECT_NEAR(getAngleDiff(pose.theta, deg2rad(turn_deg)), 0.0, deg2rad(4.0));
   }
 }
+
 // 敵に押されるなどして回れなければ、旋回を繰り返さず、これまでの回り込みに戻る
 TEST(KickOldTest, DoesNotRestartPivotAfterTimeout)
 {

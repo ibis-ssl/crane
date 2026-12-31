@@ -30,6 +30,7 @@ void Attacker::initialize()
 {
   setParameter("moving_ball_velocity", MOVING_BALL_VELOCITY);
   kick_skill.setParameter("enable_pivot_turn", true);
+  goal_kick_skill.setParameter("enable_pivot_turn", true);
 
   addStateFunction(static_cast<int>(AttackerState::ENTRY_POINT), [this]() -> Status {
     command->setTargetPosition(world_model()->ball().pos);
