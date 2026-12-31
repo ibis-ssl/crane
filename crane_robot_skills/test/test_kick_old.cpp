@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <crane_geometry/geometry_operations.hpp>
 #include <crane_robot_skills/kick_old.hpp>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
@@ -41,6 +43,62 @@ TEST(KickOldTest, AdvanceIsSymmetricForHeadingError)
   EXPECT_NEAR(targetX(0.5), targetX(-0.5), 1e-6);
   EXPECT_LT(targetX(0.5), aligned - 0.1);
   EXPECT_LT(targetX(-0.5), aligned - 0.1);
+}
+// 球を前に付けたまま、球を押さずに向きを変えて蹴る
+TEST(KickOldTest, TurnsAroundBallInFront)
+{
+  auto node = std::make_shared<rclcpp::Node>("test_kick_old_pivot");
+  auto wm = std::make_shared<WorldModelWrapper>(*node, false);
+  crane_msgs::msg::WorldModel msg;
+  msg.field_info.x = 12;
+  msg.field_info.y = 9;
+  msg.ball_info.detected = true;
+  crane_msgs::msg::RobotInfo robot;
+  robot.id = 0;
+  robot.available_vision = true;
+  msg.robot_info_ours.push_back(robot);
+  auto & pose = msg.robot_info_ours.front().pose;
+
+  for (const double turn_deg : {-170.0, -90.0, -45.0, 45.0, 90.0, 170.0}) {
+    SCOPED_TRACE(turn_deg);
+    // 球は原点。機体は正面に球を付けている
+    pose.theta = 0.0;
+    pose.x = -0.1;
+    pose.y = 0.0;
+    wm->update(msg);
+    skills::KickOld skill(0, wm);
+    skill.setParameter("enable_pivot_turn", true);
+    skill.setParameter("target", Point(3.0 * getNormVec(deg2rad(turn_deg))));
+
+    constexpr double DT = 0.01;
+    double min_distance = 1.0;
+    double max_distance = 0.0;
+    bool is_kicking = false;
+    bool has_pivoted = false;
+    // 指令へ、比例制御と速度の上限で近づく機体
+    for (int i = 0; i < 150 && !is_kicking; ++i) {
+      wm->update(msg);
+      skill.run();
+      has_pivoted |= skill.getCurrentState() == skills::KickOldState::PIVOT_TURN;
+      const auto command = skill.getRobotCommand();
+      const auto & target = command.position_target_mode.front();
+      const Point position(pose.x, pose.y);
+      const Vector2 step =
+        clampNorm((Point(target.target_x, target.target_y) - position) * 10.0, 1.5) * DT;
+      min_distance = std::min(min_distance, position.norm());
+      max_distance = std::max(max_distance, position.norm());
+      is_kicking = command.kick_power > 0.0f;
+      pose.x += step.x();
+      pose.y += step.y();
+      pose.theta = normalizeAngle(
+        pose.theta +
+        std::clamp(getAngleDiff(command.target_theta, pose.theta) * 10.0, -6.0, 6.0) * DT);
+    }
+    EXPECT_TRUE(has_pivoted);
+    EXPECT_TRUE(is_kicking);
+    EXPECT_GT(min_distance, 0.08);
+    EXPECT_LT(max_distance, 0.12);
+  }
 }
 }  // namespace crane
 

@@ -7,9 +7,11 @@
 #ifndef CRANE_ROBOT_SKILLS__KICK_OLD_HPP_
 #define CRANE_ROBOT_SKILLS__KICK_OLD_HPP_
 
+#include <chrono>
 #include <crane_geometry/vector2d_adapter.hpp>
 #include <crane_robot_skills/skill_base.hpp>
 #include <memory>
+#include <optional>
 
 namespace crane::skills
 {
@@ -17,6 +19,7 @@ namespace crane::skills
 enum class KickOldState {
   ENTRY_POINT,
   AROUND_BALL_AND_KICK,
+  PIVOT_TURN,  // 球を前に付けたまま、球を中心に回って蹴る向きへ向く
 };
 
 class KickOld : public SkillBaseWithState
@@ -34,8 +37,21 @@ public:
     initialize();
   }
 
+  auto getCurrentState() const -> KickOldState
+  {
+    return static_cast<KickOldState>(SkillBaseWithState::getCurrentState());
+  }
+
 private:
   void initialize();
+
+  /// 球が機体の正面のすぐ前にあるか。max_forward と max_lateral は機体から見た球の位置の上限 [m]
+  auto isBallInFront(double max_forward, double max_lateral) const -> bool;
+
+  /// 今の向きから、target へ蹴る向きまでの角度 [rad]
+  auto getTurnAngle() -> double;
+
+  std::optional<std::chrono::steady_clock::time_point> pivot_started_at_;
 
   void kickWithChip();
 

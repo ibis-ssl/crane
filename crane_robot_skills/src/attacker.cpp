@@ -29,6 +29,7 @@ constexpr double KICK_BALL_STOPPED_VEL = 0.3;          // タイムアウト判�
 void Attacker::initialize()
 {
   setParameter("moving_ball_velocity", MOVING_BALL_VELOCITY);
+  kick_skill.setParameter("enable_pivot_turn", true);
 
   addStateFunction(static_cast<int>(AttackerState::ENTRY_POINT), [this]() -> Status {
     command->setTargetPosition(world_model()->ball().pos);

@@ -10,6 +10,14 @@
 
 namespace crane::skills
 {
+namespace
+{
+constexpr double PIVOT_START_ANGLE = deg2rad(20.0);
+constexpr double PIVOT_END_ANGLE = deg2rad(8.0);
+constexpr double PIVOT_LOOKAHEAD = deg2rad(40.0);  // 旋回の目標を、どれだけ先に置くか
+constexpr std::chrono::duration<double> PIVOT_TIMEOUT{1.5};
+}  // namespace
+
 std::string KickOld::getStateName(int s)
 {
   return std::string(magic_enum::enum_name(static_cast<KickOldState>(s)));
@@ -34,6 +42,8 @@ void KickOld::initialize()
   setParameter("go_around_ball", true);
   setParameter("moving_speed_threshold", 0.2);
   setParameter("kicked_speed_threshold", 1.5);
+  setParameter("enable_pivot_turn", false);
+  setParameter("pivot_dribble_power", 0.5);
 
   addStateFunction(s(S::ENTRY_POINT), [this]() {
     visualizer->text()
@@ -150,6 +160,46 @@ void KickOld::initialize()
     }
   });
 
+  // 受け止めた球が前にあれば、離れて回り込まずに、その場で向きを変える
+  addTransition(s(S::AROUND_BALL_AND_KICK), s(S::PIVOT_TURN), [this]() {
+    constexpr double MAX_BALL_SPEED = 1.0;  // これより速い球は、まだ止まっていない [m/s]
+    return getParameter<bool>("enable_pivot_turn") && isBallInFront(0.16, 0.04) &&
+           world_model()->ball().vel.norm() < MAX_BALL_SPEED &&
+           std::abs(getTurnAngle()) > PIVOT_START_ANGLE;
+  });
+
+  addStateFunction(s(S::PIVOT_TURN), [this]() {
+    if (!pivot_started_at_) {
+      pivot_started_at_ = std::chrono::steady_clock::now();
+    }
+    // 蹴る向きをいきなり目標にすると、機体は球を横切ってまっすぐ動き、球を押し出す。
+    // 少し先の向きを目標にし続け、位置は今いる所から円に引いた接線の上に置いて、
+    // 球との距離を保ったまま回る
+    const double lead = std::clamp(getTurnAngle(), -PIVOT_LOOKAHEAD, PIVOT_LOOKAHEAD);
+    const double theta = robot()->pose.theta + lead;
+    const double distance = robot()->getDribblerDistance() / std::cos(lead);
+    command->setTargetTheta(theta)
+      .setTargetPosition(
+        world_model()->ball().getPredictedPosition(0.1) - getNormVec(theta) * distance)
+      .disableCollisionAvoidance()
+      .disableBallAvoidance()
+      .kickStraight(0.0)
+      .withDribble(getParameter<double>("pivot_dribble_power"));
+    command->addPlanningFactor("KickOld", "PIVOT_TURN");
+    return Status::RUNNING;
+  });
+
+  // 向きがそろったか、球が離れたか、時間がかかりすぎたら、これまでの蹴り方に任せる
+  addTransition(s(S::PIVOT_TURN), s(S::AROUND_BALL_AND_KICK), [this]() {
+    const bool is_finished =
+      std::abs(getTurnAngle()) < PIVOT_END_ANGLE || !isBallInFront(0.20, 0.08) ||
+      (pivot_started_at_ && std::chrono::steady_clock::now() - *pivot_started_at_ > PIVOT_TIMEOUT);
+    if (is_finished) {
+      pivot_started_at_.reset();
+    }
+    return is_finished;
+  });
+
   addTransition(s(S::AROUND_BALL_AND_KICK), s(S::ENTRY_POINT), [this]() {
     return world_model()->ball().isMoving(getParameter<double>("kicked_speed_threshold")) &&
            world_model()->ball().isMovingAwayFrom(robot()->pose.pos, 30.);
@@ -172,6 +222,20 @@ auto KickOld::keepOutOfGoalPost(const Point & position, const Point & ball_pos) 
     return position;
   }
   return Point(std::clamp(position.x(), -limit_x, limit_x), position.y());
+}
+
+auto KickOld::isBallInFront(double max_forward, double max_lateral) const -> bool
+{
+  const Vector2 to_ball = world_model()->ball().pos - robot()->pose.pos;
+  const Vector2 front = getNormVec(robot()->pose.theta);
+  return to_ball.dot(front) > 0.0 && to_ball.dot(front) < max_forward &&
+         std::abs(to_ball.dot(getVerticalVec(front))) < max_lateral;
+}
+
+auto KickOld::getTurnAngle() -> double
+{
+  const double kick_angle = getAngle(getParameter<Point>("target") - world_model()->ball().pos);
+  return getAngleDiff(kick_angle, robot()->pose.theta);
 }
 
 auto KickOld::kickWithChip() -> void
