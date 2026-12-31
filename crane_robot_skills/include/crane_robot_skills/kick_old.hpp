@@ -51,7 +51,15 @@ private:
   /// 今の向きから、target へ蹴る向きまでの角度 [rad]
   auto getTurnAngle() -> double;
 
+  /// 球の位置から見た、蹴る向きと、機体から球への向きの差 [rad]
+  auto getPositionAngleError() -> double;
+
+  /// 受け止めた球が前にあり、離れて回り込まずに、その場で向きを変えるべきか
+  auto shouldStartPivot() -> bool;
+
   std::optional<std::chrono::steady_clock::time_point> pivot_started_at_;
+  /// 時間切れになった。球が一度離れるまで、旋回をやり直さない
+  bool is_pivot_blocked_ = false;
 
   void kickWithChip();
 

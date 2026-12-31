@@ -7,10 +7,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <crane_geometry/geometry_operations.hpp>
 #include <crane_robot_skills/kick_old.hpp>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
+#include <thread>
 
 namespace crane
 {
@@ -99,6 +101,42 @@ TEST(KickOldTest, TurnsAroundBallInFront)
     EXPECT_GT(min_distance, 0.08);
     EXPECT_LT(max_distance, 0.12);
   }
+}
+// 敵に押されるなどして回れなければ、旋回を繰り返さず、これまでの回り込みに戻る
+TEST(KickOldTest, DoesNotRestartPivotAfterTimeout)
+{
+  using State = skills::KickOldState;
+  auto node = std::make_shared<rclcpp::Node>("test_kick_old_timeout");
+  auto wm = std::make_shared<WorldModelWrapper>(*node, false);
+  crane_msgs::msg::WorldModel msg;
+  msg.field_info.x = 12;
+  msg.field_info.y = 9;
+  msg.ball_info.detected = true;
+  crane_msgs::msg::RobotInfo robot;
+  robot.id = 0;
+  robot.available_vision = true;
+  robot.pose.x = -0.1;
+  msg.robot_info_ours.push_back(robot);
+  wm->update(msg);
+  skills::KickOld skill(0, wm);
+  skill.setParameter("enable_pivot_turn", true);
+  skill.setParameter("target", Point(0.0, 3.0));
+  skill.run();
+  ASSERT_EQ(skill.getCurrentState(), State::PIVOT_TURN);
+  std::this_thread::sleep_for(std::chrono::milliseconds(1600));
+  for (int i = 0; i < 5; ++i) {
+    skill.run();
+    EXPECT_EQ(skill.getCurrentState(), State::AROUND_BALL_AND_KICK);
+  }
+
+  // 球が一度離れたら、また旋回できる
+  msg.robot_info_ours.front().pose.x = -0.3;
+  wm->update(msg);
+  skill.run();
+  msg.robot_info_ours.front().pose.x = -0.1;
+  wm->update(msg);
+  skill.run();
+  EXPECT_EQ(skill.getCurrentState(), State::PIVOT_TURN);
 }
 }  // namespace crane
 

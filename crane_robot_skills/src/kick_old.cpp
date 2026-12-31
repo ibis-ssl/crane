@@ -7,11 +7,14 @@
 #include <algorithm>
 #include <crane_robot_skills/kick_old.hpp>
 #include <magic_enum/magic_enum.hpp>
+#include <rclcpp/rclcpp.hpp>
 
 namespace crane::skills
 {
 namespace
 {
+// 球が、蹴る向きからこの角度以内の前方にあれば蹴ってよい
+constexpr double KICK_POSITION_ANGLE = deg2rad(20.0);
 constexpr double PIVOT_START_ANGLE = deg2rad(20.0);
 constexpr double PIVOT_END_ANGLE = deg2rad(8.0);
 constexpr double PIVOT_LOOKAHEAD = deg2rad(40.0);  // 旋回の目標を、どれだけ先に置くか
@@ -55,6 +58,8 @@ void KickOld::initialize()
     return Status::RUNNING;
   });
 
+  // 先に旋回を調べる。後にすると、最初の周期に旋回前の向きで蹴ることがある
+  addTransition(s(S::ENTRY_POINT), s(S::PIVOT_TURN), [this]() { return shouldStartPivot(); });
   addTransition(s(S::ENTRY_POINT), s(S::AROUND_BALL_AND_KICK), [this]() { return true; });
 
   addStateFunction(s(S::AROUND_BALL_AND_KICK), [this]() {
@@ -117,12 +122,11 @@ void KickOld::initialize()
           std::asin(std::clamp(lateral_ratio, -1., 1.)), -MAX_CORRECTION, MAX_CORRECTION);
       }
 
-      const double position_angle_error =
-        std::abs(getAngleDiff(getAngle(target - ball_pos), getAngle(ball_pos - robot()->pose.pos)));
+      const double position_angle_error = getPositionAngleError();
       // 回り込みの途中で遠くを狙うと、横へ動いたまま球に着く。向きと位置の両方がそろってから押し込む
       const double move_vec_gain =
         std::abs(getAngleDiff(kick_theta, robot()->pose.theta)) < 2.5 * degree<double>() &&
-            position_angle_error < 20. * degree<double>()
+            position_angle_error < KICK_POSITION_ANGLE
           ? 0.4
           : 0.25;
 
@@ -141,7 +145,7 @@ void KickOld::initialize()
         .disableCollisionAvoidance()
         .disableBallAvoidance();
 
-      if (position_angle_error < 20. * degree<double>()) {
+      if (position_angle_error < KICK_POSITION_ANGLE) {
         if (getParameter<bool>("chip_kick")) {
           kickWithChip();
         } else {
@@ -160,13 +164,8 @@ void KickOld::initialize()
     }
   });
 
-  // 受け止めた球が前にあれば、離れて回り込まずに、その場で向きを変える
-  addTransition(s(S::AROUND_BALL_AND_KICK), s(S::PIVOT_TURN), [this]() {
-    constexpr double MAX_BALL_SPEED = 1.0;  // これより速い球は、まだ止まっていない [m/s]
-    return getParameter<bool>("enable_pivot_turn") && isBallInFront(0.16, 0.04) &&
-           world_model()->ball().vel.norm() < MAX_BALL_SPEED &&
-           std::abs(getTurnAngle()) > PIVOT_START_ANGLE;
-  });
+  addTransition(
+    s(S::AROUND_BALL_AND_KICK), s(S::PIVOT_TURN), [this]() { return shouldStartPivot(); });
 
   addStateFunction(s(S::PIVOT_TURN), [this]() {
     if (!pivot_started_at_) {
@@ -179,8 +178,9 @@ void KickOld::initialize()
     const double theta = robot()->pose.theta + lead;
     const double distance = robot()->getDribblerDistance() / std::cos(lead);
     command->setTargetTheta(theta)
-      .setTargetPosition(
-        world_model()->ball().getPredictedPosition(0.1) - getNormVec(theta) * distance)
+      .setTargetPosition(keepOutOfGoalPost(
+        world_model()->ball().getPredictedPosition(0.1) - getNormVec(theta) * distance,
+        world_model()->ball().pos))
       .disableCollisionAvoidance()
       .disableBallAvoidance()
       .kickStraight(0.0)
@@ -189,15 +189,29 @@ void KickOld::initialize()
     return Status::RUNNING;
   });
 
-  // 向きがそろったか、球が離れたか、時間がかかりすぎたら、これまでの蹴り方に任せる
+  // 蹴れる位置と向きになったか、球が離れたか、時間がかかりすぎたら、これまでの蹴り方に任せる
   addTransition(s(S::PIVOT_TURN), s(S::AROUND_BALL_AND_KICK), [this]() {
-    const bool is_finished =
-      std::abs(getTurnAngle()) < PIVOT_END_ANGLE || !isBallInFront(0.20, 0.08) ||
-      (pivot_started_at_ && std::chrono::steady_clock::now() - *pivot_started_at_ > PIVOT_TIMEOUT);
-    if (is_finished) {
-      pivot_started_at_.reset();
+    const bool is_aligned =
+      std::abs(getTurnAngle()) < PIVOT_END_ANGLE && getPositionAngleError() < KICK_POSITION_ANGLE;
+    const bool is_timeout =
+      pivot_started_at_ && std::chrono::steady_clock::now() - *pivot_started_at_ > PIVOT_TIMEOUT;
+    if (!is_aligned && !is_timeout && isBallInFront(0.20, 0.08)) {
+      return false;
     }
-    return is_finished;
+    if (pivot_started_at_) {
+      const std::chrono::duration<double> elapsed =
+        std::chrono::steady_clock::now() - *pivot_started_at_;
+      RCLCPP_INFO(
+        rclcpp::get_logger("KickOld"), "旋回終了: robot=%d %s %.2f秒",
+        static_cast<int>(robot()->id),
+        is_aligned   ? "完了"
+        : is_timeout ? "時間切れ"
+                     : "球が離れた",
+        elapsed.count());
+    }
+    pivot_started_at_.reset();
+    is_pivot_blocked_ = is_timeout;
+    return true;
   });
 
   addTransition(s(S::AROUND_BALL_AND_KICK), s(S::ENTRY_POINT), [this]() {
@@ -230,6 +244,25 @@ auto KickOld::isBallInFront(double max_forward, double max_lateral) const -> boo
   const Vector2 front = getNormVec(robot()->pose.theta);
   return to_ball.dot(front) > 0.0 && to_ball.dot(front) < max_forward &&
          std::abs(to_ball.dot(getVerticalVec(front))) < max_lateral;
+}
+
+auto KickOld::shouldStartPivot() -> bool
+{
+  constexpr double MAX_BALL_SPEED = 1.0;  // これより速い球は、まだ止まっていない [m/s]
+  if (!isBallInFront(0.16, 0.04)) {
+    is_pivot_blocked_ = false;
+    return false;
+  }
+  return getParameter<bool>("enable_pivot_turn") && !is_pivot_blocked_ &&
+         world_model()->ball().vel.norm() < MAX_BALL_SPEED &&
+         std::abs(getTurnAngle()) > PIVOT_START_ANGLE;
+}
+
+auto KickOld::getPositionAngleError() -> double
+{
+  const Point ball_pos = world_model()->ball().pos;
+  return std::abs(getAngleDiff(
+    getAngle(getParameter<Point>("target") - ball_pos), getAngle(ball_pos - robot()->pose.pos)));
 }
 
 auto KickOld::getTurnAngle() -> double
