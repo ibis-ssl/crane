@@ -68,6 +68,9 @@ constexpr double NOT_RECOMMENDED_COST = 2.0;
 // フリーキックは相手が構えているので、通常プレーより広く開いたときだけ狙う
 constexpr double FREE_KICK_SHOOT_ANGLE = deg2rad(6.0);
 constexpr double FREE_KICK_MAX_CHIP_DISTANCE = 6.0;  // [m]
+// 始めてからこの時間を過ぎたら、新しいパスを選ばない。
+// 選び直しを繰り返して、制限時間の 5 秒を過ぎるのを防ぐ [s]
+constexpr double FREE_KICK_PASS_LIMIT = 2.5;
 
 /// condition が続いた時間 [s] を返す
 auto updateDuration(std::optional<rclcpp::Time> & since, bool condition, const rclcpp::Time & now)
@@ -384,7 +387,9 @@ void AttackSession::decideFreeKick()
     return;
   }
 
-  if (getPassBlockedReason().empty()) {
+  if (
+    (now() - free_kick_->started_at).seconds() < FREE_KICK_PASS_LIMIT &&
+    getPassBlockedReason().empty()) {
     if (const auto candidate = findPass()) {
       commit(*candidate);
       return;

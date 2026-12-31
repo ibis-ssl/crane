@@ -829,6 +829,17 @@ TEST_F(FreeKickTest, FallbackIsChippedForward)
   EXPECT_NEAR(command.local_planner_config.target_chip_distance, 2.4, 1e-3);
 }
 
+// 選び直して 5 秒を過ぎないよう、遅くなったらチップのまま蹴る
+TEST_F(FreeKickTest, DoesNotStartNewPassWhenLittleTimeIsLeft)
+{
+  msg.robot_info_ours[1].pose.x = -4.0;
+  msg.robot_info_ours[2].pose.x = -4.0;
+  stepFor(2.6);
+  msg.robot_info_ours[1].pose.x = 2.5;
+  stepFor(0.1);
+  EXPECT_EQ(session->getPhase(), Phase::DECIDE);
+}
+
 // コーナーやタッチライン際のボールでも、計算が壊れず、パスを選べる
 TEST_F(FreeKickTest, PlansFromFieldEdge)
 {
