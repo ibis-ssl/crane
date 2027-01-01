@@ -115,6 +115,29 @@ TEST(BallOrbitTest, StaysOnNearSideWhileApproachingFast)
   EXPECT_LT(plan.target.y(), 0.0);  // 上へ蹴るので、球の下へ回る
 }
 
+// 指定した向きへ動く球には、先回りして付いていかない。離れた球に追いつく速さは残す
+TEST(BallOrbitTest, DoesNotFollowBallTowardBlockedDirection)
+{
+  BallOrbitInput input{
+    .robot_position = Point(0.0, -0.11),
+    .robot_velocity = Vector2(0.0, 0.5),
+    .ball_velocity = Vector2(0.0, 0.5),
+    .kick_angle = M_PI_2};
+  const auto follow = planBallOrbit(input, BallOrbitConfig{});
+  input.no_follow_direction = Vector2(0.0, 1.0);
+  const auto hold = planBallOrbit(input, BallOrbitConfig{});
+  EXPECT_GT(follow.target.y(), -0.05);
+  EXPECT_NEAR(hold.target.y(), -0.11, 1e-6);
+  EXPECT_NEAR(hold.terminal_speed, 0.0, 1e-6);
+  EXPECT_GT(hold.max_speed, 0.5);
+
+  // 反対向き（内側）へ動く球には、これまでどおり付いていく
+  input.robot_velocity = input.ball_velocity = Vector2(0.0, -0.5);
+  const auto inward = planBallOrbit(input, BallOrbitConfig{});
+  EXPECT_LT(inward.target.y(), -0.15);
+  EXPECT_NEAR(inward.terminal_speed, 0.5, 1e-6);
+}
+
 // 球から離れていても、球を横切らずに、近づきながら回る
 TEST(BallOrbitTest, SpiralsInWithoutCrossingBall)
 {

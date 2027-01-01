@@ -32,6 +32,8 @@ struct BallOrbitInput
   Point ball_position = Point::Zero();
   Vector2 ball_velocity = Vector2::Zero();
   double kick_angle = 0.0;  // 蹴る向き [rad]
+  // この向きへ動く球には、先回りして付いていかない。ゼロなら、どの向きにも付いていく
+  Vector2 no_follow_direction = Vector2::Zero();
 };
 
 struct BallOrbitPlan
@@ -51,7 +53,11 @@ inline auto planBallOrbit(const BallOrbitInput & in, const BallOrbitConfig & con
   -> BallOrbitPlan
 {
   const Vector2 relative_velocity = in.robot_velocity - in.ball_velocity;
-  const Point ball = in.ball_position + in.ball_velocity * config.position_delay;
+  // 球に触れたまま、その速度に合わせて動くと、球を同じ向きへ押し続けることになる
+  const Vector2 follow_velocity =
+    in.ball_velocity -
+    in.no_follow_direction * std::max(0.0, in.ball_velocity.dot(in.no_follow_direction));
+  const Point ball = in.ball_position + follow_velocity * config.position_delay;
   // 先の位置から見た球の向き。近づく動きをそのまま先読みすると球を通り越し、目標が球の
   // 反対側へ移るので、球へ向かう成分は触れる距離までに抑える
   const Vector2 to_ball = in.ball_position - in.robot_position;
@@ -69,8 +75,9 @@ inline auto planBallOrbit(const BallOrbitInput & in, const BallOrbitConfig & con
   plan.target = ball - getNormVec(angle + lead) * (config.radius / std::cos(lead));
   // 球が正面から見て左へ回る（角度が増える）とき、機体は右へ動く
   const Vector2 orbit_velocity = getNormVec(angle - M_PI_2) * std::copysign(speed, remaining);
-  plan.terminal_speed = (orbit_velocity + in.ball_velocity).norm();
-  plan.max_speed = plan.terminal_speed + 0.05;
+  plan.terminal_speed = (orbit_velocity + follow_velocity).norm();
+  // 付いていかないときも、離れた球に追いつける速さは残す
+  plan.max_speed = std::max(plan.terminal_speed, (orbit_velocity + in.ball_velocity).norm()) + 0.05;
 
   const double current_angle = getAngle(to_ball);
   const double current_remaining = getAngleDiff(in.kick_angle, current_angle);

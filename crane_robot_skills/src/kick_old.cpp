@@ -140,7 +140,7 @@ void KickOld::initialize()
         .disableCollisionAvoidance()
         .disableBallAvoidance();
 
-      if (is_behind_ball) {
+      if (is_behind_ball && !is_orbit_blocked_) {
         if (getParameter<bool>("chip_kick")) {
           kickWithChip();
         } else {
@@ -179,7 +179,12 @@ auto KickOld::orbitBall(double kick_theta) -> bool
   // 球に触れたまま回るので、終えるとすぐ蹴る。ここでのずれが、そのまま狙いのずれになる
   constexpr double END_HEADING_ERROR = deg2rad(3.0);
   constexpr double END_POSITION_ERROR = deg2rad(8.0);
+  // 時間切れの後は、向きがこの範囲に入るまで蹴らない
+  constexpr double MAX_KICK_HEADING_ERROR = deg2rad(10.0);
   constexpr double MAX_RECEDING_SPEED = 1.5;  // [m/s]
+  // タッチラインからこの距離以内では、外へ向かう球に付いていかない。対戦では、球の内側で敵と
+  // 競ったまま、線の 1〜2 m 手前から球を押し出していた
+  constexpr double TOUCH_LINE_DISTANCE = 2.0;  // [m]
   constexpr std::chrono::duration<double> TIMEOUT{2.0};
 
   const auto & ball = world_model()->ball();
@@ -208,7 +213,7 @@ auto KickOld::orbitBall(double kick_theta) -> bool
   }
 
   if (!orbit_started_at_) {
-    is_orbit_blocked_ &= position_error > START_ANGLE;
+    is_orbit_blocked_ &= position_error > START_ANGLE || heading_error > MAX_KICK_HEADING_ERROR;
     if (is_orbit_blocked_ || position_error <= START_ANGLE) {
       return false;
     }
@@ -224,12 +229,17 @@ auto KickOld::orbitBall(double kick_theta) -> bool
     return false;
   }
 
+  const bool is_near_touch_line =
+    std::abs(ball.pos.y()) > world_model()->fieldSize().y() * 0.5 - TOUCH_LINE_DISTANCE;
+  const Vector2 no_follow_direction =
+    is_near_touch_line ? Vector2(0.0, std::copysign(1.0, ball.pos.y())) : Vector2(0.0, 0.0);
   const auto plan = planBallOrbit(
     {.robot_position = robot()->pose.pos,
      .robot_velocity = robot()->vel.linear,
      .ball_position = ball.pos,
      .ball_velocity = ball.vel,
-     .kick_angle = kick_theta},
+     .kick_angle = kick_theta,
+     .no_follow_direction = no_follow_direction},
     BallOrbitConfig{});
   command->setTargetTheta(plan.target_theta)
     .setTargetPosition(keepOutOfGoalPost(plan.target, ball.pos))

@@ -117,6 +117,16 @@ TEST(KickOldTest, OrbitsBallWithoutKickingUntilAligned)
   std::this_thread::sleep_for(std::chrono::milliseconds(2100));
   EXPECT_FLOAT_EQ(kickPower(90.0, 0.0), 0.0f);
   EXPECT_GT(skill.getRobotCommand().dribble_power, 0.0f);
+
+  // 時間切れになったら回り続けず、球の後ろへ着いても、向きがそろうまでは蹴らない
+  const auto start = std::chrono::steady_clock::now();
+  while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(2100)) {
+    kickPower(90.0, 0.0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  EXPECT_FLOAT_EQ(skill.getRobotCommand().dribble_power, 0.0f);
+  EXPECT_FLOAT_EQ(kickPower(10.0, 60.0), 0.0f);
+  EXPECT_GT(kickPower(10.0, 85.0), 0.0f);
 }
 }  // namespace crane
 

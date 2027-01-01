@@ -49,7 +49,7 @@ private:
 
   std::optional<std::chrono::steady_clock::time_point> orbit_started_at_;
   std::optional<std::chrono::steady_clock::time_point> orbit_updated_at_;
-  /// 回れずに時間切れになった。向きがそろうか球から離れるまで、やり直さない
+  /// 回れずに時間切れになった。位置と向きがそろうか球から離れるまで、回り直さず、蹴りもしない
   bool is_orbit_blocked_ = false;
 
   void kickWithChip();
