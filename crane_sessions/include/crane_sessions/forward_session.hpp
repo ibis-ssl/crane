@@ -55,25 +55,24 @@ protected:
     forward_skills.clear();
     // ロボット構成が変わった場合はヒステリシス状態もリセット
     last_targets_.clear();
-    last_scores_.clear();
   }
 
 private:
   /// @brief 攻撃エリアの候補点グリッドを生成する（PA内・フィールド外を除外済み）
   auto computeCandidatePoints() const -> std::vector<Point>;
 
+  /// @brief ボールから p へ直進で蹴ったとき、敵に取られにくい度合い（0.1〜1.0）
+  auto getPassOpenness(const Point & p) const -> double;
+
   /// @brief 候補点のスコアを計算する（乗算合成）
   auto scorePoint(
     const Point & p, const Point & robot_pos, const std::vector<Point> & forward_positions,
-    const RobotList & available_enemies) const -> double;
+    const RobotList & available_enemies, double pass_openness) const -> double;
 
   std::vector<std::shared_ptr<skills::Forward>> forward_skills;
 
   /// ロボットIDごとの前回選択目標点（ヒステリシス用）
   std::unordered_map<uint8_t, Point> last_targets_;
-
-  /// ロボットIDごとの前回目標点の生スコア（ヒステリシス判定の再計算を省く）
-  std::unordered_map<uint8_t, double> last_scores_;
 };
 }  // namespace crane
 #endif  // CRANE_SESSIONS__FORWARD_SESSION_HPP_
