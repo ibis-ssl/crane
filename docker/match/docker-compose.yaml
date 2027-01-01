@@ -61,6 +61,7 @@ services:
 
   # シミュレータではカードが出ても機体が減らない。台数の上限を超えると、試合が止まり、
   # フリーキックで再開できず、ゴールも取り消される。そこで、初期状態（state-store-initial.json.stream）の上限を大きくしてある
+  # 初期状態に次のコマンドを書くと、両チームが起動する前に GC が自動でキックオフする。最初のキックオフは match-controller が指示する
   ssl-game-controller:
     # latest だと、対戦の途中で中身が変わり、試合どうしを比べられなくなる
     image: robocupssl/ssl-game-controller:3.23.1

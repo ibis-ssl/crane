@@ -7,6 +7,7 @@ ssl-game-controllerのProtocol Buffersメッセージを使用して試合を制
 
 import asyncio
 import json
+import math
 import os
 import socket
 import struct
@@ -29,6 +30,8 @@ try:
     from state import ssl_gc_common_pb2 as common_pb2
     from state import ssl_gc_game_event_pb2 as game_event_pb2
     from state import ssl_gc_referee_message_pb2 as referee_pb2
+    from state import ssl_gc_state_pb2 as state_pb2
+    from vision import ssl_vision_robots_pb2
 except ImportError as e:
     print(f"protobufモジュールのインポートエラー: {e}", file=sys.stderr)
     print("protoファイルをコンパイルしてください", file=sys.stderr)
@@ -85,6 +88,11 @@ MANUAL_PLACEMENT_COMMANDS = (
 )
 # PREPARE_KICKOFF/PENALTY後にNORMAL_STARTを送信するまでの秒数
 PREPARE_RECOVERY_TIMEOUT = 5
+
+# キックオフの前に、両チームが配置につくのを待つ上限 [秒]
+TEAMS_READY_TIMEOUT = 90
+# 自陣ゴールの中央からこの距離 [m] に機体がいれば、そのチームは配置についたとみなす
+KEEPER_DISTANCE = 1.5
 
 # フィールド設定（ssl-game-controller-match.yaml に合わせる）
 FIELD_HALF_LENGTH = 6.0  # field-length: 12 の半分 [m]
@@ -289,6 +297,50 @@ class MatchController:
         print("✗ Visionデータ受信タイムアウト", file=sys.stderr)
         return False
 
+    def wait_for_teams_ready(self, timeout: int = TEAMS_READY_TIMEOUT) -> bool:
+        """両チームの機体が自陣ゴール前に着くまで待つ
+
+        チームのプログラムは、審判や Vision より遅れて動き出す。待たずに始めると、
+        先に動いたほうが無人のゴールへ蹴り込む。
+        """
+        print(f"両チームが配置につくのを待機中（最大{timeout}秒）...")
+        sock = self._create_multicast_socket(
+            self.vision_address, self.vision_port, timeout=2.0
+        )
+        if not sock:
+            return False
+        # 自陣ゴールの x 座標。黄が正の側（state-store-initial.json.stream の onPositiveHalf）
+        own_goal_x = {"YELLOW": FIELD_HALF_LENGTH, "BLUE": -FIELD_HALF_LENGTH}
+        ready: set[str] = set()
+        start = time.time()
+        try:
+            while time.time() - start < timeout:
+                try:
+                    data, _ = sock.recvfrom(65536)
+                except TimeoutError:
+                    continue
+                packet = ssl_vision_robots_pb2.WrapperPacket()
+                packet.ParseFromString(data)
+                robots = {
+                    "YELLOW": packet.detection.robots_yellow,
+                    "BLUE": packet.detection.robots_blue,
+                }
+                for team in own_goal_x.keys() - ready:
+                    if any(
+                        math.hypot(r.x / 1000 - own_goal_x[team], r.y / 1000)
+                        < KEEPER_DISTANCE
+                        for r in robots[team]
+                    ):
+                        ready.add(team)
+                        print(f"✓ {team} が配置についた ({time.time() - start:.1f}秒)")
+                if len(ready) == len(own_goal_x):
+                    return True
+        finally:
+            sock.close()
+        missing = ", ".join(sorted(own_goal_x.keys() - ready))
+        print(f"✗ 配置につかないチームがある: {missing}", file=sys.stderr)
+        return False
+
     async def send_input(
         self, input_msg: ssl_gc_api_pb2.Input, description: str = ""
     ) -> bool:
@@ -415,68 +467,14 @@ class MatchController:
             self.place_ball_at_designated_position(referee_msg)
         return False
 
-    def get_current_command(self) -> str | None:
-        """現在のコマンドをレフェリーメッセージから取得"""
-        try:
-            sock = self._create_multicast_socket(
-                self.referee_address, self.referee_port, timeout=3.0
-            )
-            if not sock:
-                return None
-            try:
-                data, _ = sock.recvfrom(65536)
-                referee_msg = referee_pb2.Referee()
-                referee_msg.ParseFromString(data)
-                return referee_pb2.Referee.Command.Name(referee_msg.command)
-            finally:
-                sock.close()
-        except Exception as e:  # noqa: BLE001
-            print(f"  コマンド確認失敗: {e}")
-            return None
-
     def start_match_sequence(self) -> bool:
-        """ContinueActionを使って試合開始シーケンスを実行"""
-        print("試合開始シーケンスを実行中...")
-
-        current_command = self.get_current_command()
-        print(f"  現在のコマンド: {current_command}")
-
-        # HALT/STOP以外の状態はすべてスキップ
-        # GCは continue-from-halt: true により自動遷移するため、
-        # PREPARE_KICKOFF等にある場合もNEXT_COMMANDを送らない
-        # （NORMAL_START状態でNEXT_COMMANDを送るとGCがnilポインタpanicする）
-        if current_command not in ("HALT", "STOP", None):
-            print(
-                f"  試合はすでに開始済みまたは開始中 ({current_command})、シーケンスをスキップ"
-            )
-            print("✓ 試合開始シーケンス完了")
-            return True
-
-        # NEXT_COMMAND でキックオフ準備を開始
-        print("  NEXT_COMMAND を送信...")
-        asyncio.run(self.send_continue_action(engine_pb2.ContinueAction.NEXT_COMMAND))
-        time.sleep(3)
-
-        current_command = self.get_current_command()
-        print(f"  コマンド確認: {current_command}")
-
-        if current_command in ("STOP", "HALT", None):
-            # STOPのままなら FORCE_START で強制開始
-            print("  FORCE_START を送信...")
-            asyncio.run(
-                self.send_continue_action(engine_pb2.ContinueAction.FORCE_START)
-            )
-            time.sleep(2)
-        else:
-            # PREPARED → NORMAL_START でキックオフ
-            print("  NORMAL_START を送信...")
-            asyncio.run(
-                self.send_continue_action(engine_pb2.ContinueAction.NORMAL_START)
-            )
-            time.sleep(2)
-
-        print("✓ 試合開始シーケンス完了")
-        return True
+        """最初のキックオフを指示する。その後の NORMAL_START は GC が自動で出す"""
+        print("キックオフを指示...")
+        input_msg = ssl_gc_api_pb2.Input()
+        command = input_msg.change.new_command_change.command
+        command.type = state_pb2.Command.KICKOFF
+        command.for_team = common_pb2.YELLOW
+        return asyncio.run(self.send_input(input_msg, "KICKOFF (YELLOW)"))
 
     def monitor_match(self, max_duration: int = 180) -> bool:
         """試合を監視（Protocol Buffers使用、STOP自動回復付き）"""
@@ -800,6 +798,10 @@ class MatchController:
         # Visionデータ受信確認（シミュレータ起動確認）
         if not self.wait_for_vision():
             print("⚠ Visionデータ未受信（シミュレータが遅れている可能性あり、続行）")
+
+        # 片方が動いていない試合は、結果が比べられないので始めない
+        if not self.wait_for_teams_ready():
+            return 1
 
         # 試合開始シーケンス
         if not self.start_match_sequence():
