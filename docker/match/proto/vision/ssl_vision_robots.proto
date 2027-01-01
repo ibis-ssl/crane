@@ -1,0 +1,19 @@
+// SSL Vision の SSL_WrapperPacket のうち、機体の位置だけを読むための部分。
+// 番号と型は本家（consai_ros2/robocup_ssl_msgs/proto/ssl_vision_detection.proto）と同じで、書かない項目は読み飛ばされる。
+syntax = "proto2";
+
+package match_vision;
+
+message Robot {
+    required float x = 3; // [mm]
+    required float y = 4; // [mm]
+}
+
+message DetectionFrame {
+    repeated Robot robots_yellow = 6;
+    repeated Robot robots_blue = 7;
+}
+
+message WrapperPacket {
+    optional DetectionFrame detection = 1;
+}
