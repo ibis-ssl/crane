@@ -50,9 +50,6 @@ if(BUILD_TESTING)
   ament_auto_add_gtest(test_robot_command_lookahead
     test/test_robot_command_lookahead.cpp
   )
-  ament_auto_add_gtest(test_pass_rating
-    test/test_pass_rating.cpp
-  )
   ament_auto_add_gtest(test_pass_planner
     test/test_pass_planner.cpp
   )
@@ -64,9 +61,6 @@ if(BUILD_TESTING)
   )
   ament_auto_add_gtest(test_penalty_area_margin
     test/test_penalty_area_margin.cpp
-  )
-  ament_auto_add_gtest(test_slack_utils
-    test/test_slack_utils.cpp
   )
 endif()
 

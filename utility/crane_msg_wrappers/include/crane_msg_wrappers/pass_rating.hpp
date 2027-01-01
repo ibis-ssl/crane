@@ -10,30 +10,14 @@
 #include <crane_geometry/boost_geometry.hpp>
 #include <crane_physics/pass_interception.hpp>
 #include <crane_physics/pass_rating_math.hpp>
-#include <crane_physics/slack_time_config.hpp>
-#include <optional>
 
 namespace crane
 {
 // 前方宣言（実装は world_model_wrapper.hpp）
 struct WorldModelWrapper;
 
-/// ratePassCandidate の設定
-struct PassRatingConfig
-{
-  double slack_scale = 1.0;  ///< intercept_score 正規化スケール [s]
-  /// 敵インターセプト評価の物理パラメータ
-  SlackTimeConfig enemy_slack{
-    .robot_max_acceleration = motion_profiles::ENEMY_INTERCEPT.max_acceleration,
-    .robot_max_velocity = motion_profiles::ENEMY_INTERCEPT.max_velocity,
-  };
-  /// 指定時はこの初速・減速で全敵の経路上迎撃を評価する（直進パス用。planPass はこれを使う）。
-  /// 未指定なら初速を距離から決め、パス起点に近い敵はチップで越えられるとみなして除く。
-  std::optional<StraightPassFlight> straight_flight = std::nullopt;
-};
-
 /**
- * @brief パス候補（起点→受領点）を評価しスコアと内訳を返す
+ * @brief 直進で転がすパス（起点→受領点、初速と減速は flight）を評価しスコアと内訳を返す
  *
  * world_model から角度幅・敵slack・遮蔽等の
  * スカラを集め、crane_physics の combinePassScore で合成する。receiver 走行時間や
@@ -41,7 +25,7 @@ struct PassRatingConfig
  */
 auto ratePassCandidate(
   WorldModelWrapper * world_model, const Point & pass_origin, const Point & target,
-  const PassRatingConfig & config = {}) -> PassRating;
+  const StraightPassFlight & flight) -> PassRating;
 }  // namespace crane
 
 #endif  // CRANE_MSG_WRAPPERS__PASS_RATING_HPP_

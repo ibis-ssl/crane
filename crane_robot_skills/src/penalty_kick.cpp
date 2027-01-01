@@ -18,8 +18,6 @@ std::string PenaltyKick::getStateName(int s)
 
 void PenaltyKick::initialize()
 {
-  // SimpleAIでテストするためのパラメータ
-  setParameter("start_from_kick", false);
   setParameter("prepare_margin", 0.6);
   addStateFunction(static_cast<int>(PenaltyKickState::PREPARE), [this]() -> Status {
     Point target = world_model()->ball().pos;
@@ -34,12 +32,8 @@ void PenaltyKick::initialize()
   addTransition(
     static_cast<int>(PenaltyKickState::PREPARE), static_cast<int>(PenaltyKickState::KICK),
     [this]() {
-      if (getParameter<bool>("start_from_kick")) {
-        return true;
-      } else {
-        return world_model()->getMsg().play_situation.command.value ==
-               crane_msgs::msg::PlaySituation::OUR_PENALTY_START;
-      }
+      return world_model()->getMsg().play_situation.command.value ==
+             crane_msgs::msg::PlaySituation::OUR_PENALTY_START;
     });
   addStateFunction(static_cast<int>(PenaltyKickState::KICK), [this]() -> Status {
     double minimum_angle_accuracy = deg2rad(2.0);

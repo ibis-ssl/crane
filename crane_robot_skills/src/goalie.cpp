@@ -67,23 +67,6 @@ Status Goalie::update()
 void Goalie::emitBallFromPenaltyArea()
 {
   Point ball = world_model()->ball().pos;
-  // パスできるロボットのリストアップ
-  auto passable_robot_list =
-    world_model()->ours().robotsWhere().available().excludeId(command->getMsg().robot_id).get();
-  std::erase_if(passable_robot_list, [&](const RobotInfo::SharedPtr & r) {
-    if (
-      std::abs(r->pose.pos.x() - world_model()->getOurGoalCenter().x()) <
-      world_model()->getDefenseHeight()) {
-      // ゴールラインに近いロボットは除外
-      return true;
-    } else if (r->getDistance(world_model()->ball().pos) < 0.5) {
-      // ボールに近いロボットは除外
-      return true;
-    } else {
-      return false;
-    }
-  });
-
   Point pass_target = world_model()->getTheirGoalCenter();
 
   visualizer->drawLine(ball, pass_target, "blue", 10);

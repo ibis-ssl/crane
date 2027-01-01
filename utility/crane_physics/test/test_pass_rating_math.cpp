@@ -24,7 +24,6 @@ auto neutralTerms() -> PassScoreTerms
   t.own_goal_angle_width = 0.0;           // penalty=0
   t.normed_distance_to_their_goal = 0.0;  // their_goal_factor=1.0
   t.worst_enemy_slack = 1.0;              // intercept=clamp(1.0)=1.0
-  t.slack_scale = 1.0;
   t.shadow_score = 1.0;
   t.in_penalty_area = false;
   return t;
@@ -81,8 +80,7 @@ TEST(PassRatingMathTest, InterceptScore_Clamp)
   t.worst_enemy_slack = 2.0;  // 十分安全 → clamp(2.0)=1.0
   EXPECT_DOUBLE_EQ(combinePassScore(t).intercept_score, 1.0);
 
-  t.worst_enemy_slack = 0.3;
-  t.slack_scale = 0.6;  // 0.3/0.6=0.5
+  t.worst_enemy_slack = 0.5;
   EXPECT_DOUBLE_EQ(combinePassScore(t).intercept_score, 0.5);
 }
 
@@ -106,7 +104,6 @@ TEST(PassRatingMathTest, FullCombine_OrderPinned)
   t.own_goal_angle_width = 0.0;           // penalty=0
   t.normed_distance_to_their_goal = 0.2;  // their_goal_factor=1-0.1=0.9
   t.worst_enemy_slack = 0.5;              // intercept=0.5
-  t.slack_scale = 1.0;
   t.shadow_score = 0.8;
   t.in_penalty_area = false;
 

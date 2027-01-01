@@ -50,11 +50,6 @@ public:
 
   void initialize();
 
-  AttackerState getCurrentState() const
-  {
-    return static_cast<AttackerState>(SkillBaseWithState::getCurrentState());
-  }
-
   void printTextOnRobot(std::string s)
   {
     visualizer->drawCenteredLabel(robot()->pose.pos + Vector2(0., 0.5), s, "white", 50);
@@ -73,10 +68,6 @@ protected:
   void onPostUpdate() override;
 
 private:
-  // KICK状態の進捗タイムアウト用
-  std::chrono::steady_clock::time_point kick_state_entry_time{};
-  bool in_kick_state = false;
-
   std::optional<AttackActionType> last_logged_action;
 };
 }  // namespace crane::skills

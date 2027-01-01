@@ -29,10 +29,6 @@ void KickOld::initialize()
   setParameter("chip_kick", false);
   setParameter("with_dribble", false);
   setParameter("dribble_power", 0.3f);
-  setParameter("angle_threshold_deg", 15.0f);
-  setParameter("around_interval", 0.15f);
-  setParameter("go_around_ball", true);
-  setParameter("moving_speed_threshold", 0.2);
   setParameter("kicked_speed_threshold", 1.5);
 
   addStateFunction(s(S::ENTRY_POINT), [this]() {
