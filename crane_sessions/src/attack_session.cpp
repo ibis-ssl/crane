@@ -170,7 +170,12 @@ auto AttackSession::calculatePositionCommand(const std::vector<RobotIdentifier> 
   std::vector<crane_msgs::msg::RobotCommand> commands;
   for (const auto & robot : robots) {
     if (phase_ != Phase::KICKED && robot.id == owner_id_) {
-      commands.push_back(isTakingFreeKick() ? runFreeKicker() : runAttacker());
+      const auto & command =
+        commands.emplace_back(isTakingFreeKick() ? runFreeKicker() : runAttacker());
+      // 初速で指令するキックは kick_power に入らず、kick_power_override が立つ
+      if (phase_ == Phase::COMMITTED && command.local_planner_config.kick_power_override) {
+        last_kick_command_at_ = now();
+      }
     } else if (phase_ != Phase::DECIDE && robot.id == plan_.receiver_id) {
       commands.push_back(runReceiver());
     } else {
@@ -274,24 +279,20 @@ void AttackSession::updateFreeKick()
     return;
   }
   if (isTakingFreeKick()) {
+    const int kicker_id = free_kick_->kicker_id;
+    bool is_done = !canPlay() || !isAvailable(kicker_id);
     if (hasStartedFreeKick()) {
-      if (free_kick_->skill->getCurrentState() == skills::FreeKickerState::FINISH) {
-        endFreeKick(free_kick_->skill->kickActuallyLaunched());
-      } else if (
-        !canPlay() || !isAvailable(free_kick_->kicker_id) || !isAssigned(free_kick_->kicker_id)) {
-        endFreeKick(false);
-      }
-    } else if (!canPlay() || !isAvailable(free_kick_->kicker_id)) {
-      endFreeKick(false);
-    } else if (!isFreeKickCommand()) {
+      is_done |= !isAssigned(kicker_id) ||
+                 free_kick_->skill->getCurrentState() == skills::FreeKickerState::FINISH;
+    } else if (!is_done && !isFreeKickCommand()) {
       // 蹴り始める前に INPLAY になった。取り合いになるか時間がかかるなら、通常プレーに任せる
       const bool is_ball_lost =
         updateDuration(ball_lost_since_, !getBallLostReason().empty(), now()) >= BALL_LOST_DURATION;
-      if (
-        is_ball_lost || !isAssigned(free_kick_->kicker_id) ||
-        (now() - free_kick_->started_at).seconds() >= FREE_KICK_TIMEOUT) {
-        endFreeKick(false);
-      }
+      is_done = is_ball_lost || !isAssigned(kicker_id) ||
+                (now() - free_kick_->started_at).seconds() >= FREE_KICK_TIMEOUT;
+    }
+    if (is_done) {
+      endFreeKick();
     }
   }
 
@@ -323,10 +324,10 @@ void AttackSession::startFreeKick()
   ball_lost_since_.reset();
 }
 
-void AttackSession::endFreeKick(bool launched)
+void AttackSession::endFreeKick()
 {
   const bool may_have_touched = hasStartedFreeKick();
-  free_kick_->launched = launched;
+  free_kick_->launched = phase_ == Phase::KICKED || free_kick_->skill->kickActuallyLaunched();
   free_kick_->skill.reset();
   action_ = {};
   if (!may_have_touched) {
@@ -515,7 +516,7 @@ void AttackSession::commit(const PassCandidate & candidate)
   infeasible_since_.reset();
   deflected_since_.reset();
 
-  const auto & [failure, feasible, flight, rating] = candidate.evaluation;
+  const auto & [failure, flight, rating] = candidate.evaluation;
   // セッションが作り直されても番号が重ならないようにする
   static uint32_t last_plan_id = 0;
   plan_ = Plan();
@@ -614,7 +615,7 @@ void AttackSession::updateCommitted()
     // 出し手の役目は終わり。受け手が次の担当になる
     owner_id_ = plan_.receiver_id;
     if (isTakingFreeKick()) {
-      endFreeKick(true);
+      endFreeKick();
     }
     return;
   }
@@ -651,12 +652,12 @@ void AttackSession::updateCommitted()
                    evaluation.isAcceptable(planner_config_.min_score * KEEP_SCORE_RATIO);
   if (const auto reason = getAbortReason(); !reason.empty()) {
     if (reason == "INFEASIBLE") {
-      const auto & [failure, feasible, flight, rating] = evaluation;
+      const auto & [failure, flight, rating] = evaluation;
       RCLCPP_INFO(
         rclcpp::get_logger("AttackSession"),
         "パス不成立: id=%u %s %s 受け手の余裕%.2f秒 確定から%.2f秒", plan_.plan_id,
         getRejectionReason(evaluation, planner_config_.min_score * KEEP_SCORE_RATIO).c_str(),
-        feasible
+        failure == PassFailure::NONE
           ? std::format("敵の余裕{:.2f} 遮蔽{:.2f}", rating.intercept_score, rating.shadow_score)
               .c_str()
           : "未採点",
@@ -736,6 +737,11 @@ void AttackSession::onDeactivated(const crane_msgs::msg::PlaySituation & play_si
   }
 }
 
+auto AttackSession::canKick() const -> bool
+{
+  return phase_ != Phase::COMMITTED || (can_kick_pass_ && isAssigned(plan_.receiver_id));
+}
+
 auto AttackSession::runAttacker() -> crane_msgs::msg::RobotCommand
 {
   if (!attacker_ || attacker_->getID() != owner_id_) {
@@ -744,14 +750,9 @@ auto AttackSession::runAttacker() -> crane_msgs::msg::RobotCommand
   attacker_->action = action_;
   attacker_->run();
   auto command = attacker_->getRobotCommand();
-  if (phase_ == Phase::COMMITTED && (!can_kick_pass_ || !isAssigned(plan_.receiver_id))) {
-    // パスが成立しない間と、受け手が割り当たるまでは蹴らない
+  if (!canKick()) {
     command.kick_power = 0.0f;
     command.local_planner_config.kick_power_override = false;
-  }
-  // 初速で指令するキックは kick_power に入らず、kick_power_override が立つ
-  if (phase_ == Phase::COMMITTED && command.local_planner_config.kick_power_override) {
-    last_kick_command_at_ = now();
   }
   return command;
 }
@@ -762,13 +763,9 @@ auto AttackSession::runFreeKicker() -> crane_msgs::msg::RobotCommand
   if (phase_ == Phase::COMMITTED) {
     skill.action = {.target = action_.pass_target, .speed = action_.pass_speed};
   }
-  skill.can_kick = phase_ != Phase::COMMITTED || (can_kick_pass_ && isAssigned(plan_.receiver_id));
+  skill.can_kick = canKick();
   skill.run();
-  const auto command = skill.getRobotCommand();
-  if (phase_ == Phase::COMMITTED && command.local_planner_config.kick_power_override) {
-    last_kick_command_at_ = now();
-  }
-  return command;
+  return skill.getRobotCommand();
 }
 
 auto AttackSession::runReceiver() -> crane_msgs::msg::RobotCommand

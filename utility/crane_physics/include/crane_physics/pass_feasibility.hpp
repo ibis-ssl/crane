@@ -42,8 +42,11 @@ struct ReceiveFeasibilityParams
   /// 実測では 1.5 のとき、受け手が捕り損ねたパスが 5.93m 転がって場外に出た。
   double desired_arrival_speed = 1.0;
   double ball_deceleration = pass_kick::kDefaultDeceleration;  ///< ボール減速度 [m/s^2]
-  double min_initial_speed = 1.0;                              ///< キック初速下限 [m/s]
-  double max_initial_speed = 6.5;                              ///< キック初速上限 [m/s]
+  /// キック初速の下限 [m/s]。下げない。1.5 に下げると、到達速度は設計どおりになるが、遅いパスに
+  /// 出し手自身が追いついて触り直し、成功が 15 試行中 7 回から 4 回に落ちた。
+  double min_initial_speed = 2.0;
+  /// キック初速の上限 [m/s]。上げると飛行時間が縮み、受け手の届く範囲が狭くなって候補がなくなる。
+  double max_initial_speed = 5.5;
   double margin = 0.3;  ///< 受け手が先着するための安全余裕 [s]
 };
 

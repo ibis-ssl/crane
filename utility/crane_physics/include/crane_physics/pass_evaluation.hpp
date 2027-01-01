@@ -56,24 +56,13 @@ inline auto evaluatePassShadow(
       continue;
     }
 
-    const double projection = (result.closest_point - ball_pos).norm();
-    if (projection < 0.0 || projection > pass_distance) {
-      continue;
-    }
-
-    const double dist_to_ball = (enemy->pose.pos - ball_pos).norm();
-    if (dist_to_ball < 1e-6) {
-      penalty_factor *= 0.0;  // ボール直上の敵は完全遮蔽
-      continue;
-    }
-
     // パスライン上にロボット半径以内の敵は完全遮蔽
     if (result.distance <= robot_radius) {
       penalty_factor *= 0.0;
       continue;
     }
 
-    const double shadow_angle = std::atan2(robot_radius, dist_to_ball);
+    const double shadow_angle = std::atan2(robot_radius, (enemy->pose.pos - ball_pos).norm());
 
     const Vector2 enemy_dir = (enemy->pose.pos - ball_pos).normalized();
     const double angle_to_target = std::acos(std::clamp(pass_dir.dot(enemy_dir), -1.0, 1.0));

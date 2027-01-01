@@ -48,7 +48,6 @@ auto ratePassCandidate(
   terms.normed_distance_to_their_goal = normed_distance_to_their_goal;
   terms.worst_enemy_slack = worst_slack;
   terms.shadow_score = shadow_score;
-  terms.in_penalty_area = wm->point_checker.isPenaltyArea(target);
 
   return combinePassScore(terms);
 }

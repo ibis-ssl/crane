@@ -25,7 +25,6 @@ auto neutralTerms() -> PassScoreTerms
   t.normed_distance_to_their_goal = 0.0;  // their_goal_factor=1.0
   t.worst_enemy_slack = 1.0;              // intercept=clamp(1.0)=1.0
   t.shadow_score = 1.0;
-  t.in_penalty_area = false;
   return t;
 }
 }  // namespace
@@ -84,16 +83,6 @@ TEST(PassRatingMathTest, InterceptScore_Clamp)
   EXPECT_DOUBLE_EQ(combinePassScore(t).intercept_score, 0.5);
 }
 
-// ── ペナルティエリアは他項に関わらず 0 ───────────────────────────
-
-TEST(PassRatingMathTest, PenaltyArea_ForcesZero)
-{
-  auto t = neutralTerms();
-  t.their_goal_angle_width = M_PI / 12.;  // 本来スコアを押し上げる項
-  t.in_penalty_area = true;
-  EXPECT_DOUBLE_EQ(combinePassScore(t).score, 0.0);
-}
-
 // ── 全項合成：演算順（+= と *= の混在）を固定する ──────────────────
 
 TEST(PassRatingMathTest, FullCombine_OrderPinned)
@@ -105,7 +94,6 @@ TEST(PassRatingMathTest, FullCombine_OrderPinned)
   t.normed_distance_to_their_goal = 0.2;  // their_goal_factor=1-0.1=0.9
   t.worst_enemy_slack = 0.5;              // intercept=0.5
   t.shadow_score = 0.8;
-  t.in_penalty_area = false;
 
   // score = ((1.0*1.0 + 0.5 - 0.0) * 0.9) * 0.5 * 0.8 = 1.35*0.5*0.8 = 0.54
   const auto r = combinePassScore(t);
