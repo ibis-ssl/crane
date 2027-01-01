@@ -117,12 +117,11 @@ void KickOld::initialize()
         return Status::RUNNING;
       }
 
-      const double position_angle_error =
-        std::abs(getAngleDiff(getAngle(target - ball_pos), getAngle(ball_pos - robot()->pose.pos)));
+      const bool is_behind_ball = isBehindBall();
       // 回り込みの途中で遠くを狙うと、横へ動いたまま球に着く。向きと位置の両方がそろってから押し込む
       const double move_vec_gain =
         std::abs(getAngleDiff(kick_theta, robot()->pose.theta)) < 2.5 * degree<double>() &&
-            position_angle_error < 20. * degree<double>()
+            is_behind_ball
           ? 0.4
           : 0.25;
 
@@ -141,7 +140,7 @@ void KickOld::initialize()
         .disableCollisionAvoidance()
         .disableBallAvoidance();
 
-      if (position_angle_error < 20. * degree<double>()) {
+      if (is_behind_ball) {
         if (getParameter<bool>("chip_kick")) {
           kickWithChip();
         } else {
@@ -166,6 +165,14 @@ void KickOld::initialize()
   });
 }
 
+auto KickOld::isBehindBall() -> bool
+{
+  const Point ball_pos = world_model()->ball().pos;
+  const double error = getAngleDiff(
+    getAngle(getParameter<Point>("target") - ball_pos), getAngle(ball_pos - robot()->pose.pos));
+  return std::abs(error) < deg2rad(20.0);
+}
+
 auto KickOld::orbitBall(double kick_theta) -> bool
 {
   constexpr double START_ANGLE = deg2rad(20.0);
@@ -179,7 +186,9 @@ auto KickOld::orbitBall(double kick_theta) -> bool
   const double heading_error = std::abs(getAngleDiff(kick_theta, robot()->pose.theta));
   const double position_error =
     std::abs(getAngleDiff(kick_theta, getAngle(ball.pos - robot()->pose.pos)));
-  const bool is_aligned = heading_error < END_HEADING_ERROR && position_error < END_POSITION_ERROR;
+  // 球の横速度で補正した向きにそろっても、蹴ってよい位置に入っていなければ、続けて回る
+  const bool is_aligned =
+    heading_error < END_HEADING_ERROR && position_error < END_POSITION_ERROR && isBehindBall();
   const auto now = std::chrono::steady_clock::now();
   // 間にほかの動きが入っていたら、前の回り込みの時間を引き継がない
   constexpr std::chrono::duration<double> MAX_INTERRUPTION{0.2};

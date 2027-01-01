@@ -52,9 +52,14 @@ inline auto planBallOrbit(const BallOrbitInput & in, const BallOrbitConfig & con
 {
   const Vector2 relative_velocity = in.robot_velocity - in.ball_velocity;
   const Point ball = in.ball_position + in.ball_velocity * config.position_delay;
-  const Point robot = in.robot_position + in.robot_velocity * config.position_delay;
-
-  const double angle = getAngle(ball - robot);
+  // 先の位置から見た球の向き。近づく動きをそのまま先読みすると球を通り越し、目標が球の
+  // 反対側へ移るので、球へ向かう成分は触れる距離までに抑える
+  const Vector2 to_ball = in.ball_position - in.robot_position;
+  const Vector2 front = getNormVec(getAngle(to_ball));
+  const Vector2 predicted = to_ball - relative_velocity * config.position_delay;
+  const Vector2 side = predicted - front * predicted.dot(front);
+  const double angle = getAngle(Vector2(
+    side + front * std::max(predicted.dot(front), std::min(to_ball.norm(), config.radius))));
   const double remaining = getAngleDiff(in.kick_angle, angle);
   const double lead = std::clamp(remaining, -config.lookahead_angle, config.lookahead_angle);
   const double speed = std::min(
@@ -67,7 +72,6 @@ inline auto planBallOrbit(const BallOrbitInput & in, const BallOrbitConfig & con
   plan.terminal_speed = (orbit_velocity + in.ball_velocity).norm();
   plan.max_speed = plan.terminal_speed + 0.05;
 
-  const Vector2 to_ball = in.ball_position - in.robot_position;
   const double current_angle = getAngle(to_ball);
   const double current_remaining = getAngleDiff(in.kick_angle, current_angle);
   const double angular_velocity = relative_velocity.dot(getNormVec(current_angle - M_PI_2)) /
