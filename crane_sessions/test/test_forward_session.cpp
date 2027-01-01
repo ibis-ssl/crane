@@ -27,7 +27,7 @@ protected:
     msg.play_situation.command.value = crane_msgs::msg::PlaySituation::INPLAY;
     // 候補が x = 0.5, 1.0、y = -0.5, 0, 0.5 の 6 点だけになる広さ
     msg.field_info.x = 4;
-    msg.field_info.y = 1;
+    msg.field_info.y = 2;
   }
 
   void setRobots(const std::vector<Point> & positions)
@@ -167,7 +167,7 @@ TEST_F(ForwardSessionTest, TargetsAreDistinctAndClearOfPass)
   }
 }
 
-// 周期をまたいで前回の目標を優遇しても、2 台が同じ点へ向かわない
+// 周期をまたいで前回の目標を優遇しても、2 台が同じ点へ向かわない。ライン際でも待たない
 TEST_F(ForwardSessionTest, TargetsStayDistinctWhileRobotsMove)
 {
   msg.field_info.x = 12;
@@ -211,6 +211,7 @@ TEST_F(ForwardSessionTest, TargetsStayDistinctWhileRobotsMove)
       const auto targets = getTargets();
       ASSERT_EQ(targets.size(), ROBOTS);
       for (size_t i = 0; i < targets.size(); ++i) {
+        EXPECT_LE(std::abs(targets[i].y()), 4.3) << "scene " << scene << " cycle " << cycle;
         for (size_t j = 0; j < i; ++j) {
           EXPECT_GT((targets[i] - targets[j]).norm(), 0.1)
             << "scene " << scene << " cycle " << cycle;

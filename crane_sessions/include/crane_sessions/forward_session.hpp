@@ -7,12 +7,11 @@
 #ifndef CRANE_SESSIONS__FORWARD_SESSION_HPP_
 #define CRANE_SESSIONS__FORWARD_SESSION_HPP_
 
-#include <algorithm>
+#include <crane_geometry/boost_geometry.hpp>
 #include <crane_msg_wrappers/play_situation_wrapper.hpp>
 #include <crane_msg_wrappers/position_command_wrapper.hpp>
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
 #include <crane_physics/penalty_aware_distance.hpp>
-#include <crane_robot_skills/forward.hpp>
 #include <crane_sessions/session_base.hpp>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
@@ -50,13 +49,7 @@ public:
   int getDesiredRobotNumber(int max_robots) const override { return max_robots; }
 
 protected:
-  void onRobotsChanged() override
-  {
-    forward_skills.clear();
-    // ロボット構成が変わった場合はヒステリシス状態もリセット
-    last_targets_.clear();
-    last_scores_.clear();
-  }
+  void onRobotsChanged() override { last_targets_.clear(); }
 
 private:
   /// @brief 攻撃エリアの候補点グリッドを生成する（PA内・フィールド外を除外済み）
@@ -67,13 +60,8 @@ private:
     const Point & p, const Point & robot_pos, const std::vector<Point> & forward_positions,
     const RobotList & available_enemies) const -> double;
 
-  std::vector<std::shared_ptr<skills::Forward>> forward_skills;
-
-  /// ロボットIDごとの前回選択目標点（ヒステリシス用）
+  /// ロボット ID ごとの前回の目標
   std::unordered_map<uint8_t, Point> last_targets_;
-
-  /// ロボットIDごとの前回目標点の生スコア（ヒステリシス判定の再計算を省く）
-  std::unordered_map<uint8_t, double> last_scores_;
 };
 }  // namespace crane
 #endif  // CRANE_SESSIONS__FORWARD_SESSION_HPP_
