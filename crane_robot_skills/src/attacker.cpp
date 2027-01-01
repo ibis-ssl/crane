@@ -29,6 +29,8 @@ constexpr double KICK_BALL_STOPPED_VEL = 0.3;          // タイムアウト判�
 void Attacker::initialize()
 {
   setParameter("moving_ball_velocity", MOVING_BALL_VELOCITY);
+  kick_skill.setParameter("orbit_ball", true);
+  goal_kick_skill.setParameter("orbit_ball", true);
 
   addStateFunction(static_cast<int>(AttackerState::ENTRY_POINT), [this]() -> Status {
     command->setTargetPosition(world_model()->ball().pos);

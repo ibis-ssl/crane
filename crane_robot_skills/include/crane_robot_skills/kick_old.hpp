@@ -7,9 +7,12 @@
 #ifndef CRANE_ROBOT_SKILLS__KICK_OLD_HPP_
 #define CRANE_ROBOT_SKILLS__KICK_OLD_HPP_
 
+#include <chrono>
 #include <crane_geometry/vector2d_adapter.hpp>
+#include <crane_robot_skills/ball_orbit.hpp>
 #include <crane_robot_skills/skill_base.hpp>
 #include <memory>
+#include <optional>
 
 namespace crane::skills
 {
@@ -36,6 +39,15 @@ public:
 
 private:
   void initialize();
+
+  /// 球のすぐそばを回って、蹴る向きへ向く。
+  /// 向きがそろうか、回れなければ false を返し、押し込みに任せる
+  auto orbitBall(double kick_theta) -> bool;
+
+  std::optional<std::chrono::steady_clock::time_point> orbit_started_at_;
+  std::optional<std::chrono::steady_clock::time_point> orbit_updated_at_;
+  /// 回れずに時間切れになった。向きがそろうか球から離れるまで、やり直さない
+  bool is_orbit_blocked_ = false;
 
   void kickWithChip();
 

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <crane_robot_skills/kick_old.hpp>
 #include <magic_enum/magic_enum.hpp>
+#include <rclcpp/rclcpp.hpp>
 
 namespace crane::skills
 {
@@ -34,6 +35,9 @@ void KickOld::initialize()
   setParameter("go_around_ball", true);
   setParameter("moving_speed_threshold", 0.2);
   setParameter("kicked_speed_threshold", 1.5);
+  // 球のすぐそばを、ドリブラーを回しながら回り込む
+  setParameter("orbit_ball", false);
+  setParameter("orbit_dribble_power", 0.5);
 
   addStateFunction(s(S::ENTRY_POINT), [this]() {
     visualizer->text()
@@ -66,6 +70,8 @@ void KickOld::initialize()
       .build();
 
     if (robot()->getDistance(ball_pos) > SWITCH_DISTANCE) {
+      orbit_started_at_.reset();
+      is_orbit_blocked_ = false;
       visualizer->text()
         .position(robot()->pose.pos.x() - 0.5, robot()->pose.pos.y() + 0.5)
         .text("KickOld::AROUND_BALL(遠い)")
@@ -105,6 +111,10 @@ void KickOld::initialize()
         const double lateral_ratio = world_model()->ball().vel.dot(left) / straightKickSpeed();
         kick_theta -= std::clamp(
           std::asin(std::clamp(lateral_ratio, -1., 1.)), -MAX_CORRECTION, MAX_CORRECTION);
+      }
+
+      if (getParameter<bool>("orbit_ball") && orbitBall(kick_theta)) {
+        return Status::RUNNING;
       }
 
       const double position_angle_error =
@@ -154,6 +164,64 @@ void KickOld::initialize()
     return world_model()->ball().isMoving(getParameter<double>("kicked_speed_threshold")) &&
            world_model()->ball().isMovingAwayFrom(robot()->pose.pos, 30.);
   });
+}
+
+auto KickOld::orbitBall(double kick_theta) -> bool
+{
+  constexpr double START_ANGLE = deg2rad(20.0);
+  // 球に触れたまま回るので、終えるとすぐ蹴る。ここでのずれが、そのまま狙いのずれになる
+  constexpr double END_HEADING_ERROR = deg2rad(3.0);
+  constexpr double END_POSITION_ERROR = deg2rad(8.0);
+  constexpr std::chrono::duration<double> TIMEOUT{2.0};
+
+  const auto & ball = world_model()->ball();
+  const double heading_error = std::abs(getAngleDiff(kick_theta, robot()->pose.theta));
+  const double position_error =
+    std::abs(getAngleDiff(kick_theta, getAngle(ball.pos - robot()->pose.pos)));
+  const bool is_aligned = heading_error < END_HEADING_ERROR && position_error < END_POSITION_ERROR;
+  const auto now = std::chrono::steady_clock::now();
+  // 間にほかの動きが入っていたら、前の回り込みの時間を引き継がない
+  constexpr std::chrono::duration<double> MAX_INTERRUPTION{0.2};
+  if (orbit_updated_at_ && now - *orbit_updated_at_ > MAX_INTERRUPTION) {
+    orbit_started_at_.reset();
+    is_orbit_blocked_ = false;
+  }
+  orbit_updated_at_ = now;
+
+  if (!orbit_started_at_) {
+    is_orbit_blocked_ &= position_error > START_ANGLE;
+    if (is_orbit_blocked_ || position_error <= START_ANGLE) {
+      return false;
+    }
+    orbit_started_at_ = now;
+  }
+  const std::chrono::duration<double> elapsed = now - *orbit_started_at_;
+  if (is_aligned || elapsed > TIMEOUT) {
+    RCLCPP_INFO(
+      rclcpp::get_logger("KickOld"), "回り込み終了: robot=%d %s %.2f秒",
+      static_cast<int>(robot()->id), is_aligned ? "完了" : "時間切れ", elapsed.count());
+    orbit_started_at_.reset();
+    is_orbit_blocked_ = !is_aligned;
+    return false;
+  }
+
+  const auto plan = planBallOrbit(
+    {.robot_position = robot()->pose.pos,
+     .robot_velocity = robot()->vel.linear,
+     .ball_position = ball.pos,
+     .ball_velocity = ball.vel,
+     .kick_angle = kick_theta},
+    BallOrbitConfig{});
+  command->setTargetTheta(plan.target_theta)
+    .setTargetPosition(keepOutOfGoalPost(plan.target, ball.pos))
+    .setMaxVelocity("KickOld::orbitBall", plan.max_speed)
+    .setTerminalVelocity(plan.terminal_speed)
+    .disableCollisionAvoidance()
+    .disableBallAvoidance()
+    .kickStraight(0.0)
+    .withDribble(getParameter<double>("orbit_dribble_power"));
+  command->addPlanningFactor("KickOld", "ORBIT");
+  return true;
 }
 
 auto KickOld::keepOutOfGoalPost(const Point & position, const Point & ball_pos) const -> Point

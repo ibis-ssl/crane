@@ -9,6 +9,7 @@
 #include <crane_robot_skills/kick_old.hpp>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
+#include <thread>
 
 namespace crane
 {
@@ -41,6 +42,47 @@ TEST(KickOldTest, AdvanceIsSymmetricForHeadingError)
   EXPECT_NEAR(targetX(0.5), targetX(-0.5), 1e-6);
   EXPECT_LT(targetX(0.5), aligned - 0.1);
   EXPECT_LT(targetX(-0.5), aligned - 0.1);
+}
+// 球のそばを回る間は蹴らず、向きがそろってから蹴る
+TEST(KickOldTest, OrbitsBallWithoutKickingUntilAligned)
+{
+  auto node = std::make_shared<rclcpp::Node>("test_kick_old_orbit");
+  auto wm = std::make_shared<WorldModelWrapper>(*node, false);
+  crane_msgs::msg::WorldModel msg;
+  msg.field_info.x = 12;
+  msg.field_info.y = 9;
+  msg.ball_info.detected = true;
+  crane_msgs::msg::RobotInfo robot;
+  robot.id = 0;
+  robot.available_vision = true;
+  msg.robot_info_ours.push_back(robot);
+  wm->update(msg);
+  skills::KickOld skill(0, wm);
+  skill.setParameter("target", Point(0.0, 5.0));
+  skill.setParameter("orbit_ball", true);
+
+  // 球は原点。球から見て、蹴る向き（90°）から position_deg だけ手前の位置にいる
+  const auto kickPower = [&](double position_deg, double theta_deg) {
+    const Point position = -0.11 * getNormVec(deg2rad(90.0 - position_deg));
+    auto & pose = msg.robot_info_ours.front().pose;
+    pose.x = position.x();
+    pose.y = position.y();
+    pose.theta = deg2rad(theta_deg);
+    wm->update(msg);
+    skill.run();
+    return skill.getRobotCommand().kick_power;
+  };
+  EXPECT_FLOAT_EQ(kickPower(90.0, 0.0), 0.0f);
+  EXPECT_GT(skill.getRobotCommand().dribble_power, 0.0f);
+  // 位置は蹴ってよい範囲に入ったが、向きがまだそろっていない
+  EXPECT_FLOAT_EQ(kickPower(10.0, 80.0), 0.0f);
+  EXPECT_GT(kickPower(2.0, 89.0), 0.0f);
+
+  // 途中で長く中断したら、前の回り込みの時間を引き継がず、初めから回る
+  EXPECT_FLOAT_EQ(kickPower(90.0, 0.0), 0.0f);
+  std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+  EXPECT_FLOAT_EQ(kickPower(90.0, 0.0), 0.0f);
+  EXPECT_GT(skill.getRobotCommand().dribble_power, 0.0f);
 }
 }  // namespace crane
 

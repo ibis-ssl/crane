@@ -27,6 +27,7 @@ void GoalKick::initialize()
 {
   setParameter("キック角度の最低要求精度[deg]", 1.0);
   setParameter("dribble_power", 0.0);
+  setParameter("orbit_ball", false);
   kick_skill.setParameter("use_target_kick_speed", true);
   kick_skill.setParameter("target_kick_speed", 6.0);
   kick_skill.setParameter("chip_kick", false);
@@ -54,6 +55,7 @@ Status GoalKick::update()
     kick_skill.setParameter("with_dribble", false);
     kick_skill.setParameter("dribble_power", 0.0);
   }
+  kick_skill.setParameter("orbit_ball", getParameter<bool>("orbit_ball"));
   kick_skill.setParameter("target", target);
   return kick_skill.run();
 }
