@@ -37,7 +37,7 @@ void KickOld::initialize()
   setParameter("kicked_speed_threshold", 1.5);
   // 球のすぐそばを、ドリブラーを回しながら回り込む
   setParameter("orbit_ball", false);
-  setParameter("orbit_dribble_power", 0.5);
+  setParameter("orbit_dribble_power", benchValue("dr", 0.5));
 
   addStateFunction(s(S::ENTRY_POINT), [this]() {
     visualizer->text()
@@ -113,7 +113,7 @@ void KickOld::initialize()
           std::asin(std::clamp(lateral_ratio, -1., 1.)), -MAX_CORRECTION, MAX_CORRECTION);
       }
 
-      if (getParameter<bool>("orbit_ball") && orbitBall(kick_theta)) {
+      if (benchValue("on", 1.0) > 0.5 && getParameter<bool>("orbit_ball") && orbitBall(kick_theta)) {
         return Status::RUNNING;
       }
 

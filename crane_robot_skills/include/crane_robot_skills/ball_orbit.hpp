@@ -11,18 +11,19 @@
 #include <cmath>
 #include <crane_geometry/boost_geometry.hpp>
 #include <crane_geometry/geometry_operations.hpp>
+#include <crane_robot_skills/bench_env.hpp>
 
 namespace crane::skills
 {
 struct BallOrbitConfig
 {
-  double radius = 0.11;       // 機体中心と球の中心の距離 [m]。球がドリブラーに触れる距離
-  double max_speed = 0.5;     // 球のまわりを回る速さの上限 [m/s]
-  double deceleration = 1.5;  // 回り終わりに見込む減速 [m/s^2]
-  double lookahead_angle = deg2rad(40.0);  // 位置の目標を、どれだけ先に置くか [rad]
+  double radius = benchValue("r", 0.11);       // 機体中心と球の中心の距離 [m]。球がドリブラーに触れる距離
+  double max_speed = benchValue("v", 0.5);     // 球のまわりを回る速さの上限 [m/s]
+  double deceleration = benchValue("dec", 1.5);  // 回り終わりに見込む減速 [m/s^2]
+  double lookahead_angle = deg2rad(benchValue("la", 40.0));  // 位置の目標を、どれだけ先に置くか [rad]
   // 指令が動きに出るまでの時間。向きのほうが位置より速く出るので、向きは控えめに先へ出す
-  double position_delay = 0.1;  // [s]
-  double theta_delay = 0.15;    // [s]
+  double position_delay = benchValue("pd", 0.1);  // [s]
+  double theta_delay = benchValue("td", 0.15);    // [s]
 };
 
 struct BallOrbitInput

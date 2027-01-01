@@ -78,6 +78,7 @@ services:
     # 渡さないと常に既定値になる（compose はホストの環境変数を自動転送しない）。
     environment:
       - CRANE_TRACKER_SOURCE=port
+      - BENCH_ORBIT=${BENCH_ORBIT:-}
       - SIM_ROBOT_MODEL=${SIM_ROBOT_MODEL:-orion}
     command: |
       bash -c "
