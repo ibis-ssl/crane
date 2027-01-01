@@ -19,10 +19,10 @@ struct BallOrbitConfig
   double radius = 0.11;       // 機体中心と球の中心の距離 [m]。球がドリブラーに触れる距離
   double max_speed = 0.5;     // 球のまわりを回る速さの上限 [m/s]
   double deceleration = 1.5;  // 回り終わりに見込む減速 [m/s^2]
-  double lookahead_angle = deg2rad(40.0);  // 位置の目標を、どれだけ先に置くか [rad]
-  // 指令が動きに出るまでの時間。向きのほうが位置より速く出るので、向きは控えめに先へ出す
-  double position_delay = 0.1;  // [s]
-  double theta_delay = 0.15;    // [s]
+  double lookahead_angle = deg2rad(25.0);  // 位置の目標を、どれだけ先に置くか [rad]
+  // 指令が動きに出るまでの時間を見込んで、先の位置と向きを目標にする。シミュレータの試験で決めた
+  double position_delay = 0.15;  // [s]
+  double theta_delay = 0.2;      // [s]
 };
 
 struct BallOrbitInput
