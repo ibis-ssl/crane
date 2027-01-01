@@ -6,9 +6,12 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <crane_msg_wrappers/pass_planner.hpp>
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
 #include <crane_physics/ball_physics_model.hpp>
+#include <crane_physics/pass_interception.hpp>
+#include <crane_physics/travel_time.hpp>
 #include <memory>
 
 namespace crane
@@ -61,11 +64,42 @@ TEST_F(PassPlannerTest, ScoresWithTheFlightUsedForFeasibility)
 {
   const auto best = plan();
   ASSERT_TRUE(best);
-  PassRatingConfig rating_config;
-  rating_config.straight_flight = StraightPassFlight{
+  const StraightPassFlight flight{
     best->evaluation.flight.kick_speed, wm->ball().getPhysicsModel()->getDeceleration()};
-  const auto rating = ratePassCandidate(wm.get(), Point(0, 0), best->receive_point, rating_config);
+  const auto rating = ratePassCandidate(wm.get(), Point(0, 0), best->receive_point, flight);
   EXPECT_NEAR(best->evaluation.rating.score, rating.score, 1e-9);
+}
+
+// 配られたボールの減速度を、初速にも、敵が間に合うかの計算にも使う
+TEST_F(PassPlannerTest, UsesBallDecelerationFromWorldModel)
+{
+  const Point target(4.0, 0.0);
+  const Point enemy_pos(3.0, 4.0);
+  msg.robot_info_ours.pop_back();  // 味方3は先に線へ入れる
+  msg.robot_info_ours[1].pose.x = target.x();
+  msg.robot_info_ours[1].pose.y = target.y();
+  crane_msgs::msg::RobotInfo enemy;
+  enemy.id = 1;
+  enemy.available_vision = true;
+  enemy.pose.x = enemy_pos.x();
+  enemy.pose.y = enemy_pos.y();
+  msg.robot_info_theirs.push_back(enemy);
+  msg.ball_info.physics_config.gravity = -9.81;
+  for (const double deceleration : {0.8, 1.2}) {
+    msg.ball_info.physics_config.deceleration = deceleration;
+    wm->update(msg);
+    const auto evaluation = evaluatePass(*wm, Point(0, 0), 1, 2, target, config);
+    ASSERT_TRUE(evaluation.feasible);
+    // 1.0 m/s で受領点に着く初速
+    EXPECT_NEAR(evaluation.flight.kick_speed, std::sqrt(1.0 + 2.0 * deceleration * 4.0), 1e-6);
+    const auto & motion = motion_profiles::ENEMY_INTERCEPT;
+    const double slack = straightPassInterceptionSlack(
+      Point(0, 0), target, StraightPassFlight{evaluation.flight.kick_speed, deceleration},
+      enemy_pos, Vector2(0, 0), motion.max_acceleration, motion.max_velocity);
+    ASSERT_GT(slack, 0.0);
+    ASSERT_LT(slack, 1.0);
+    EXPECT_NEAR(evaluation.rating.intercept_score, slack, 1e-6);
+  }
 }
 
 TEST_F(PassPlannerTest, ChoosesReceiverOnlyFromAllowedRobots)

@@ -130,12 +130,6 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
     return isPracticeReverseAttack() ? getOurGoalPosts() : getTheirGoalPosts();
   }
 
-  /// @brief 攻撃対象ゴールラインを取得（練習モード reverse_attack 時は自陣ゴール）
-  [[nodiscard]] auto getAttackGoalLine() const -> Segment
-  {
-    return isPracticeReverseAttack() ? getOurGoalLine() : getTheirGoalLine();
-  }
-
   /// @brief 攻撃方向の符号を取得（練習モード reverse_attack 時は反転）
   /// @note FW/アタッカー系のみ使用。DF/ゴーリーは getOurSideSign() を使うこと
   [[nodiscard]] auto getAttackSideSign() const
@@ -176,15 +170,6 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
   [[nodiscard]] auto getNearestRobotWithDistanceFromSegment(
     const Segment & segment, const RobotList & robots) const -> std::optional<RobotWithDistance>;
 
-  /// @brief 指定線分から最も近い敵ロボットを取得
-  /// @param segment 基準線分
-  /// @return 最も近い敵ロボットとその距離
-  [[nodiscard]] auto getNearestTheirRobotFromSegment(const Segment & segment) const
-    -> std::optional<RobotWithDistance>
-  {
-    return getNearestRobotWithDistanceFromSegment(segment, theirs_.robotsWhere().available().get());
-  }
-
   [[nodiscard]] auto getDefenseWidth() const
   {
     return ours_.penalty_area.max_corner().y() - ours_.penalty_area.min_corner().y();
@@ -214,23 +199,6 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
   [[nodiscard]] auto getOurGoalCenter() const -> Point { return goal_; }
 
   [[nodiscard]] auto getTheirGoalCenter() const -> Point { return Point(-goal_.x(), goal_.y()); }
-
-  // === 便利関数: ゴールライン関連 ===
-  /// @brief 自ゴールライン（ポスト間の線分）を取得
-  /// @return 自ゴールの左右ポスト間の線分
-  [[nodiscard]] auto getOurGoalLine() const -> Segment
-  {
-    auto [post1, post2] = getOurGoalPosts();
-    return {post1, post2};
-  }
-
-  /// @brief 敵ゴールライン（ポスト間の線分）を取得
-  /// @return 敵ゴールの左右ポスト間の線分
-  [[nodiscard]] auto getTheirGoalLine() const -> Segment
-  {
-    auto [post1, post2] = getTheirGoalPosts();
-    return {post1, post2};
-  }
 
   [[nodiscard]] auto getBallPlacementTarget() const -> std::optional<Point>;
 
@@ -310,9 +278,6 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
     double margin = 0.0;
   };
 
-  [[nodiscard]] auto getBallSequence(double t_horizon, double t_step)
-    -> std::vector<std::pair<Point, double>>;
-
   /// @brief ボールが time 秒後に intercept_point を ball_velocity で通るときの slack を計算する
   /// @details ball_velocity が 0 でなければ、ボールの後ろから追う機体に回り込みの時間を足す。
   [[nodiscard]] auto getSlackTimeAt(
@@ -325,12 +290,6 @@ struct WorldModelWrapper : public DelayMonitorMixin<WorldModelWrapper>
   [[nodiscard]] auto getMinMaxSlackInterceptPointAndSlackTime(
     const RobotList & robots, const SlackTimeConfig & config)
     -> std::pair<std::optional<SlackTimeResult>, std::optional<SlackTimeResult>>;
-
-  [[nodiscard]] auto getSlackInterceptPointAndSlackTimeArray(const RobotList & robots)
-    -> std::vector<SlackTimeResult>
-  {
-    return getSlackInterceptPointAndSlackTimeArray(robots, slack_config_);
-  }
 
   [[nodiscard]] auto getMinMaxSlackInterceptPointAndSlackTime(const RobotList & robots)
     -> std::pair<std::optional<SlackTimeResult>, std::optional<SlackTimeResult>>

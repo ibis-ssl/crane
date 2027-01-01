@@ -362,12 +362,6 @@ auto WorldModelWrapper::getSlackTimeAt(
      .robot_time = best_robot.second.robot_time});
 }
 
-auto WorldModelWrapper::getBallSequence(double t_horizon, double t_step)
-  -> std::vector<std::pair<Point, double>>
-{
-  return ball_.getBallSequence(t_horizon, t_step);
-}
-
 auto WorldModelWrapper::getSlackInterceptPointAndSlackTimeArray(
   const RobotList & robots, const SlackTimeConfig & config) -> std::vector<SlackTimeResult>
 {

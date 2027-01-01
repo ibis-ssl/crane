@@ -89,17 +89,14 @@ TEST(PassFeasibilityTest, FeasibleReceivePoint_BallUnreachableIsInfeasible)
 TEST(PassFeasibilityTest, ReceiverIsModeledAtLeastAsCapableAsInterceptingEnemy)
 {
   const ReceiveFeasibilityParams params;
-  // PassRatingConfig::enemy_slack の既定（pass_rating.hpp）を書き写した値。
-  // crane_physics は crane_msg_wrappers に依存できない（依存方向が逆）ため実体を
-  // 参照できず、これは凍結コピーである。向こうを変えてもこのテストは気付かない。
-  constexpr double kEnemyAcceleration = 3.0;
-  constexpr double kEnemyVelocity = 5.5;
+  const auto & enemy = motion_profiles::ENEMY_INTERCEPT;
   for (double distance = 0.5; distance <= 3.0; distance += 0.5) {
     const double receiver_time = getTravelTimeTrapezoidal(
       Point(0.0, 0.0), Vector2(0.0, 0.0), Point(distance, 0.0), params.receiver_max_acceleration,
       params.receiver_max_velocity);
     const double enemy_time = getTravelTimeTrapezoidal(
-      Point(0.0, 0.0), Vector2(0.0, 0.0), Point(distance, 0.0), kEnemyAcceleration, kEnemyVelocity);
+      Point(0.0, 0.0), Vector2(0.0, 0.0), Point(distance, 0.0), enemy.max_acceleration,
+      enemy.max_velocity);
     EXPECT_LE(receiver_time, enemy_time) << "distance=" << distance;
   }
 }

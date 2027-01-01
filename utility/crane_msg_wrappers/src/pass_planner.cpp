@@ -131,9 +131,7 @@ auto evaluatePass(
     return result;
   }
   result.feasible = true;
-  PassRatingConfig rating_config;
-  rating_config.straight_flight = flight;
-  result.rating = ratePassCandidate(&world_model, origin, receive_point, rating_config);
+  result.rating = ratePassCandidate(&world_model, origin, receive_point, flight);
   return result;
 }
 

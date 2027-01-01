@@ -5,23 +5,17 @@
 // https://opensource.org/licenses/MIT.
 
 #include <algorithm>
-#include <cmath>
-#include <crane_geometry/geometry_operations.hpp>
 #include <crane_msg_wrappers/pass_rating.hpp>
 #include <crane_msg_wrappers/world_model_wrapper.hpp>
-#include <crane_physics/ball_physics_model.hpp>
 #include <crane_physics/pass_evaluation.hpp>
-#include <crane_physics/pass_kick.hpp>
-#include <range/v3/algorithm/min.hpp>
-#include <range/v3/range/primitives.hpp>
-#include <range/v3/view/filter.hpp>
-#include <range/v3/view/transform.hpp>
+#include <crane_physics/pass_interception.hpp>
+#include <crane_physics/travel_time.hpp>
 
 namespace crane
 {
 auto ratePassCandidate(
   WorldModelWrapper * wm, const Point & pass_origin, const Point & target,
-  const PassRatingConfig & config) -> PassRating
+  const StraightPassFlight & flight) -> PassRating
 {
   const double pass_distance = (target - pass_origin).norm();
 
@@ -35,59 +29,16 @@ auto ratePassCandidate(
     ((target - wm->getTheirGoalCenter()).norm() - (wm->fieldSize().x() * 0.5)) /
     (wm->fieldSize().x() * 0.5);
 
-  // 敵インターセプト評価。初速は距離から決め、転がる間の減速はボールの物理モデルに合わせる
-  const double kick_speed = std::clamp(pass_distance, 2.0, 4.0);
-  const double deceleration = wm->ball().getPhysicsModel()->getDeceleration();
-  const Segment pass_line{pass_origin, target};
-  const Vector2 pass_dir = target - pass_origin;
-  const Vector2 pass_unit =
-    (pass_distance > 1e-6) ? Vector2(pass_dir / pass_distance) : Vector2::Zero();
-
-  auto calc_slack_time = [&](const auto & enemy) -> double {
-    const auto closest = getClosestPointAndDistance(enemy->pose.pos, pass_line);
-    const double distance = (closest.closest_point - pass_origin).norm();
-    double ball_time = rollingTravelTime(distance, kick_speed, deceleration);
-    if (not std::isfinite(ball_time)) {
-      // ボールがその点より手前で止まる。止まるまでの時間を、敵に与える時間とする
-      ball_time = kick_speed / deceleration;
-    }
-    const Vector2 ball_velocity = pass_unit * arrivalSpeed(distance, kick_speed, deceleration);
-
-    auto slack_result = wm->getSlackTimeAt(
-      closest.closest_point, ball_velocity, ball_time, {enemy}, config.enemy_slack);
-
-    // getSlackTimeAt の slack_time = ball_time - robot_time（正なら渡したロボットが
-    // ボールに先着＝インターセプト可能）。ここでは敵を渡すため符号を反転し、
-    // 「敵がボールに間に合わない安全余裕（robot_time - ball_time）」として扱う。
-    return slack_result.has_value() ? -slack_result->slack_time : 1.0;
-  };
-
-  // 遮蔽(shadow)は全敵、slack はフィルタ済み敵。2つのリストを潰さないこと（挙動保存）。
-  auto enemies = wm->theirs().robotsWhere().available().get();
-  auto slack_times_view = enemies | ranges::views::filter([&](const auto & enemy) {
-                            // パス起点から近すぎる敵はチップで飛び越せるので除外
-                            return enemy->getDistance(pass_origin) >= 1.0;
-                          }) |
-                          ranges::views::filter([&](const auto & enemy) {
-                            // パス先より向こうにいる敵は除外
-                            return pass_dir.dot(enemy->pose.pos - target) <= 0.0;
-                          }) |
-                          ranges::views::transform(calc_slack_time);
-  const double worst_slack = [&]() {
-    if (!config.straight_flight) {
-      return ranges::empty(slack_times_view) ? 1.0 : ranges::min(slack_times_view);
-    }
-    // 直進計画ではチップによる救済を仮定しない。受領点の先から寄せる敵も含める。
-    double worst = config.slack_scale;
-    for (const auto & enemy : enemies) {
-      worst = std::min(
-        worst, straightPassInterceptionSlack(
-                 pass_origin, target, *config.straight_flight, enemy->pose.pos, enemy->vel.linear,
-                 config.enemy_slack.robot_max_acceleration, config.enemy_slack.robot_max_velocity));
-    }
-    return worst;
-  }();
-
+  const auto enemies = wm->theirs().robotsWhere().available().get();
+  // 受領点の先から寄せる敵も含めて、経路上で最も余裕の小さい敵を見る
+  const auto & enemy_motion = motion_profiles::ENEMY_INTERCEPT;
+  double worst_slack = 1.0;
+  for (const auto & enemy : enemies) {
+    worst_slack = std::min(
+      worst_slack, straightPassInterceptionSlack(
+                     pass_origin, target, flight, enemy->pose.pos, enemy->vel.linear,
+                     enemy_motion.max_acceleration, enemy_motion.max_velocity));
+  }
   const double shadow_score = evaluatePassShadow(pass_origin, target, enemies);
 
   PassScoreTerms terms;
@@ -96,7 +47,6 @@ auto ratePassCandidate(
   terms.own_goal_angle_width = own_goal_angle_width;
   terms.normed_distance_to_their_goal = normed_distance_to_their_goal;
   terms.worst_enemy_slack = worst_slack;
-  terms.slack_scale = config.slack_scale;
   terms.shadow_score = shadow_score;
   terms.in_penalty_area = wm->point_checker.isPenaltyArea(target);
 
