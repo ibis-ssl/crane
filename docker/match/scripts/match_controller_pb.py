@@ -95,6 +95,8 @@ TEAMS_READY_TIMEOUT = 90
 STOP_REISSUE_INTERVAL = 10
 # 自陣ゴールの中央からこの距離 [m] に機体がいれば、そのチームは配置についたとみなす
 KEEPER_DISTANCE = 1.5
+# 両チームの機体を、この秒数以内に続けて見たときだけ始める（カメラごとに別のパケットで届く）
+KEEPER_SEEN_WITHIN = 0.5
 
 # フィールド設定（ssl-game-controller-match.yaml に合わせる）
 FIELD_HALF_LENGTH = 6.0  # field-length: 12 の半分 [m]
@@ -316,7 +318,7 @@ class MatchController:
             return False
         # 自陣ゴールの x 座標。黄が正の側（state-store-initial.json.stream の onPositiveHalf）
         own_goal_x = {"YELLOW": FIELD_HALF_LENGTH, "BLUE": -FIELD_HALF_LENGTH}
-        ready: set[str] = set()
+        last_seen: dict[str, float] = {}
         start = time.time()
         next_reissue = start + STOP_REISSUE_INTERVAL
         try:
@@ -336,19 +338,27 @@ class MatchController:
                     "YELLOW": packet.detection.robots_yellow,
                     "BLUE": packet.detection.robots_blue,
                 }
-                for team in own_goal_x.keys() - ready:
+                now = time.time()
+                for team, goal_x in own_goal_x.items():
                     if any(
-                        math.hypot(r.x / 1000 - own_goal_x[team], r.y / 1000)
-                        < KEEPER_DISTANCE
+                        math.hypot(r.x / 1000 - goal_x, r.y / 1000) < KEEPER_DISTANCE
                         for r in robots[team]
                     ):
-                        ready.add(team)
-                        print(f"✓ {team} が配置についた ({time.time() - start:.1f}秒)")
-                if len(ready) == len(own_goal_x):
+                        if team not in last_seen:
+                            print(f"✓ {team} が配置についた ({now - start:.1f}秒)")
+                        last_seen[team] = now
+                if all(
+                    now - last_seen.get(team, 0.0) < KEEPER_SEEN_WITHIN
+                    for team in own_goal_x
+                ):
                     return True
         finally:
             sock.close()
-        missing = ", ".join(sorted(own_goal_x.keys() - ready))
+        missing = ", ".join(
+            team
+            for team in own_goal_x
+            if time.time() - last_seen.get(team, 0.0) >= KEEPER_SEEN_WITHIN
+        )
         print(f"✗ 配置につかないチームがある: {missing}", file=sys.stderr)
         return False
 
