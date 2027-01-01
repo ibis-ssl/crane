@@ -103,6 +103,18 @@ TEST(BallOrbitTest, KeepsBallInFrontWhileTurning)
   }
 }
 
+// 球へ速く近づいている間も、先読みした位置が球を通り越して、目標が反対側へ移ることはない
+TEST(BallOrbitTest, StaysOnNearSideWhileApproachingFast)
+{
+  const auto plan = planBallOrbit(
+    {.robot_position = Point(-0.11, 0.0),
+     .robot_velocity = Vector2(0.9, 0.0),
+     .kick_angle = M_PI_2},
+    BallOrbitConfig{});
+  EXPECT_LT(plan.target.x(), -0.05);
+  EXPECT_LT(plan.target.y(), 0.0);  // 上へ蹴るので、球の下へ回る
+}
+
 // 球から離れていても、球を横切らずに、近づきながら回る
 TEST(BallOrbitTest, SpiralsInWithoutCrossingBall)
 {

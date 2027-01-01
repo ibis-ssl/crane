@@ -40,6 +40,9 @@ public:
 private:
   void initialize();
 
+  /// 蹴る向きに対して、球の後ろの蹴ってよい位置にいるか
+  auto isBehindBall() -> bool;
+
   /// 球のすぐそばを回って、蹴る向きへ向く。
   /// 向きがそろうか、回れなければ false を返し、押し込みに任せる
   auto orbitBall(double kick_theta) -> bool;

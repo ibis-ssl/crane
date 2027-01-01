@@ -78,6 +78,19 @@ TEST(KickOldTest, OrbitsBallWithoutKickingUntilAligned)
   EXPECT_FLOAT_EQ(kickPower(10.0, 80.0), 0.0f);
   EXPECT_GT(kickPower(2.0, 89.0), 0.0f);
 
+  // 球の横速度を打ち消す分だけ、狙う向きは補正される（ここでは 90° から約 15° 手前）。
+  // 補正した向きにそろっても、蹴ってよい位置に入るまでは回り続ける
+  skill.setParameter("use_target_kick_speed", true);
+  skill.setParameter("target_kick_speed", 3.0);
+  EXPECT_FLOAT_EQ(kickPower(90.0, 0.0), 0.0f);
+  msg.ball_info.velocity.x = 0.9;
+  EXPECT_FLOAT_EQ(kickPower(90.0 - 68.0, 75.0 + 30.0), 0.0f);
+  kickPower(-22.0, 105.0);
+  EXPECT_GT(skill.getRobotCommand().dribble_power, 0.0f);
+  msg.ball_info.velocity.x = 0.0;
+  skill.setParameter("use_target_kick_speed", false);
+  EXPECT_GT(kickPower(2.0, 89.0), 0.0f);
+
   // 転がってくる球は、受け止めるまで回り込まない
   msg.ball_info.velocity.x = -2.0;
   kickPower(90.0, 0.0);
