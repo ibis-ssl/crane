@@ -40,7 +40,6 @@ protected:
       ball_vx == 0.0 ? crane_msgs::msg::BallInfo::STOPPED : crane_msgs::msg::BallInfo::ROLLING;
     wm->update(msg);
     skill = std::make_shared<skills::Receive>(0, wm);
-    skill->setParameter("policy", std::string("approach"));
     skill->run();
     return skill->getRobotCommand();
   }
@@ -62,7 +61,7 @@ TEST_F(ReceiveApproachTest, MovingBallIsMetWithoutKicking)
   EXPECT_FLOAT_EQ(command.kick_power, 0.0f);
 }
 
-// 既存の slack 系の policy と違い、止まったボールでも目標を返す
+// 止まったボールでも目標を返す
 TEST_F(ReceiveApproachTest, StoppedBallHasTarget)
 {
   const auto command = run(-3.0, 0.0);

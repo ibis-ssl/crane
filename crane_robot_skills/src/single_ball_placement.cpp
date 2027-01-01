@@ -22,7 +22,6 @@ void SingleBallPlacement::initialize()
 {
   setParameter("placement_x", 0.);
   setParameter("placement_y", 0.);
-  setParameter("pass_enable", false);
 
   // マイナスするとコート内も判定される
   setParameter("コート端判定のオフセット", 0.0);
@@ -41,48 +40,6 @@ void SingleBallPlacement::initialize()
       pull_back_target = std::nullopt;
       contact_count_ = 0;
       return false;
-    });
-
-  addTransition(
-    static_cast<int>(SingleBallPlacementStates::ENTRY_POINT),
-    static_cast<int>(SingleBallPlacementStates::RECEIVE_BALL), [this]() {
-      if (not getParameter<bool>("pass_enable")) {
-        return false;
-      }
-      // ボールが自分に向かって動いているとき
-      return world_model()->ball().isMoving(1.0) &&
-             world_model()->ball().isMovingTowards(robot()->pose.pos);
-    });
-
-  addStateFunction(static_cast<int>(SingleBallPlacementStates::RECEIVE_BALL), [this]() {
-    if (not receive) {
-      receive = std::make_shared<skills::Receive>(command);
-      receive->setParameter("enable_software_bumper", false);
-      // approach はフィールドの外とペナルティエリアで受けない。配置ではそこでも受けるので使わない
-      receive->setParameter("policy", std::string("closest"));
-      receive->setParameter("enable_active_receive", true);
-    }
-
-    receive->run();
-    // 配置する側なので、配置領域の中で受ける
-    command->disableAnyAreaAvoidance();
-    return Status::RUNNING;
-  });
-
-  addTransition(
-    static_cast<int>(SingleBallPlacementStates::RECEIVE_BALL),
-    static_cast<int>(SingleBallPlacementStates::SLEEP), [this]() {
-      // 近くで停止したらSLEEP後にゆっくり離れる
-      if (
-        world_model()->ball().isStopped(0.1) &&
-        robot()->getDistance(world_model()->ball().pos) < 0.2) {
-        if (sleep) {
-          sleep.reset();
-        }
-        return true;
-      } else {
-        return false;
-      }
     });
 
   addTransition(
@@ -323,35 +280,6 @@ void SingleBallPlacement::initialize()
 
   addTransition(
     static_cast<int>(SingleBallPlacementStates::GO_OVER_BALL),
-    static_cast<int>(SingleBallPlacementStates::PASS_TO_TARGET), [this]() {
-      if (not getParameter<bool>("pass_enable")) {
-        return false;
-      }
-      auto placement_target = getPlacementTarget();
-      return (placement_target - world_model()->ball().pos).norm() > 2.0;
-    });
-
-  addStateFunction(static_cast<int>(SingleBallPlacementStates::PASS_TO_TARGET), [this]() {
-    command->disableAnyAreaAvoidance();
-    command->setMaxVelocity("SingleBallPlacementStates::PASS_TO_TARGET", 0.2);
-    command->setMaxAcceleration("SingleBallPlacementStates::PASS_TO_TARGET", 1.0);
-    auto placement_target = getPlacementTarget();
-    command->lookAtFrom(placement_target, robot()->pose.pos);
-    command->setTargetPosition(
-      world_model()->ball().pos +
-      (placement_target - world_model()->ball().pos).normalized() * 0.3);
-    command->kickStraight(0.3);
-
-    return Status::RUNNING;
-  });
-
-  addTransition(
-    static_cast<int>(SingleBallPlacementStates::PASS_TO_TARGET),
-    static_cast<int>(SingleBallPlacementStates::ENTRY_POINT),
-    [this]() { return checkAndLogTimeout("PASS_TO_TARGET"); });
-
-  addTransition(
-    static_cast<int>(SingleBallPlacementStates::GO_OVER_BALL),
     static_cast<int>(SingleBallPlacementStates::CONTACT_BALL),
     [this]() { return skill_status == Status::SUCCESS; });
 
@@ -560,11 +488,11 @@ void SingleBallPlacement::onPostUpdate()
   }
 
   auto s = static_cast<SingleBallPlacementStates>(state_machine_.getCurrentState());
-  bool is_approach =
-    s != SingleBallPlacementStates::ENTRY_POINT && s != SingleBallPlacementStates::RECEIVE_BALL &&
-    s != SingleBallPlacementStates::SLEEP && s != SingleBallPlacementStates::LEAVE_BALL &&
-    s != SingleBallPlacementStates::PULL_BACK_FROM_EDGE_OVER_SLEEP &&
-    s != SingleBallPlacementStates::PULL_BACK_FROM_EDGE_OVER_LEAVE;
+  bool is_approach = s != SingleBallPlacementStates::ENTRY_POINT &&
+                     s != SingleBallPlacementStates::SLEEP &&
+                     s != SingleBallPlacementStates::LEAVE_BALL &&
+                     s != SingleBallPlacementStates::PULL_BACK_FROM_EDGE_OVER_SLEEP &&
+                     s != SingleBallPlacementStates::PULL_BACK_FROM_EDGE_OVER_LEAVE;
   if (is_approach) {
     if (!approach_since_) approach_since_ = now;
   } else {
