@@ -7,12 +7,10 @@
 #include <algorithm>
 #include <cmath>
 #include <crane_geometry/ddps.hpp>
-#include <crane_physics/position_assignments.hpp>
 #include <crane_sessions/forward_session.hpp>
 #include <limits>
-#include <numeric>
+#include <optional>
 #include <range/v3/range/conversion.hpp>
-#include <range/v3/view/enumerate.hpp>
 #include <range/v3/view/transform.hpp>
 
 namespace crane
@@ -44,7 +42,8 @@ auto ForwardSession::computeCandidatePoints() const -> std::vector<Point>
   std::vector<Point> candidates;
   candidates.reserve(raw.size());
   for (const auto & p : raw) {
-    if (!world_model->point_checker.isFieldInside(p, FIELD_MARGIN)) continue;
+    // offset は正で外側へ広げるので、負を渡して内側へ狭める
+    if (!world_model->point_checker.isFieldInside(p, -FIELD_MARGIN)) continue;
     if (world_model->point_checker.isPenaltyArea(p, PA_MARGIN)) continue;
     if (side_sign * p.x() < ATTACK_HALFLINE_THRESHOLD) continue;
     candidates.push_back(p);
@@ -122,195 +121,81 @@ auto ForwardSession::scorePoint(
 auto ForwardSession::calculatePositionCommand(const std::vector<RobotIdentifier> & robots)
   -> std::pair<Status, std::vector<crane_msgs::msg::RobotCommand>>
 {
-  if (robots.empty()) {
-    forward_skills.clear();
-    return {SessionBase::Status::RUNNING, {}};
-  }
-
-  // 割り当てが変わると onRobotsChanged がスキルを空にするので、空なら作り直す
-  if (forward_skills.empty()) {
-    visualizer->layer = "skill/forward";
-    for (const auto & robot_id : robots) {
-      auto skill = std::make_shared<skills::Forward>(robot_id.id, world_model);
-      skill->setParameter("max_vel", 1.5);
-      skill->planner_visualizer = visualizer;
-      forward_skills.emplace_back(skill);
-    }
-  }
-
   const auto candidates = computeCandidatePoints();
-  if (candidates.empty()) {
-    std::vector<crane_msgs::msg::RobotCommand> robot_commands;
-    for (auto & skill : forward_skills) {
-      skill->run();
-      robot_commands.emplace_back(skill->getRobotCommand());
-    }
-    return {SessionBase::Status::RUNNING, robot_commands};
-  }
-
-  const size_t n_robots = robots.size();
-  const size_t n_cands = candidates.size();
-
-  std::vector<Point> forward_positions =
-    robots | ranges::views::transform([this](const RobotIdentifier & id) -> Point {
-      return world_model->getRobot(id)->pose.pos;
-    }) |
-    ranges::to<std::vector>;
-
+  const auto positions = robots |
+                         ranges::views::transform([this](const RobotIdentifier & id) -> Point {
+                           return world_model->getRobot(id)->pose.pos;
+                         }) |
+                         ranges::to<std::vector>;
   const auto available_enemies = world_model->theirs().robotsWhere().available().get();
 
-  // ---- パス1: 全候補点の生スコアを計算 ----
-  // 確定したパスを邪魔する点は BLOCKED_SCORE のままにする
-  constexpr double BLOCKED_SCORE = -1.0;
-  std::vector<std::vector<double>> raw_scores(
-    n_robots, std::vector<double>(n_cands, BLOCKED_SCORE));
-  for (size_t ri = 0; ri < n_robots; ++ri) {
-    for (size_t ci = 0; ci < n_cands; ++ci) {
-      if (world_model->isClearOfPass(forward_positions[ri], candidates[ci])) {
-        raw_scores[ri][ci] =
-          scorePoint(candidates[ci], forward_positions[ri], forward_positions, available_enemies);
+  // 確定したパスを邪魔する点は使わない
+  constexpr double UNUSABLE = -1.0;
+  // 点数の近い点の間で目標が揺れないよう、前回の目標を優遇する
+  constexpr double KEEP_TARGET_RATIO = 1.15;
+  std::vector<std::vector<double>> scores(
+    robots.size(), std::vector<double>(candidates.size(), UNUSABLE));
+  for (size_t ri = 0; ri < robots.size(); ++ri) {
+    const auto last = last_targets_.find(robots[ri].id);
+    for (size_t ci = 0; ci < candidates.size(); ++ci) {
+      if (!world_model->isClearOfPass(positions[ri], candidates[ci])) {
+        continue;
+      }
+      scores[ri][ci] = scorePoint(candidates[ci], positions[ri], positions, available_enemies);
+      if (last != last_targets_.end() && (last->second - candidates[ci]).norm() < 1e-3) {
+        scores[ri][ci] *= KEEP_TARGET_RATIO;
       }
     }
   }
 
-  // ---- 上位K点に絞ってハンガリアン行列を縮小 ----
-  // ロボット間でmax取りしてK点を選ぶことで全ロボットの選好を担保する
-  constexpr size_t MIN_TOP_K = 20;
-  const size_t top_k = std::min(n_cands, std::max(MIN_TOP_K, 4 * n_robots));
-
-  std::vector<size_t> top_indices(n_cands);
-  std::iota(top_indices.begin(), top_indices.end(), 0u);
-  if (n_cands > top_k) {
-    std::partial_sort(
-      top_indices.begin(), top_indices.begin() + static_cast<ptrdiff_t>(top_k), top_indices.end(),
-      [&](size_t a, size_t b) {
-        double max_a = 0.0, max_b = 0.0;
-        for (size_t ri = 0; ri < n_robots; ++ri) {
-          max_a = std::max(max_a, raw_scores[ri][a]);
-          max_b = std::max(max_b, raw_scores[ri][b]);
-        }
-        return max_a > max_b;
-      });
-    top_indices.resize(top_k);
-  }
-  if (world_model->pass_line) {
-    // 上位がパスの線の片側に偏っても、全員が別々の点へ行けるように、使える点を台数分ずつ足す
-    for (const auto & scores : raw_scores) {
-      std::vector<size_t> usable;
-      for (size_t ci = 0; ci < n_cands; ++ci) {
-        if (scores[ci] != BLOCKED_SCORE) {
-          usable.push_back(ci);
-        }
-      }
-      const size_t count = std::min(n_robots, usable.size());
-      std::ranges::partial_sort(
-        usable, usable.begin() + static_cast<ptrdiff_t>(count), std::ranges::greater{},
-        [&scores](size_t ci) { return scores[ci]; });
-      for (size_t i = 0; i < count; ++i) {
-        if (std::ranges::find(top_indices, usable[i]) == top_indices.end()) {
-          top_indices.push_back(usable[i]);
+  // 点数の高い組から 1 台ずつ決める。決めた点はほかの機体に使わせないので、目標は重ならない
+  std::vector<std::optional<Point>> targets(robots.size());
+  for (size_t n = 0; n < robots.size(); ++n) {
+    double best_score = UNUSABLE;
+    size_t best_ri = 0;
+    size_t best_ci = 0;
+    for (size_t ri = 0; ri < robots.size(); ++ri) {
+      for (size_t ci = 0; !targets[ri] && ci < candidates.size(); ++ci) {
+        if (scores[ri][ci] > best_score) {
+          best_score = scores[ri][ci];
+          best_ri = ri;
+          best_ci = ci;
         }
       }
     }
-  }
-
-  // ---- パス2: 上位K点にヒステリシスボーナスを適用してスコア行列を構築 ----
-  const size_t n_top = top_indices.size();
-  std::vector<std::vector<double>> score_matrix(n_robots, std::vector<double>(n_top));
-
-  for (size_t ri = 0; ri < n_robots; ++ri) {
-    const uint8_t robot_id = robots[ri].id;
-    const auto last_it = last_targets_.find(robot_id);
-
-    for (size_t ki = 0; ki < n_top; ++ki) {
-      const size_t ci = top_indices[ki];
-      double s = raw_scores[ri][ci];
-
-      // ヒステリシス引力: BONUS * exp(-dist²/(2σ²)) で前回目標付近を優遇
-      if (last_it != last_targets_.end()) {
-        const double dist = (candidates[ci] - last_it->second).norm();
-        constexpr double HYSTERESIS_BONUS = 0.3;
-        constexpr double HYSTERESIS_SIGMA = 1.0;
-        s *= 1.0 + HYSTERESIS_BONUS *
-                     std::exp(-dist * dist / (2.0 * HYSTERESIS_SIGMA * HYSTERESIS_SIGMA));
-      }
-      score_matrix[ri][ki] = s;
-
-      if (ri == 0 && visualizer) {
-        visualizer->drawCircle(candidates[ci], std::max(s, 0.0) * 0.2, "lime", 3, 0.4);
-      }
+    if (best_score == UNUSABLE) {
+      break;
+    }
+    targets[best_ri] = candidates[best_ci];
+    for (auto & row : scores) {
+      row[best_ci] = UNUSABLE;
     }
   }
 
-  double global_max = 1e-9;
-  for (const auto & row : score_matrix) {
-    for (double v : row) global_max = std::max(global_max, v);
-  }
-
-  auto solution = getOptimalAssignmentsWithCost(n_robots, n_top, [&](int ri, int ki) {
-    // 使える点のコストは 1 以下。台数より大きくして、ほかの全員が損をしても使わせない
-    return raw_scores[ri][top_indices[ki]] == BLOCKED_SCORE
-             ? static_cast<double>(n_robots + 1)
-             : 1.0 - score_matrix[ri][ki] / global_max;
-  });
-
-  // ---- 目標点の適用とヒステリシス更新 ----
-  for (size_t i = 0; i < n_robots; ++i) {
-    const int ki = solution[i];
-    const uint8_t robot_id = robots[i].id;
-
-    if (ki < 0 || static_cast<size_t>(ki) >= n_top) {
-      RCLCPP_WARN(
-        rclcpp::get_logger("ForwardSession"),
-        "Invalid assignment index (%d) for robot %d. Skipping.", ki, robot_id);
-      continue;
-    }
-
-    const size_t ci = top_indices[ki];
-    // 使える点がなければ、線を横切らず、自分の側で待つ
-    const bool is_blocked = raw_scores[i][ci] == BLOCKED_SCORE;
-    const Point target =
-      is_blocked ? world_model->getWaitPointOffPass(forward_positions[i]) : candidates[ci];
-
-    // ヒステリシス: 生スコアで15%以上改善しない限り目標を切り替えない
-    bool should_update = true;
-    auto last_it = last_targets_.find(robot_id);
-    if (
-      last_it != last_targets_.end() &&
-      world_model->isClearOfPass(forward_positions[i], last_it->second)) {
-      auto score_it = last_scores_.find(robot_id);
-      const double old_raw_score = (score_it != last_scores_.end()) ? score_it->second : 0.0;
-      constexpr double MIN_IMPROVEMENT = 0.15;
-      if (is_blocked || raw_scores[i][ci] < old_raw_score * (1.0 + MIN_IMPROVEMENT)) {
-        should_update = false;
-      }
-    }
-
-    Point final_target = target;
-    if (!should_update) {
-      final_target = last_it->second;  // last_it有効: should_update=falseはlast_it!=end()の場合のみ
-    }
-
-    if (should_update) {
-      last_targets_[robot_id] = target;
-      last_scores_[robot_id] = raw_scores[i][ci];
-    }
-
-    forward_skills[i]->setParameter("front_point", final_target);
-    forward_skills[i]->setParameter("back_point", final_target);
-
-    if (visualizer) {
-      visualizer->drawCircle(final_target, 0.25, "magenta", 8, 0.9);
-      if (!should_update) {
-        visualizer->drawLine(final_target, target, "orange", 3);
-      }
-    }
-  }
-
+  visualizer->layer = "skill/forward";
   std::vector<crane_msgs::msg::RobotCommand> robot_commands;
-  for (auto & skill : forward_skills) {
-    skill->run();
-    robot_commands.emplace_back(skill->getRobotCommand());
+  for (size_t ri = 0; ri < robots.size(); ++ri) {
+    const uint8_t id = robots[ri].id;
+    if (!targets[ri]) {
+      // 使える点がなければ、線を横切らず、自分の側で待つ。計測の揺れで離れる向きが
+      // 変わらないよう、前回の目標が線を邪魔せず、ほかの機体に取られない間は変えない
+      const auto last = last_targets_.find(id);
+      const bool keeps_last = last != last_targets_.end() &&
+                              world_model->isClearOfPass(positions[ri], last->second) &&
+                              std::ranges::none_of(targets, [&](const auto & target) {
+                                return target && (*target - last->second).norm() < 1e-3;
+                              });
+      targets[ri] = keeps_last ? last->second : world_model->getWaitPointOffPass(positions[ri]);
+    }
+    last_targets_[id] = *targets[ri];
+
+    PositionCommandWrapper command("forward", id, world_model);
+    command.setTargetPosition(*targets[ri])
+      .lookAtBall()
+      .setMaxVelocity("ForwardSession::max_vel", 1.5);
+    command.addPlanningFactor("forward", "RUNNING");
+    robot_commands.push_back(command.getMsg());
+    visualizer->drawCircle(*targets[ri], 0.25, "magenta", 8, 0.9);
   }
   return {SessionBase::Status::RUNNING, robot_commands};
 }

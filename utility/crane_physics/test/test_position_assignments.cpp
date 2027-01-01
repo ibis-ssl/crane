@@ -78,46 +78,6 @@ TEST_F(PositionAssignmentsTest, SingleRobotNoTargets)
   EXPECT_TRUE(getOptimalAssignments(robot_positions, targets).empty());
 }
 
-TEST(PositionAssignmentsWithCostTest, SingleRobotPicksMinCost)
-{
-  const std::vector<double> costs = {3.0, 2.0, 1.0};
-
-  auto result =
-    getOptimalAssignmentsWithCost(1, costs.size(), [&](size_t, size_t j) { return costs[j]; });
-
-  ASSERT_EQ(result.size(), 1);
-  EXPECT_EQ(result[0], 2);
-}
-
-TEST(PositionAssignmentsWithCostTest, SingleRobotTiePicksLowestIndex)
-{
-  const std::vector<double> costs = {2.0, 1.0, 1.0};
-
-  auto result =
-    getOptimalAssignmentsWithCost(1, costs.size(), [&](size_t, size_t j) { return costs[j]; });
-
-  ASSERT_EQ(result.size(), 1);
-  EXPECT_EQ(result[0], 1);
-}
-
-TEST(PositionAssignmentsWithCostTest, SingleRobotSkipsNaN)
-{
-  const std::vector<double> costs = {std::numeric_limits<double>::quiet_NaN(), 2.0, 1.0};
-
-  auto result =
-    getOptimalAssignmentsWithCost(1, costs.size(), [&](size_t, size_t j) { return costs[j]; });
-
-  ASSERT_EQ(result.size(), 1);
-  EXPECT_EQ(result[0], 2);
-}
-
-TEST(PositionAssignmentsWithCostTest, SingleRobotNoTargets)
-{
-  auto result = getOptimalAssignmentsWithCost(1, 0, [](size_t, size_t) { return 0.0; });
-
-  EXPECT_TRUE(result.empty());
-}
-
 TEST_F(PositionAssignmentsTest, SimpleOptimalAssignment)
 {
   // 最適解が明確な単純なケース

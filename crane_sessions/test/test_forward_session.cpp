@@ -27,7 +27,7 @@ protected:
     msg.play_situation.command.value = crane_msgs::msg::PlaySituation::INPLAY;
     // 候補が x = 0.5, 1.0、y = -0.5, 0, 0.5 の 6 点だけになる広さ
     msg.field_info.x = 4;
-    msg.field_info.y = 1;
+    msg.field_info.y = 2;
   }
 
   void setRobots(const std::vector<Point> & positions)
@@ -164,6 +164,62 @@ TEST_F(ForwardSessionTest, TargetsAreDistinctAndClearOfPass)
       targets.push_back(target);
     }
     ASSERT_EQ(targets.size(), ROBOTS);
+  }
+}
+
+// 周期をまたいで前回の目標を優遇しても、2 台が同じ点へ向かわない。ライン際でも待たない
+TEST_F(ForwardSessionTest, TargetsStayDistinctWhileRobotsMove)
+{
+  msg.field_info.x = 12;
+  msg.field_info.y = 9;
+  msg.penalty_area_size.x = 1.8;
+  msg.penalty_area_size.y = 3.6;
+  msg.goal_size.y = 1.8;
+  constexpr uint8_t ROBOTS = 5;
+  constexpr double STEP = 0.05;
+  std::mt19937 random(1);
+  const auto uniform = [&](double min, double max) {
+    return std::uniform_real_distribution<double>(min, max)(random);
+  };
+  for (int scene = 0; scene < 10; ++scene) {
+    std::vector<Point> robots;
+    std::vector<Vector2> enemy_velocities;
+    msg.robot_info_theirs.clear();
+    for (uint8_t id = 0; id < ROBOTS; ++id) {
+      robots.emplace_back(uniform(0.0, 5.0), uniform(-4.0, 4.0));
+      crane_msgs::msg::RobotInfo enemy;
+      enemy.id = id;
+      enemy.available_vision = true;
+      enemy.pose.x = uniform(0.0, 5.0);
+      enemy.pose.y = uniform(-4.0, 4.0);
+      msg.robot_info_theirs.push_back(enemy);
+      enemy_velocities.emplace_back(uniform(-1.0, 1.0), uniform(-1.0, 1.0));
+    }
+    session.reset();
+    for (int cycle = 0; cycle < 60; ++cycle) {
+      // 割り当てはそのままで、状況だけが変わる
+      if (cycle == 0) {
+        setRobots(robots);
+      }
+      for (uint8_t id = 0; id < ROBOTS; ++id) {
+        msg.robot_info_ours[id].pose.x = robots[id].x();
+        msg.robot_info_ours[id].pose.y = robots[id].y();
+        msg.robot_info_theirs[id].pose.x += enemy_velocities[id].x() * STEP;
+        msg.robot_info_theirs[id].pose.y += enemy_velocities[id].y() * STEP;
+      }
+      wm->update(msg);
+      const auto targets = getTargets();
+      ASSERT_EQ(targets.size(), ROBOTS);
+      for (size_t i = 0; i < targets.size(); ++i) {
+        EXPECT_LE(std::abs(targets[i].y()), 4.3) << "scene " << scene << " cycle " << cycle;
+        for (size_t j = 0; j < i; ++j) {
+          EXPECT_GT((targets[i] - targets[j]).norm(), 0.1)
+            << "scene " << scene << " cycle " << cycle;
+        }
+        const Vector2 to_target = targets[i] - robots[i];
+        robots[i] += to_target.normalized() * std::min(to_target.norm(), 1.5 * STEP);
+      }
+    }
   }
 }
 }  // namespace crane
