@@ -91,6 +91,8 @@ PREPARE_RECOVERY_TIMEOUT = 5
 
 # キックオフの前に、両チームが配置につくのを待つ上限 [秒]
 TEAMS_READY_TIMEOUT = 90
+# 配置につかないチームがある間、STOP を出し直す間隔 [秒]
+STOP_REISSUE_INTERVAL = 10
 # 自陣ゴールの中央からこの距離 [m] に機体がいれば、そのチームは配置についたとみなす
 KEEPER_DISTANCE = 1.5
 
@@ -302,6 +304,9 @@ class MatchController:
 
         チームのプログラムは、審判や Vision より遅れて動き出す。待たずに始めると、
         先に動いたほうが無人のゴールへ蹴り込む。
+
+        起動の途中で STOP を受け損ねたチームは、次のコマンドまで動かない。動き出すまで、
+        HALT を挟んで STOP を出し直す。
         """
         print(f"両チームが配置につくのを待機中（最大{timeout}秒）...")
         sock = self._create_multicast_socket(
@@ -313,8 +318,14 @@ class MatchController:
         own_goal_x = {"YELLOW": FIELD_HALF_LENGTH, "BLUE": -FIELD_HALF_LENGTH}
         ready: set[str] = set()
         start = time.time()
+        next_reissue = start + STOP_REISSUE_INTERVAL
         try:
             while time.time() - start < timeout:
+                if time.time() >= next_reissue:
+                    self.send_command(state_pb2.Command.HALT)
+                    time.sleep(1)
+                    self.send_command(state_pb2.Command.STOP)
+                    next_reissue = time.time() + STOP_REISSUE_INTERVAL
                 try:
                     data, _ = sock.recvfrom(65536)
                 except TimeoutError:
@@ -467,14 +478,14 @@ class MatchController:
             self.place_ball_at_designated_position(referee_msg)
         return False
 
-    def start_match_sequence(self) -> bool:
-        """最初のキックオフを指示する。その後の NORMAL_START は GC が自動で出す"""
-        print("キックオフを指示...")
+    def send_command(self, command_type, for_team=common_pb2.UNKNOWN) -> bool:
+        """審判コマンドを直接指示する"""
         input_msg = ssl_gc_api_pb2.Input()
         command = input_msg.change.new_command_change.command
-        command.type = state_pb2.Command.KICKOFF
-        command.for_team = common_pb2.YELLOW
-        return asyncio.run(self.send_input(input_msg, "KICKOFF (YELLOW)"))
+        command.type = command_type
+        command.for_team = for_team
+        type_name = state_pb2.Command.Type.Name(command_type)
+        return asyncio.run(self.send_input(input_msg, f"Command: {type_name}"))
 
     def monitor_match(self, max_duration: int = 180) -> bool:
         """試合を監視（Protocol Buffers使用、STOP自動回復付き）"""
@@ -803,8 +814,8 @@ class MatchController:
         if not self.wait_for_teams_ready():
             return 1
 
-        # 試合開始シーケンス
-        if not self.start_match_sequence():
+        # 最初のキックオフ。その後の NORMAL_START は GC が自動で出す
+        if not self.send_command(state_pb2.Command.KICKOFF, common_pb2.YELLOW):
             return 1
 
         # 試合監視
