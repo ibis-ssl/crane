@@ -7,6 +7,10 @@
 #include <algorithm>
 #include <cmath>
 #include <crane_geometry/ddps.hpp>
+#include <crane_msg_wrappers/pass_planner.hpp>
+#include <crane_msg_wrappers/pass_rating.hpp>
+#include <crane_physics/ball_physics_model.hpp>
+#include <crane_physics/pass_kick.hpp>
 #include <crane_sessions/forward_session.hpp>
 #include <limits>
 #include <optional>
@@ -51,30 +55,37 @@ auto ForwardSession::computeCandidatePoints() const -> std::vector<Point>
   return candidates;
 }
 
+auto ForwardSession::getPassOpenness(const Point & p) const -> double
+{
+  // パスの計画と同じ球速と敵の動きで見積もる。違う見方をすると、計画がパスを出せない場所で待つ
+  const auto & feasibility = PassPlannerConfig().feasibility;
+  const Point & ball_pos = world_model->ball().pos;
+  const double deceleration = world_model->ball().getPhysicsModel()->getDeceleration();
+  const auto pass = planStraightPass(
+    (p - ball_pos).norm(), feasibility.desired_arrival_speed, deceleration,
+    feasibility.min_initial_speed, feasibility.max_initial_speed);
+  const auto rating =
+    ratePassCandidate(world_model.get(), ball_pos, p, {pass.initial_speed, deceleration});
+  // 対戦の記録では、蹴った時点の敵の余裕が 0.2 秒未満のパスは 1 割台、0.4 秒以上なら 6〜7 割が
+  // 通り、0.7 秒を超えてもほとんど増えなかった
+  constexpr double ENOUGH_SLACK = 0.6;  // [s]
+  // 全部の点が塞がっていても、ほかの項で優劣が付くように残す
+  constexpr double MIN_OPENNESS = 0.1;
+  // intercept_score は、敵の余裕の秒数を 0〜1 に収めたもの
+  const double slack_score = std::min(rating.intercept_score / ENOUGH_SLACK, 1.0);
+  return std::max(slack_score * rating.shadow_score, MIN_OPENNESS);
+}
+
 auto ForwardSession::scorePoint(
   const Point & p, const Point & robot_pos, const std::vector<Point> & forward_positions,
-  const RobotList & available_enemies) const -> double
+  const RobotList & available_enemies, double pass_openness) const -> double
 {
   double score = 1.0;
   const auto & ball = world_model->ball();
   const auto their_goal_center = world_model->getAttackGoalCenter();
 
-  // 1. パス受取スコア（チップキック考慮済みパスライン上の敵距離）
-  //    ボール近傍 CHIP_KICK_CLEAR_RADIUS 以内の敵はチップで越せるため線分評価から除外する。
-  //    これによりコーナー等の長いパス線が、ボール直近の敵を理由に不当に減点されない。
-  constexpr double CHIP_KICK_CLEAR_RADIUS = 1.5;
-  RobotList chippable_filtered;
-  chippable_filtered.reserve(available_enemies.size());
-  for (const auto & enemy : available_enemies) {
-    if ((enemy->pose.pos - ball.pos).norm() > CHIP_KICK_CLEAR_RADIUS) {
-      chippable_filtered.push_back(enemy);
-    }
-  }
-  auto nearest_enemy =
-    world_model->getNearestRobotWithDistanceFromSegment(Segment{ball.pos, p}, chippable_filtered);
-  if (nearest_enemy) {
-    score *= std::clamp(nearest_enemy->distance, 0.2, 2.0) / 2.0;
-  }
+  // 1. パスの通りやすさ
+  score *= pass_openness;
 
   // 2. ボール距離（近すぎ/遠すぎ回避）
   const double dist_to_ball = (p - ball.pos).norm();
@@ -129,6 +140,10 @@ auto ForwardSession::calculatePositionCommand(const std::vector<RobotIdentifier>
                          ranges::to<std::vector>;
   const auto available_enemies = world_model->theirs().robotsWhere().available().get();
 
+  const auto pass_openness =
+    candidates | ranges::views::transform([this](const Point & p) { return getPassOpenness(p); }) |
+    ranges::to<std::vector>;
+
   // 確定したパスを邪魔する点は使わない
   constexpr double UNUSABLE = -1.0;
   // 点数の近い点の間で目標が揺れないよう、前回の目標を優遇する
@@ -141,7 +156,8 @@ auto ForwardSession::calculatePositionCommand(const std::vector<RobotIdentifier>
       if (!world_model->isClearOfPass(positions[ri], candidates[ci])) {
         continue;
       }
-      scores[ri][ci] = scorePoint(candidates[ci], positions[ri], positions, available_enemies);
+      scores[ri][ci] =
+        scorePoint(candidates[ci], positions[ri], positions, available_enemies, pass_openness[ci]);
       if (last != last_targets_.end() && (last->second - candidates[ci]).norm() < 1e-3) {
         scores[ri][ci] *= KEEP_TARGET_RATIO;
       }

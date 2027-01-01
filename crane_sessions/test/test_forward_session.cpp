@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <crane_geometry/geometry_operations.hpp>
+#include <crane_msg_wrappers/pass_rating.hpp>
 #include <crane_sessions/forward_session.hpp>
 #include <memory>
 #include <optional>
@@ -221,6 +222,61 @@ TEST_F(ForwardSessionTest, TargetsStayDistinctWhileRobotsMove)
       }
     }
   }
+}
+
+class ForwardSessionOpenPositionTest : public ForwardSessionTest
+{
+protected:
+  void SetUp() override
+  {
+    ForwardSessionTest::SetUp();
+    msg.field_info.x = 12;
+    msg.field_info.y = 9;
+    msg.penalty_area_size.x = 1.8;
+    msg.penalty_area_size.y = 3.6;
+    msg.goal_size.y = 1.8;
+  }
+
+  void setEnemies(const std::vector<Point> & positions)
+  {
+    msg.robot_info_theirs.clear();
+    for (const auto & position : positions) {
+      crane_msgs::msg::RobotInfo robot;
+      robot.id = msg.robot_info_theirs.size();
+      robot.available_vision = true;
+      robot.pose.x = position.x();
+      robot.pose.y = position.y();
+      msg.robot_info_theirs.push_back(robot);
+    }
+  }
+
+  auto getEnemySlack(const Point & target) -> double
+  {
+    return ratePassCandidate(wm.get(), wm->ball().pos, target, {2.0, 0.36}).intercept_score;
+  }
+};
+
+// ボールのすぐ前に敵がいても、直進のパスでは越せない。敵の陰では待たない
+TEST_F(ForwardSessionOpenPositionTest, AvoidsShadowOfEnemyNearBall)
+{
+  setEnemies({Point(0.8, 0.0)});
+  const Point behind_enemy(2.5, 0.0);
+  setRobots({behind_enemy});
+  const Point target = getTargets().front();
+  EXPECT_GT(getEnemySlack(target), getEnemySlack(behind_enemy) + 0.1) << target.transpose();
+}
+
+// 選んだ後に敵が線へ入ったら、別の場所へ移る
+TEST_F(ForwardSessionOpenPositionTest, LeavesTargetAfterEnemyBlocksIt)
+{
+  setRobots({Point(2.5, 1.0)});
+  const Point first = getTargets().front();
+  setEnemies({first * 0.5});
+  // 割り当て直すと前の目標を忘れるので、状況だけを更新する
+  wm->update(msg);
+  const Point second = getTargets().front();
+  EXPECT_GT((second - first).norm(), 0.1);
+  EXPECT_GT(getEnemySlack(second), getEnemySlack(first));
 }
 }  // namespace crane
 

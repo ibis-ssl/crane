@@ -55,10 +55,13 @@ private:
   /// @brief 攻撃エリアの候補点グリッドを生成する（PA内・フィールド外を除外済み）
   auto computeCandidatePoints() const -> std::vector<Point>;
 
+  /// @brief ボールから p へ直進で蹴ったとき、敵に取られにくい度合い（0.1〜1.0）
+  auto getPassOpenness(const Point & p) const -> double;
+
   /// @brief 候補点のスコアを計算する（乗算合成）
   auto scorePoint(
     const Point & p, const Point & robot_pos, const std::vector<Point> & forward_positions,
-    const RobotList & available_enemies) const -> double;
+    const RobotList & available_enemies, double pass_openness) const -> double;
 
   /// ロボット ID ごとの前回の目標
   std::unordered_map<uint8_t, Point> last_targets_;
