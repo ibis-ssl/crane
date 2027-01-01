@@ -88,6 +88,21 @@ TEST_F(InitialRobotTest, DefaultPublishesNothingWithoutReferee)
   EXPECT_FALSE(situation.has_value());
 }
 
+// 起動時に 1 回だけ配信した状況を、後から受信を始めたノードも受け取る
+TEST_F(InitialRobotTest, LateSubscriberReceivesCurrentSituation)
+{
+  start("HALT");
+  referee(RefereeCommand::STOP, 7);
+  std::optional<uint32_t> late_situation;
+  const auto late_sub = io->create_subscription<PlaySituation>(
+    "/test_initial_session/play_situation", rclcpp::QoS(1).transient_local(),
+    [&](const PlaySituation & msg) { late_situation = msg.command.value; });
+  // 同じコマンドの定期再送では、状況は配信し直されない
+  referee(RefereeCommand::STOP, 7);
+  spin(300ms);
+  EXPECT_EQ(late_situation, PlaySituation::STOP);
+}
+
 TEST_F(InitialRobotTest, StaysWithoutReferee)
 {
   start("ROBOT_TEST");

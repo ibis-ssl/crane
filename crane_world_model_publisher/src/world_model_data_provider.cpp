@@ -229,7 +229,7 @@ WorldModelDataProvider::WorldModelDataProvider(rclcpp::Node & node)
 
   // /play_situationのトピック統計はsession_controllerで取得
   sub_play_situation = node.create_subscription<crane_msgs::msg::PlaySituation>(
-    "/play_situation", 1,
+    "/play_situation", rclcpp::QoS(1).transient_local(),
     [this](const crane_msgs::msg::PlaySituation msg) { latest_play_situation = msg; });
 
   sub_robot_feedback = node.create_subscription<crane_msgs::msg::RobotFeedbackArray>(
