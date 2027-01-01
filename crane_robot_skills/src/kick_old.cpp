@@ -113,7 +113,10 @@ void KickOld::initialize()
           std::asin(std::clamp(lateral_ratio, -1., 1.)), -MAX_CORRECTION, MAX_CORRECTION);
       }
 
-      if (getParameter<bool>("orbit_ball") && orbitBall(kick_theta)) {
+      if (!getParameter<bool>("orbit_ball")) {
+        orbit_started_at_.reset();
+        is_orbit_blocked_ = false;
+      } else if (orbitBall(kick_theta)) {
         return Status::RUNNING;
       }
 
@@ -213,7 +216,7 @@ auto KickOld::orbitBall(double kick_theta) -> bool
   }
 
   if (!orbit_started_at_) {
-    is_orbit_blocked_ &= position_error > START_ANGLE || heading_error > MAX_KICK_HEADING_ERROR;
+    is_orbit_blocked_ &= !isBehindBall() || heading_error > MAX_KICK_HEADING_ERROR;
     if (is_orbit_blocked_ || position_error <= START_ANGLE) {
       return false;
     }

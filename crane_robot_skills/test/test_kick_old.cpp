@@ -126,6 +126,14 @@ TEST(KickOldTest, OrbitsBallWithoutKickingUntilAligned)
   }
   EXPECT_FLOAT_EQ(skill.getRobotCommand().dribble_power, 0.0f);
   EXPECT_FLOAT_EQ(kickPower(10.0, 60.0), 0.0f);
+  // 球の横速度で補正した向きにそろっても、蹴ってよい位置に入っていなければ、解除しない
+  skill.setParameter("use_target_kick_speed", true);
+  msg.ball_info.velocity.x = 0.9;
+  kickPower(-22.0, 105.0);
+  kickPower(-18.0, 125.0);
+  EXPECT_FALSE(isKicking());
+  msg.ball_info.velocity.x = 0.0;
+  skill.setParameter("use_target_kick_speed", false);
   EXPECT_GT(kickPower(10.0, 85.0), 0.0f);
 }
 }  // namespace crane
