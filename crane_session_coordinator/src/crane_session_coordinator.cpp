@@ -45,7 +45,8 @@ SessionCoordinatorComponent::SessionCoordinatorComponent(const rclcpp::NodeOptio
     std::make_unique<RobotAllocator>(config_manager_, session_registry_, get_logger());
 
   play_situation_sub = create_subscription<crane_msgs::msg::PlaySituation>(
-    "/play_situation", 1, [this](const crane_msgs::msg::PlaySituation & msg) {
+    "/play_situation", rclcpp::QoS(1).transient_local(),
+    [this](const crane_msgs::msg::PlaySituation & msg) {
       play_situation = msg;
       // TODO(HansRobo): 実装
       if (not world_model_ready) {

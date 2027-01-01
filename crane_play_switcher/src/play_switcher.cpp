@@ -23,7 +23,10 @@ namespace crane
 {
 PlaySwitcher::PlaySwitcher(const rclcpp::NodeOptions & options)
 : Node("crane_play_switcher", options),
-  play_situation_pub(create_publisher<crane_msgs::msg::PlaySituation>("/play_situation", 10))
+  // 試合状況は変わったときにしか配信しない。後から起動したノードにも、今の状況を届ける
+  play_situation_pub(
+    create_publisher<crane_msgs::msg::PlaySituation>(
+      "/play_situation", rclcpp::QoS(1).transient_local()))
 {
   world_model = std::make_shared<WorldModelWrapper>(*this);
 

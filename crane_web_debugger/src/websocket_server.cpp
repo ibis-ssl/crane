@@ -398,7 +398,8 @@ public:
       [this](const crane_msgs::msg::RobotCommands::SharedPtr msg) { broadcastRobotCommands(msg); });
 
     play_situation_sub_ = this->create_subscription<crane_msgs::msg::PlaySituation>(
-      "/play_situation", 10, [this](const crane_msgs::msg::PlaySituation::SharedPtr msg) {
+      "/play_situation", rclcpp::QoS(1).transient_local(),
+      [this](const crane_msgs::msg::PlaySituation::SharedPtr msg) {
         {
           std::lock_guard<std::mutex> lock(game_info_mutex_);
           latest_play_situation_ = msg;
