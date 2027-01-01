@@ -34,6 +34,8 @@ def test_turn(field):
             field.send_ball(*start)
             wait_for_robots(field, {0: keeper, 1: robot})
             comm.change_referee_command("FORCE_START", KICKOFF_DELAY)
+            # 試合が動き出すと機体は止まった球へ向かうので、転がす瞬間に元の位置へ戻す
+            field.send_yellow_robot(1, *robot, direction)
             field.send_ball(*start, -3.0 * unit[0], -3.0 * unit[1])
             trace = []
             last = None
