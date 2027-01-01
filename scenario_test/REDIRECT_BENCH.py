@@ -20,7 +20,7 @@ CASES = [
 ]
 
 
-def trial(field: Field, angle, side, robot_id, speed, offset):
+def trial(field: Field, log, angle, side, robot_id, speed, offset):
     comm = field.comm
     comm.change_referee_command("STOP", 1.0)
     field.send_empty_world()
@@ -46,15 +46,7 @@ def trial(field: Field, angle, side, robot_id, speed, offset):
         r = w.get_yellow_robots().get(robot_id)
         t = w.get_timestamp()
         if r and (not samples or t > samples[-1][0]):
-            samples.append(
-                (
-                    t,
-                    b.x,
-                    b.y,
-                    r.x,
-                    r.y,
-                )
-            )
+            samples.append((t, b.x, b.y, r.x, r.y, r.orientation, time.time()))
         time.sleep(0.003)
     out = {
         "angle": angle,
@@ -65,6 +57,45 @@ def trial(field: Field, angle, side, robot_id, speed, offset):
         "kicked": False,
     }
     d = [math.hypot(s[1] - s[3], s[2] - s[4]) for s in samples]
+    # 最も近づいた瞬間の前後を、機体から見た球の位置で残す（前が +x、左が +y）[mm]
+    m = next(
+        (
+            k
+            for k, x in enumerate(d)
+            if x < 0.13 and math.hypot(samples[k][1] - sx, samples[k][2] - sy) > 0.5
+        ),
+        None,
+    )
+    if m is None and d:
+        m = min(range(len(d)), key=d.__getitem__)
+    if m is not None:
+        rel = []
+        for t, bx, by, x, y, th, _ in samples[max(0, m - 6) : m + 5]:
+            c, n = math.cos(th), math.sin(th)
+            dx, dy = bx - x, by - y
+            rel.append(
+                (
+                    round((t - samples[m][0]) * 1000),
+                    round(1000 * (c * dx + n * dy)),
+                    round(1000 * (-n * dx + c * dy)),
+                    round(math.degrees(th)),
+                    round(x, 2),
+                    round(y, 2),
+                )
+            )
+        out["rel"] = rel
+        time.sleep(0.2)
+        wall = samples[m][6]
+        out["log"] = [
+            (
+                kind,
+                round(q["t"] - wall, 2),
+                {a: b for a, b in q.items() if a not in ("t", "kind", "robot")},
+            )
+            for kind in ("factors", "kick_command")
+            for q in log.between(kind, wall - 1.2, wall + 0.3)
+            if q.get("robot", robot_id) == robot_id
+        ][-14:]
     # 最初に触れた後、機体から 0.25〜1.2 m 離れる間の球の向きと速さ
     i = next(
         (
@@ -98,20 +129,20 @@ def trial(field: Field, angle, side, robot_id, speed, offset):
     return out
 
 
-def test_redirect(field: Field):
+def test_redirect(field: Field, pass_plan_log):
     field.comm.change_referee_command("HALT", 0.1)
     field.send_empty_world()
     time.sleep(3.0)
     shard = int(os.environ.get("BENCH_SHARD", "0"))
     offset = (0.0, 0.1, -0.1, 0.2)[shard]
-    for repeat in range(3):
+    for repeat in range(2):
         for index, case in enumerate(CASES):
             if index % (len(CASES) // 2) == 0:
                 field.comm.change_referee_command("HALT", 0.1)
                 field.send_empty_world()
                 time.sleep(3.0)
             try:
-                result = trial(field, *case, offset)
+                result = trial(field, pass_plan_log, *case, offset)
             except AssertionError as e:
                 result = {"case": case, "kicked": False, "why": str(e)[:80]}
             result["repeat"] = repeat
