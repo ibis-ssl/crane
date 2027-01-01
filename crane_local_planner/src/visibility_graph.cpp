@@ -838,7 +838,7 @@ auto appendLookaheadVertices(
 }
 
 auto crashAvoidanceSpeedLimit(
-  const Point & position, const Vector2 & direction, const Point & enemy_position,
+  const Point & position, const Vector2 & direction, double speed, const Point & enemy_position,
   const Vector2 & enemy_velocity, double max_velocity, double deceleration,
   const CrashAvoidanceConfig & config) -> double
 {
@@ -863,7 +863,19 @@ auto crashAvoidanceSpeedLimit(
     std::sqrt(lag_speed * lag_speed + contact_speed * contact_speed + 2.0 * deceleration * gap) -
     lag_speed;
   const double max_approach = std::max(contact_speed, braking_speed) - enemy_approach;
-  return std::min(max_velocity, max_approach / approach_ratio);
+  const double limit = std::min(max_velocity, max_approach / approach_ratio);
+
+  // 止まっているときも、動き出した後にぶつかるかを見る。速さが NaN なら下限を使う
+  const double own_speed = std::max(config.speed_limit - config.safety_margin, speed);
+  const Vector2 relative_velocity = direction.normalized() * own_speed - enemy_velocity;
+  const double time_to_closest = std::max(0.0, to_enemy.dot(relative_velocity)) /
+                                 std::max(relative_velocity.squaredNorm(), 1e-9);
+  const double closest_distance = (to_enemy - relative_velocity * time_to_closest).norm();
+  const double clearance = std::clamp(
+    (closest_distance - config.collision_distance) /
+      (config.clear_distance - config.collision_distance),
+    0.0, 1.0);
+  return limit + (max_velocity - limit) * clearance;
 }
 
 auto isInsideStaticObstacle(const Point & point, const std::vector<Obstacle> & obstacles) -> bool

@@ -469,6 +469,10 @@ struct CrashAvoidanceConfig
   double contact_distance = 0.18;  ///< 2 台が接触する中心間距離 [m]
   /// 指令してから減速が始まるまでの遅れ [s]。8番機の実測は 0.21〜0.27
   double reaction_time = 0.25;
+  /// 最も近づくときの中心間距離がこれ以下なら、ぶつかる敵とみなす [m]
+  double collision_distance = 0.3;
+  /// 最も近づいてもこれ以上離れている敵は制限しない。間は滑らかにつなぐ [m]
+  double clear_distance = 0.5;
   /// 敵へ向かう成分は、敵がどれだけ速く迫っていてもこの値までは許す [m/s]。
   /// 0 にすると、敵へわずかでも向かう経路の上限がすべて 0 になり、横へ抜ける動きも止まる
   double min_approach_speed = 0.3;
@@ -478,10 +482,12 @@ struct CrashAvoidanceConfig
  * @brief 敵 1 台に対する接近速度の制限から、経路方向の速度上限を求める
  *
  * 遅れのあと減速して、接触する時点で許す相対接近速度まで落とせる速度を上限にする。
- * 経路方向の速度のうち、敵へ向かう成分だけを制限する。敵から離れる向きなら制限しない。
+ * 経路方向の速度のうち、敵へ向かう成分だけを制限する。敵から離れる向きと、
+ * 互いに今の速度で進めば十分に離れてすれ違う敵では制限しない。
  *
  * @param position 自機の位置
  * @param direction 進む向き（長さは問わない）
+ * @param speed 今の速さ [m/s]
  * @param enemy_position 敵の位置
  * @param enemy_velocity 敵の速度
  * @param max_velocity 制限前の速度上限 [m/s]
@@ -490,7 +496,7 @@ struct CrashAvoidanceConfig
  * @return 経路方向の速度上限 [m/s]。制限がなければ max_velocity
  */
 [[nodiscard]] auto crashAvoidanceSpeedLimit(
-  const Point & position, const Vector2 & direction, const Point & enemy_position,
+  const Point & position, const Vector2 & direction, double speed, const Point & enemy_position,
   const Vector2 & enemy_velocity, double max_velocity, double deceleration,
   const CrashAvoidanceConfig & config) -> double;
 
