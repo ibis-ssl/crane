@@ -112,11 +112,12 @@ TEST_F(PassPlannerTest, KicksFasterOnlyWhenEnemyIsClose)
   enemy.id = 1;
   enemy.available_vision = true;
   enemy.pose.x = 3.0;
-  enemy.pose.y = -1.0;
+  enemy.pose.y = -3.0;
   msg.robot_info_theirs.push_back(enemy);
   const auto slow = evaluate(slow_only);
   const auto fast = evaluate(config);
   EXPECT_GT(fast.flight.kick_speed, slow.flight.kick_speed);
+  ASSERT_GT(slow.rating.score, 0.0);
   EXPECT_GT(fast.rating.score, slow.rating.score);
 
   // 割り引くと遅い球のほうが上でも、採用の基準を満たすのが速い球だけなら、速い球を選ぶ
