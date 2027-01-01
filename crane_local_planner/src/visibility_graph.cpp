@@ -838,9 +838,9 @@ auto appendLookaheadVertices(
 }
 
 auto crashAvoidanceSpeedLimit(
-  const Point & position, const Vector2 & direction, double speed, const Point & enemy_position,
-  const Vector2 & enemy_velocity, double max_velocity, double deceleration,
-  const CrashAvoidanceConfig & config) -> double
+  const Point & position, const Vector2 & direction, const Vector2 & velocity,
+  const Point & enemy_position, const Vector2 & enemy_velocity, double max_velocity,
+  double deceleration, const CrashAvoidanceConfig & config) -> double
 {
   const Vector2 to_enemy = enemy_position - position;
   const double distance = to_enemy.norm();
@@ -865,15 +865,21 @@ auto crashAvoidanceSpeedLimit(
   const double max_approach = std::max(contact_speed, braking_speed) - enemy_approach;
   const double limit = std::min(max_velocity, max_approach / approach_ratio);
 
-  // 止まっているときも、動き出した後にぶつかるかを見る。速さが NaN なら下限を使う
-  const double own_speed = std::max(config.speed_limit - config.safety_margin, speed);
-  const Vector2 relative_velocity = direction.normalized() * own_speed - enemy_velocity;
-  const double time_to_closest = std::max(0.0, to_enemy.dot(relative_velocity)) /
-                                 std::max(relative_velocity.squaredNorm(), 1e-9);
-  const double closest_distance = (to_enemy - relative_velocity * time_to_closest).norm();
+  const auto closest_distance = [&](const Vector2 & own_velocity) {
+    const Vector2 relative_velocity = own_velocity - enemy_velocity;
+    const double time = std::max(0.0, to_enemy.dot(relative_velocity)) /
+                        std::max(relative_velocity.squaredNorm(), 1e-9);
+    return (to_enemy - relative_velocity * time).norm();
+  };
+  // 向きを変えた直後は、しばらく今の速度のまま進む。止まっていても、これから進む向きへ走り出す。
+  // どちらかでぶつかるなら制限する
+  const Vector2 current_velocity = velocity.allFinite() ? velocity : Vector2::Zero();
+  const double next_speed =
+    std::max(config.speed_limit - config.safety_margin, current_velocity.norm());
+  const double closest = std::min(
+    closest_distance(current_velocity), closest_distance(direction.normalized() * next_speed));
   const double clearance = std::clamp(
-    (closest_distance - config.collision_distance) /
-      (config.clear_distance - config.collision_distance),
+    (closest - config.collision_distance) / (config.clear_distance - config.collision_distance),
     0.0, 1.0);
   return limit + (max_velocity - limit) * clearance;
 }

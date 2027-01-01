@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <crane_local_planner/visibility_graph.hpp>
+#include <limits>
 
 namespace crane::visibility_graph
 {
@@ -569,7 +570,7 @@ TEST(FieldBoundaryTest, GoalOutsideFieldStillHasPath)
 }
 
 constexpr double CRASH_DECELERATION = 3.0;
-constexpr double CRASH_SPEED = 2.0;
+const Vector2 CRASH_VELOCITY(2.0, 0.0);
 
 TEST(CrashAvoidanceTest, NoLimitWhenFarOrMovingAway)
 {
@@ -578,15 +579,17 @@ TEST(CrashAvoidanceTest, NoLimitWhenFarOrMovingAway)
   const Vector2 still = Vector2::Zero();
   EXPECT_DOUBLE_EQ(
     crashAvoidanceSpeedLimit(
-      origin, Vector2(1, 0), CRASH_SPEED, Point(6.0, 0.0), still, 5.0, CRASH_DECELERATION, config),
+      origin, Vector2(1, 0), CRASH_VELOCITY, Point(6.0, 0.0), still, 5.0, CRASH_DECELERATION,
+      config),
     5.0);
   EXPECT_DOUBLE_EQ(
     crashAvoidanceSpeedLimit(
-      origin, Vector2(-1, 0), CRASH_SPEED, Point(0.4, 0.0), still, 5.0, CRASH_DECELERATION, config),
+      origin, Vector2(-1, 0), CRASH_VELOCITY, Point(0.4, 0.0), still, 5.0, CRASH_DECELERATION,
+      config),
     5.0);
   EXPECT_DOUBLE_EQ(
     crashAvoidanceSpeedLimit(
-      origin, Vector2::Zero(), CRASH_SPEED, Point(0.4, 0.0), still, 5.0, CRASH_DECELERATION,
+      origin, Vector2::Zero(), CRASH_VELOCITY, Point(0.4, 0.0), still, 5.0, CRASH_DECELERATION,
       config),
     5.0);
 }
@@ -600,18 +603,18 @@ TEST(CrashAvoidanceTest, LimitsApproachComponentNearEnemy)
   // 正面: 許す接近速度 1.5 - 0.3 = 1.2 m/s がそのまま上限になる
   EXPECT_NEAR(
     crashAvoidanceSpeedLimit(
-      origin, Vector2(1, 0), CRASH_SPEED, enemy, still, 5.0, CRASH_DECELERATION, config),
+      origin, Vector2(1, 0), CRASH_VELOCITY, enemy, still, 5.0, CRASH_DECELERATION, config),
     1.2, 1e-9);
   // 斜め 30 度: 敵へ向かう成分だけを制限するので、上限は 1/cos 倍
   const Vector2 oblique(std::cos(M_PI / 6), std::sin(M_PI / 6));
   EXPECT_NEAR(
     crashAvoidanceSpeedLimit(
-      origin, oblique, CRASH_SPEED, enemy, still, 5.0, CRASH_DECELERATION, config),
+      origin, oblique, CRASH_VELOCITY, enemy, still, 5.0, CRASH_DECELERATION, config),
     1.2 / std::cos(M_PI / 6), 1e-9);
   // もともと遅ければ制限しない
   EXPECT_DOUBLE_EQ(
     crashAvoidanceSpeedLimit(
-      origin, Vector2(1, 0), CRASH_SPEED, enemy, still, 1.0, CRASH_DECELERATION, config),
+      origin, Vector2(1, 0), CRASH_VELOCITY, enemy, still, 1.0, CRASH_DECELERATION, config),
     1.0);
 }
 
@@ -621,7 +624,7 @@ TEST(CrashAvoidanceTest, KeepsMinimumApproachWhenEnemyRushes)
   // 敵が 3 m/s で迫る: 引き算では負になるが、敵へ向かう成分は下限まで許す
   EXPECT_DOUBLE_EQ(
     crashAvoidanceSpeedLimit(
-      Point(0.0, 0.0), Vector2(1, 0), CRASH_SPEED, Point(0.4, 0.0), Vector2(-3.0, 0.0), 5.0,
+      Point(0.0, 0.0), Vector2(1, 0), CRASH_VELOCITY, Point(0.4, 0.0), Vector2(-3.0, 0.0), 5.0,
       CRASH_DECELERATION, config),
     config.min_approach_speed);
 }
@@ -633,7 +636,7 @@ TEST(CrashAvoidanceTest, LimitIsContinuousAcrossPerpendicular)
   for (const double angle : {M_PI_2 - 0.02, M_PI_2 + 0.02}) {
     EXPECT_DOUBLE_EQ(
       crashAvoidanceSpeedLimit(
-        Point(0.0, 0.0), Vector2(std::cos(angle), std::sin(angle)), CRASH_SPEED, Point(0.4, 0.0),
+        Point(0.0, 0.0), Vector2(std::cos(angle), std::sin(angle)), CRASH_VELOCITY, Point(0.4, 0.0),
         Vector2(-3.0, 0.0), 5.0, CRASH_DECELERATION, config),
       5.0);
   }
@@ -666,7 +669,7 @@ TEST(CrashAvoidanceTest, SlowsDownInTimeForEnemyAhead)
   for (const double enemy_approach : {0.0, 0.8}) {
     for (const double distance : {1.0, 1.5, 2.0}) {
       const double limit = crashAvoidanceSpeedLimit(
-        Point(0.0, 0.0), Vector2(1, 0), CRASH_SPEED, Point(distance, 0.0),
+        Point(0.0, 0.0), Vector2(1, 0), CRASH_VELOCITY, Point(distance, 0.0),
         Vector2(-enemy_approach, 0.0), 5.0, CRASH_DECELERATION, config);
       // 遅れのあいだ進んでから減速すると、接触する距離でちょうど許す接近速度になる
       const double approach = limit + enemy_approach;
@@ -683,7 +686,7 @@ TEST(CrashAvoidanceTest, DoesNotSlowDownForEnemyPassingClear)
   const CrashAvoidanceConfig config;
   const auto limit = [&config](double lateral, const Vector2 & enemy_velocity) {
     return crashAvoidanceSpeedLimit(
-      Point(0.0, 0.0), Vector2(1, 0), CRASH_SPEED, Point(1.0, lateral), enemy_velocity, 5.0,
+      Point(0.0, 0.0), Vector2(1, 0), CRASH_VELOCITY, Point(1.0, lateral), enemy_velocity, 5.0,
       CRASH_DECELERATION, config);
   };
   const Vector2 oncoming(-3.0, 0.0);
@@ -696,6 +699,30 @@ TEST(CrashAvoidanceTest, DoesNotSlowDownForEnemyPassingClear)
   for (const double lateral : {config.collision_distance, config.clear_distance}) {
     EXPECT_NEAR(limit(lateral - 1e-6, oncoming), limit(lateral + 1e-6, oncoming), 1e-3);
   }
+}
+
+TEST(CrashAvoidanceTest, KeepsLimitWhenCurrentVelocityLeadsToCollision)
+{
+  const CrashAvoidanceConfig config;
+  // 正面の敵をよける向きへ変えた直後。まだ前へ 3 m/s で進んでいる
+  EXPECT_LT(
+    crashAvoidanceSpeedLimit(
+      Point(0.0, 0.0), Vector2(1, 1), Vector2(3.0, 0.0), Point(0.8, 0.0), Vector2::Zero(), 5.0,
+      CRASH_DECELERATION, config),
+    3.0);
+  // ゆっくり進んでいて、横切る敵と出会う。速く走る前提で見ると、すれ違う敵に見える
+  EXPECT_LT(
+    crashAvoidanceSpeedLimit(
+      Point(0.0, 0.0), Vector2(1, 0), Vector2(0.25, 0.0), Point(0.3, 1.1), Vector2(0.0, -1.5), 5.0,
+      CRASH_DECELERATION, config),
+    3.5);
+  // 速度が分からなくても、上限は有限の値になる
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_DOUBLE_EQ(
+    crashAvoidanceSpeedLimit(
+      Point(0.0, 0.0), Vector2(1, 0), Vector2(nan, nan), Point(0.4, 0.0), Vector2::Zero(), 5.0,
+      CRASH_DECELERATION, config),
+    config.speed_limit - config.safety_margin);
 }
 
 TEST(BoxApproachTest, RobotStopsBeforeTheBox)

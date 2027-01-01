@@ -332,12 +332,12 @@ auto VisibilityGraphPlanner::addCrashAvoidanceFactor(
   if (command.local_planner_config.disable_crash_avoidance) {
     return;
   }
-  const double speed = std::hypot(command.current_velocity.x, command.current_velocity.y);
+  const Vector2 velocity(command.current_velocity.x, command.current_velocity.y);
   double limit = max_velocity;
   std::optional<uint8_t> nearest_enemy;
   for (const auto & enemy : world_model->theirs().robotsWhere().available().get()) {
     const double candidate = visibility_graph::crashAvoidanceSpeedLimit(
-      current, direction, speed, enemy->pose.pos, enemy->vel.linear, max_velocity, deceleration,
+      current, direction, velocity, enemy->pose.pos, enemy->vel.linear, max_velocity, deceleration,
       crash_avoidance_);
     if (candidate < limit) {
       limit = candidate;
