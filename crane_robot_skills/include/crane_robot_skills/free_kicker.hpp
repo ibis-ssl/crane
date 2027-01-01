@@ -81,7 +81,6 @@ private:
   auto isAligned() const -> bool;
 
   Point kick_target_{Point::Zero()};
-  Point standoff_{Point::Zero()};
   // APPROACH 後半で目標を最終 standoff に固定したか（ラッチ）。
   // 自機位置に依存して動く周回目標を追い続けると ALIGN 突入条件が満たせず、
   // 満たしたときには減速していない。ラッチ時のボール位置からボールが離れたら解除して再判定する
@@ -90,11 +89,9 @@ private:
   std::optional<Point> orbit_ball_pos_;  // 回り込み方を決めるのに使うボールの位置
   Point latched_standoff_{Point::Zero()};
 
-  bool kick_started_ = false;
-  std::chrono::steady_clock::time_point kick_started_time_{};
-
   std::optional<std::chrono::steady_clock::time_point> approach_entry_time_;
   std::optional<std::chrono::steady_clock::time_point> align_entry_time_;
+  std::optional<std::chrono::steady_clock::time_point> kick_started_at_;
   /// ALIGN で isAligned() が続いている間、その始まった時刻
   std::optional<std::chrono::steady_clock::time_point> settled_since_;
 
