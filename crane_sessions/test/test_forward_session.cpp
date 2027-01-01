@@ -93,6 +93,19 @@ TEST_F(ForwardSessionTest, LeavesLineWithoutUsablePoints)
   EXPECT_LT((targets[1] - outside).norm(), 1e-3);
 }
 
+// パスの線がなくなったら、待つだけの点には残らず、候補の点へ戻る
+TEST_F(ForwardSessionTest, ReturnsToCandidateAfterPassLineIsCleared)
+{
+  wm->pass_line = Segment{Point(0.1, 0.4), Point(0.8, 0.0)};
+  setRobots({Point(1.8, 0.8)});
+  const Point waiting = getTargets().front();
+  wm->pass_line.reset();
+  const Point target = getTargets().front();
+  EXPECT_LT((waiting - Point(1.8, 0.8)).norm(), 1e-3);
+  EXPECT_LE(target.x(), 1.0 + 1e-3);
+  EXPECT_LE(std::abs(target.y()), 0.5 + 1e-3);
+}
+
 // 線の上で計測位置が左右に揺れても、離れる向きを変えない
 TEST_F(ForwardSessionTest, KeepsLeavingDirectionWhenPositionIsNoisy)
 {

@@ -243,7 +243,7 @@ auto ForwardSession::calculatePositionCommand(const std::vector<RobotIdentifier>
 
       // ヒステリシス引力: BONUS * exp(-dist²/(2σ²)) で前回目標付近を優遇
       if (last_it != last_targets_.end()) {
-        const double dist = (candidates[ci] - last_it->second).norm();
+        const double dist = (candidates[ci] - last_it->second.point).norm();
         constexpr double HYSTERESIS_BONUS = 0.3;
         constexpr double HYSTERESIS_SIGMA = 1.0;
         s *= 1.0 + HYSTERESIS_BONUS *
@@ -292,24 +292,29 @@ auto ForwardSession::calculatePositionCommand(const std::vector<RobotIdentifier>
     auto last_it = last_targets_.find(robot_id);
     if (
       last_it != last_targets_.end() &&
-      world_model->isClearOfPass(forward_positions[i], last_it->second)) {
-      // 選んだ時点のスコアと比べると、後で塞がった場所に居続ける
-      const double old_raw_score = scorePoint(
-        last_it->second, forward_positions[i], forward_positions, available_enemies,
-        getPassOpenness(last_it->second));
+      world_model->isClearOfPass(forward_positions[i], last_it->second.point)) {
       constexpr double MIN_IMPROVEMENT = 0.15;
-      if (is_blocked || raw_scores[i][ci] < old_raw_score * (1.0 + MIN_IMPROVEMENT)) {
+      // 選んだ時点のスコアと比べると、後で塞がった場所に居続けるので、採点し直す。
+      // 使える点が戻ったら、待つだけの点には残らない
+      const auto keeps_target = [&]() {
+        const double old_raw_score = scorePoint(
+          last_it->second.point, forward_positions[i], forward_positions, available_enemies,
+          getPassOpenness(last_it->second.point));
+        return raw_scores[i][ci] < old_raw_score * (1.0 + MIN_IMPROVEMENT);
+      };
+      if (is_blocked || (!last_it->second.is_waiting && keeps_target())) {
         should_update = false;
       }
     }
 
     Point final_target = target;
     if (!should_update) {
-      final_target = last_it->second;  // last_it有効: should_update=falseはlast_it!=end()の場合のみ
+      final_target =
+        last_it->second.point;  // last_it有効: should_update=falseはlast_it!=end()の場合のみ
     }
 
     if (should_update) {
-      last_targets_[robot_id] = target;
+      last_targets_[robot_id] = {target, is_blocked};
     }
 
     forward_skills[i]->setParameter("front_point", final_target);

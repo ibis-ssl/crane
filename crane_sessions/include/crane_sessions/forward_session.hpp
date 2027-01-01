@@ -71,8 +71,14 @@ private:
 
   std::vector<std::shared_ptr<skills::Forward>> forward_skills;
 
+  struct Target
+  {
+    Point point;
+    bool is_waiting;  ///< 使える点がなく、パスの線から離れて待つだけの点か
+  };
+
   /// ロボットIDごとの前回選択目標点（ヒステリシス用）
-  std::unordered_map<uint8_t, Point> last_targets_;
+  std::unordered_map<uint8_t, Target> last_targets_;
 };
 }  // namespace crane
 #endif  // CRANE_SESSIONS__FORWARD_SESSION_HPP_
