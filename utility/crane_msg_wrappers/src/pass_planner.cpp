@@ -75,6 +75,46 @@ auto isLegalReceivePoint(
          !world_model.point_checker.isPenaltyArea(point) &&
          world_model.point_checker.isFieldInside(point, -field_margin);
 }
+
+/// 受領点での球の速さを決めて、パスを評価する
+auto evaluatePassAtSpeed(
+  WorldModelWrapper & world_model, const Point & origin, int kicker_id, int receiver_id,
+  const Point & receive_point, double arrival_speed, const PassPlannerConfig & config)
+  -> PassEvaluation
+{
+  auto params = config.feasibility;
+  params.desired_arrival_speed = arrival_speed;
+  params.ball_deceleration = world_model.ball().getPhysicsModel()->getDeceleration();
+  const auto receiver = world_model.getOurRobot(static_cast<uint8_t>(receiver_id));
+
+  PassEvaluation result;
+  result.flight =
+    feasibleReceivePoint(origin, receive_point, receiver->pose.pos, receiver->vel.linear, params);
+
+  const StraightPassFlight flight{result.flight.kick_speed, params.ball_deceleration};
+  // 採点は重いので、安く判定できるものを先に済ませる
+  if (!isLegalReceivePoint(world_model, receive_point, config.field_margin)) {
+    result.failure = PassFailure::BAD_RECEIVE_POINT;
+  } else if (!result.flight.ball_reachable) {
+    result.failure = PassFailure::BALL_SHORT;
+  } else if (!result.flight.feasible) {
+    result.failure = PassFailure::RECEIVER_LATE;
+  } else if (
+    friendWouldReachFirst(
+      world_model, origin, receive_point, flight, kicker_id, receiver_id,
+      result.flight.receiver_travel_time, params, config.friend_lead_time)) {
+    result.failure = PassFailure::FRIEND_FIRST;
+  }
+  if (result.failure != PassFailure::NONE) {
+    return result;
+  }
+  result.feasible = true;
+  PassRatingConfig rating_config;
+  rating_config.straight_flight = flight;
+  result.rating = ratePassCandidate(&world_model, origin, receive_point, rating_config);
+  return result;
+}
+
 }  // namespace
 
 auto getRejectionReason(const PassEvaluation & evaluation, double min_score) -> std::string
@@ -105,36 +145,42 @@ auto evaluatePass(
   WorldModelWrapper & world_model, const Point & origin, int kicker_id, int receiver_id,
   const Point & receive_point, const PassPlannerConfig & config) -> PassEvaluation
 {
-  auto params = config.feasibility;
-  params.ball_deceleration = world_model.ball().getPhysicsModel()->getDeceleration();
-  const auto receiver = world_model.getOurRobot(static_cast<uint8_t>(receiver_id));
+  const double base_speed = config.feasibility.desired_arrival_speed;
+  const auto evaluate = [&](double arrival_speed) {
+    return evaluatePassAtSpeed(
+      world_model, origin, kicker_id, receiver_id, receive_point, arrival_speed, config);
+  };
+  const auto getValue = [&](const PassEvaluation & evaluation, double arrival_speed) {
+    return evaluation.isAcceptable(0.0)
+             ? evaluation.rating.score *
+                 (1.0 - config.arrival_speed_discount * (arrival_speed - base_speed))
+             : -1.0;
+  };
 
-  PassEvaluation result;
-  result.flight =
-    feasibleReceivePoint(origin, receive_point, receiver->pose.pos, receiver->vel.linear, params);
-
-  const StraightPassFlight flight{result.flight.kick_speed, params.ball_deceleration};
-  // 採点は重いので、安く判定できるものを先に済ませる
-  if (!isLegalReceivePoint(world_model, receive_point, config.field_margin)) {
-    result.failure = PassFailure::BAD_RECEIVE_POINT;
-  } else if (!result.flight.ball_reachable) {
-    result.failure = PassFailure::BALL_SHORT;
-  } else if (!result.flight.feasible) {
-    result.failure = PassFailure::RECEIVER_LATE;
-  } else if (
-    friendWouldReachFirst(
-      world_model, origin, receive_point, flight, kicker_id, receiver_id,
-      result.flight.receiver_travel_time, params, config.friend_lead_time)) {
-    result.failure = PassFailure::FRIEND_FIRST;
+  auto best = evaluate(base_speed);
+  // 場所が悪いときや、遅い球でも受け手が間に合わないときは、速くしても成立しない
+  if (
+    best.failure == PassFailure::BAD_RECEIVE_POINT || best.failure == PassFailure::RECEIVER_LATE) {
+    return best;
   }
-  if (result.failure != PassFailure::NONE) {
-    return result;
+  double best_value = getValue(best, base_speed);
+  double last_kick_speed = best.flight.kick_speed;
+  for (const double arrival_speed : config.faster_arrival_speeds) {
+    const auto evaluation = evaluate(arrival_speed);
+    if (evaluation.failure == PassFailure::RECEIVER_LATE) {
+      break;
+    }
+    // 初速の上限と下限に当たり、前に調べた速さと同じになった
+    if (evaluation.flight.kick_speed <= last_kick_speed + 1e-6) {
+      continue;
+    }
+    last_kick_speed = evaluation.flight.kick_speed;
+    if (const double value = getValue(evaluation, arrival_speed); value > best_value) {
+      best = evaluation;
+      best_value = value;
+    }
   }
-  result.feasible = true;
-  PassRatingConfig rating_config;
-  rating_config.straight_flight = flight;
-  result.rating = ratePassCandidate(&world_model, origin, receive_point, rating_config);
-  return result;
+  return best;
 }
 
 auto planPass(

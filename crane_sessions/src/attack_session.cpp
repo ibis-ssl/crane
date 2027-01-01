@@ -541,9 +541,10 @@ void AttackSession::commit(const PassCandidate & candidate)
     .pass_target = candidate.receive_point,
     .pass_speed = flight.kick_speed};
   RCLCPP_INFO(
-    rclcpp::get_logger("AttackSession"), "パス確定: id=%u %d -> %d 受領点(%.2f, %.2f) スコア%.2f",
-    plan_.plan_id, plan_.kicker_id, plan_.receiver_id, plan_.receive_point.x, plan_.receive_point.y,
-    plan_.score);
+    rclcpp::get_logger("AttackSession"),
+    "パス確定: id=%u %d -> %d 受領点(%.2f, %.2f) スコア%.2f 初速%.2f", plan_.plan_id,
+    plan_.kicker_id, plan_.receiver_id, plan_.receive_point.x, plan_.receive_point.y, plan_.score,
+    plan_.kick_speed);
 }
 
 auto AttackSession::isKickCommandRecent() const -> bool
@@ -605,8 +606,8 @@ void AttackSession::updateCommitted()
   const Point receive_point = getReceivePoint(plan_);
   if (isPassKicked()) {
     RCLCPP_INFO(
-      rclcpp::get_logger("AttackSession"), "パスのキック: id=%u 確定から%.2f秒", plan_.plan_id,
-      (now() - phase_started_at_).seconds());
+      rclcpp::get_logger("AttackSession"), "パスのキック: id=%u 確定から%.2f秒 初速%.2f",
+      plan_.plan_id, (now() - phase_started_at_).seconds(), plan_.kick_speed);
     phase_ = Phase::KICKED;
     phase_started_at_ = now();
     plan_.state = Plan::STATE_KICKED;

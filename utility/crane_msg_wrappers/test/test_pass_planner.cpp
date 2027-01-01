@@ -95,6 +95,36 @@ TEST_F(PassPlannerTest, LimitedSearchStillReachesSecondReceiver)
   EXPECT_EQ(best->receiver_id, 3);
 }
 
+// 敵に取られそうなら球を速くし、遅い球で足りるなら速くしない
+TEST_F(PassPlannerTest, KicksFasterOnlyWhenEnemyIsClose)
+{
+  msg.robot_info_ours.pop_back();  // 味方 3 が先に経路へ入れると、遅い球は成立しない
+  const Point receive_point(3.0, 2.0);
+  const auto evaluate = [&](const PassPlannerConfig & c) {
+    wm->update(msg);
+    return evaluatePass(*wm, Point(0, 0), 1, 2, receive_point, c);
+  };
+  auto slow_only = config;
+  slow_only.faster_arrival_speeds.clear();
+  EXPECT_DOUBLE_EQ(evaluate(config).flight.kick_speed, evaluate(slow_only).flight.kick_speed);
+
+  crane_msgs::msg::RobotInfo enemy;
+  enemy.id = 1;
+  enemy.available_vision = true;
+  enemy.pose.x = 3.0;
+  enemy.pose.y = -1.0;
+  msg.robot_info_theirs.push_back(enemy);
+  const auto slow = evaluate(slow_only);
+  const auto fast = evaluate(config);
+  EXPECT_GT(fast.flight.kick_speed, slow.flight.kick_speed);
+  EXPECT_GT(fast.rating.score, slow.rating.score);
+
+  // 速い球では受け手が間に合わないなら、間に合う速さにとどめる
+  const double slack = slow.flight.ball_travel_time - slow.flight.receiver_travel_time;
+  config.feasibility.margin = slack - 0.01;
+  EXPECT_DOUBLE_EQ(evaluate(config).flight.kick_speed, slow.flight.kick_speed);
+}
+
 // 別の味方が先に触れる受領点は使わない
 TEST_F(PassPlannerTest, RejectsPointThatAnotherFriendReachesFirst)
 {

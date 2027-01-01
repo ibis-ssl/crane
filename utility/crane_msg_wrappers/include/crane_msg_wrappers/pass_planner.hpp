@@ -14,6 +14,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace crane
 {
@@ -26,6 +27,14 @@ struct PassPlannerConfig
   /// 上限を上げると飛行時間が縮み、受け手の届く範囲が狭くなって候補がなくなる。
   /// ball_deceleration は、評価のたびにボールの物理モデルの値で上書きする。
   ReceiveFeasibilityParams feasibility{.min_initial_speed = 2.0, .max_initial_speed = 5.5};
+
+  /// feasibility.desired_arrival_speed のほかに試す、受領点での球速 [m/s]。遅い順。
+  /// 速い球は敵に取られにくいが、受け損ないやすい。対戦の記録では、受け手が触れた後の成功は
+  /// 1.6〜2 m/s で 82%、2〜2.25 m/s で 78%、2.5 m/s を超えると 61% だった。
+  std::vector<double> faster_arrival_speeds{1.5, 2.0};
+
+  /// 速さを選ぶとき、到達速度 1 m/s あたりに割り引くスコアの割合。遅い球で足りるなら遅くする
+  double arrival_speed_discount = 0.1;
 
   /// 採用するスコアの下限。構造の異なる 3 配置で最良スコアは 0.13〜0.46 だった。
   /// 自ゴールの減点が自ゴールから約 6.8 m 以内で上限に張り付くため、0.5 では成立しない。
@@ -82,6 +91,8 @@ struct PassCandidate
 };
 
 /// @brief origin から receive_point へ直進で蹴り、receiver_id が受けるパスを評価する
+///
+/// 球の速さは config の候補から選ぶ。どの速さでも成立しなければ、最も遅い球の結果を返す。
 auto evaluatePass(
   WorldModelWrapper & world_model, const Point & origin, int kicker_id, int receiver_id,
   const Point & receive_point, const PassPlannerConfig & config) -> PassEvaluation;
