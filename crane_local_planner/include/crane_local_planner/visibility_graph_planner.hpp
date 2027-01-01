@@ -73,9 +73,10 @@ private:
   /// 敵への接近速度の制限を、速度上限の 1 つとして指令に登録する
   /// @param direction 機体に実際に向かわせる向き（現在位置からサブゴールへ）
   /// @param max_velocity ほかの制限を反映した速度上限
+  /// @param deceleration 見込める減速度
   auto addCrashAvoidanceFactor(
     crane_msgs::msg::RobotCommand & command, const Point & current, const Vector2 & direction,
-    double max_velocity) const -> void;
+    double max_velocity, double deceleration) const -> void;
 
   /// ペナルティエリアの手前で止まれる速度を、速度上限の 1 つとして指令に登録する
   auto addPenaltyAreaApproachFactor(
