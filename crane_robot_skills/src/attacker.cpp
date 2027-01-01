@@ -131,7 +131,10 @@ void Attacker::initialize()
       std::abs(getAngleDiff(getAngle(world_model()->ball().pos - robot()->pose.pos), best_angle)));
 
     // ゴールが見えている && リダイレクト角度が45度以内
-    bool redirect = rad2deg(goal_angle_width) > 10. && angle_diff_deg < 45.;
+    // 測定用: 角度と隙間の条件を外し、ゴール中央を狙う。初速は機体番号で変える
+    bool redirect = angle_diff_deg < 85. || goal_angle_width < 0.;
+    redirect_target = world_model()->getAttackGoalCenter();
+    receive_skill.setParameter("redirect_kick_speed", robot()->id == 1 ? 3.9 : 5.5);
 
     if (redirect) {
       printTextOnRobot("RECEIVE::REDIRECT");
