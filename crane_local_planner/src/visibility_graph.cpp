@@ -871,13 +871,15 @@ auto crashAvoidanceSpeedLimit(
                         std::max(relative_velocity.squaredNorm(), 1e-9);
     return (to_enemy - relative_velocity * time).norm();
   };
-  // 向きを変えた直後は、しばらく今の速度のまま進む。止まっていても、これから進む向きへ走り出す。
-  // どちらかでぶつかるなら制限する
+  // 向きを変えた直後は、しばらく今の速度のまま進む。その後は、進む向きへ上限まで加速しうる。
+  // どれかでぶつかるなら制限する
   const Vector2 current_velocity = velocity.allFinite() ? velocity : Vector2::Zero();
   const double next_speed =
     std::max(config.speed_limit - config.safety_margin, current_velocity.norm());
+  const Vector2 heading = direction.normalized();
   const double closest = std::min(
-    closest_distance(current_velocity), closest_distance(direction.normalized() * next_speed));
+    {closest_distance(current_velocity), closest_distance(heading * next_speed),
+     closest_distance(heading * max_velocity)});
   const double clearance = std::clamp(
     (closest - config.collision_distance) / (config.clear_distance - config.collision_distance),
     0.0, 1.0);

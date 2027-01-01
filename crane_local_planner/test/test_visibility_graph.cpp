@@ -701,7 +701,7 @@ TEST(CrashAvoidanceTest, DoesNotSlowDownForEnemyPassingClear)
   }
 }
 
-TEST(CrashAvoidanceTest, KeepsLimitWhenCurrentVelocityLeadsToCollision)
+TEST(CrashAvoidanceTest, KeepsLimitWhenAnySpeedLeadsToCollision)
 {
   const CrashAvoidanceConfig config;
   // 正面の敵をよける向きへ変えた直後。まだ前へ 3 m/s で進んでいる
@@ -716,6 +716,12 @@ TEST(CrashAvoidanceTest, KeepsLimitWhenCurrentVelocityLeadsToCollision)
       Point(0.0, 0.0), Vector2(1, 0), Vector2(0.25, 0.0), Point(0.3, 1.1), Vector2(0.0, -1.5), 5.0,
       CRASH_DECELERATION, config),
     3.5);
+  // 前の敵が同じ速さで離れていく。加速すると追いつく
+  EXPECT_LT(
+    crashAvoidanceSpeedLimit(
+      Point(0.0, 0.0), Vector2(1, 0), Vector2(1.2, 0.0), Point(0.55, 0.0), Vector2(1.2, 0.0), 5.0,
+      CRASH_DECELERATION, config),
+    3.0);
   // 速度が分からなくても、上限は有限の値になる
   const double nan = std::numeric_limits<double>::quiet_NaN();
   EXPECT_DOUBLE_EQ(
