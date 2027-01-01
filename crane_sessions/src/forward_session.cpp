@@ -11,6 +11,7 @@
 #include <crane_sessions/forward_session.hpp>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <range/v3/range/conversion.hpp>
 #include <range/v3/view/enumerate.hpp>
 #include <range/v3/view/transform.hpp>
@@ -255,6 +256,13 @@ auto ForwardSession::calculatePositionCommand(const std::vector<RobotIdentifier>
   });
 
   // ---- 目標点の適用とヒステリシス更新 ----
+  struct Decision
+  {
+    Point assigned;
+    double score;
+    std::optional<Point> kept;  // 続ける前回の目標。切り替えるなら空
+  };
+  std::vector<std::optional<Decision>> decisions(n_robots);
   for (size_t i = 0; i < n_robots; ++i) {
     const int ki = solution[i];
     const uint8_t robot_id = robots[i].id;
@@ -269,40 +277,58 @@ auto ForwardSession::calculatePositionCommand(const std::vector<RobotIdentifier>
     const size_t ci = top_indices[ki];
     // 使える点がなければ、線を横切らず、自分の側で待つ
     const bool is_blocked = raw_scores[i][ci] == BLOCKED_SCORE;
-    const Point target =
-      is_blocked ? world_model->getWaitPointOffPass(forward_positions[i]) : candidates[ci];
+    Decision decision{
+      is_blocked ? world_model->getWaitPointOffPass(forward_positions[i]) : candidates[ci],
+      raw_scores[i][ci], std::nullopt};
 
     // ヒステリシス: 生スコアで15%以上改善しない限り目標を切り替えない
-    bool should_update = true;
-    auto last_it = last_targets_.find(robot_id);
+    const auto last_it = last_targets_.find(robot_id);
     if (
       last_it != last_targets_.end() &&
       world_model->isClearOfPass(forward_positions[i], last_it->second)) {
-      auto score_it = last_scores_.find(robot_id);
+      const auto score_it = last_scores_.find(robot_id);
       const double old_raw_score = (score_it != last_scores_.end()) ? score_it->second : 0.0;
       constexpr double MIN_IMPROVEMENT = 0.15;
-      if (is_blocked || raw_scores[i][ci] < old_raw_score * (1.0 + MIN_IMPROVEMENT)) {
-        should_update = false;
+      if (is_blocked || decision.score < old_raw_score * (1.0 + MIN_IMPROVEMENT)) {
+        decision.kept = last_it->second;
       }
     }
+    decisions[i] = decision;
+  }
 
-    Point final_target = target;
-    if (!should_update) {
-      final_target = last_it->second;  // last_it有効: should_update=falseはlast_it!=end()の場合のみ
+  // 続けたい点へほかのロボットが切り替えてくるなら、続けずに割り当てどおりの点へ移る。
+  // 割り当てられた点は互いに別なので、2 台が同じ点へ向かわない
+  const auto is_taken = [&decisions](const Point & kept) {
+    constexpr double SAME_POINT_DISTANCE = 0.1;
+    return std::ranges::any_of(decisions, [&](const auto & other) {
+      return other && !other->kept && (other->assigned - kept).norm() < SAME_POINT_DISTANCE;
+    });
+  };
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (auto & decision : decisions) {
+      if (decision && decision->kept && is_taken(*decision->kept)) {
+        decision->kept.reset();
+        changed = true;
+      }
     }
+  }
 
-    if (should_update) {
-      last_targets_[robot_id] = target;
-      last_scores_[robot_id] = raw_scores[i][ci];
+  for (size_t i = 0; i < n_robots; ++i) {
+    if (!decisions[i]) continue;
+    const auto & [assigned, score, kept] = *decisions[i];
+    if (!kept) {
+      last_targets_[robots[i].id] = assigned;
+      last_scores_[robots[i].id] = score;
     }
-
+    const Point final_target = kept.value_or(assigned);
     forward_skills[i]->setParameter("front_point", final_target);
     forward_skills[i]->setParameter("back_point", final_target);
 
     if (visualizer) {
       visualizer->drawCircle(final_target, 0.25, "magenta", 8, 0.9);
-      if (!should_update) {
-        visualizer->drawLine(final_target, target, "orange", 3);
+      if (kept) {
+        visualizer->drawLine(final_target, assigned, "orange", 3);
       }
     }
   }
