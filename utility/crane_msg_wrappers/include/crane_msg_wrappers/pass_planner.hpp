@@ -92,7 +92,8 @@ struct PassCandidate
 
 /// @brief origin から receive_point へ直進で蹴り、receiver_id が受けるパスを評価する
 ///
-/// 球の速さは config の候補から選ぶ。どの速さでも成立しなければ、最も遅い球の結果を返す。
+/// 球の速さは config の候補から選ぶ。config.min_score を満たす速さを優先し、
+/// どの速さでも成立しなければ、最も遅い球の結果を返す。
 auto evaluatePass(
   WorldModelWrapper & world_model, const Point & origin, int kicker_id, int receiver_id,
   const Point & receive_point, const PassPlannerConfig & config) -> PassEvaluation;

@@ -14,6 +14,7 @@
 #include <crane_physics/travel_time.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace crane
@@ -150,11 +151,12 @@ auto evaluatePass(
     return evaluatePassAtSpeed(
       world_model, origin, kicker_id, receiver_id, receive_point, arrival_speed, config);
   };
+  // 採用の基準を満たす速さを、割り引いた後のスコアより優先する
   const auto getValue = [&](const PassEvaluation & evaluation, double arrival_speed) {
-    return evaluation.isAcceptable(0.0)
-             ? evaluation.rating.score *
-                 (1.0 - config.arrival_speed_discount * (arrival_speed - base_speed))
-             : -1.0;
+    const bool acceptable = evaluation.isAcceptable(config.min_score);
+    const double score = evaluation.isAcceptable(0.0) ? evaluation.rating.score : -1.0;
+    return std::pair(
+      acceptable, score * (1.0 - config.arrival_speed_discount * (arrival_speed - base_speed)));
   };
 
   auto best = evaluate(base_speed);
@@ -163,19 +165,26 @@ auto evaluatePass(
     best.failure == PassFailure::BAD_RECEIVE_POINT || best.failure == PassFailure::RECEIVER_LATE) {
     return best;
   }
-  double best_value = getValue(best, base_speed);
+  auto best_value = getValue(best, base_speed);
   double last_kick_speed = best.flight.kick_speed;
+  const double distance = (receive_point - origin).norm();
+  const double deceleration = world_model.ball().getPhysicsModel()->getDeceleration();
   for (const double arrival_speed : config.faster_arrival_speeds) {
+    // 初速の上限か下限に当たり、前に調べた速さと同じになるなら、採点し直さない
+    const double kick_speed =
+      planStraightPass(
+        distance, arrival_speed, deceleration, config.feasibility.min_initial_speed,
+        config.feasibility.max_initial_speed)
+        .initial_speed;
+    if (kick_speed <= last_kick_speed + 1e-6) {
+      continue;
+    }
+    last_kick_speed = kick_speed;
     const auto evaluation = evaluate(arrival_speed);
     if (evaluation.failure == PassFailure::RECEIVER_LATE) {
       break;
     }
-    // 初速の上限と下限に当たり、前に調べた速さと同じになった
-    if (evaluation.flight.kick_speed <= last_kick_speed + 1e-6) {
-      continue;
-    }
-    last_kick_speed = evaluation.flight.kick_speed;
-    if (const double value = getValue(evaluation, arrival_speed); value > best_value) {
+    if (const auto value = getValue(evaluation, arrival_speed); value > best_value) {
       best = evaluation;
       best_value = value;
     }

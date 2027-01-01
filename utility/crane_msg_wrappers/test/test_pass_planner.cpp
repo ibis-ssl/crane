@@ -119,6 +119,14 @@ TEST_F(PassPlannerTest, KicksFasterOnlyWhenEnemyIsClose)
   EXPECT_GT(fast.flight.kick_speed, slow.flight.kick_speed);
   EXPECT_GT(fast.rating.score, slow.rating.score);
 
+  // 割り引くと遅い球のほうが上でも、採用の基準を満たすのが速い球だけなら、速い球を選ぶ
+  auto strict = config;
+  strict.arrival_speed_discount = 1.9;
+  strict.min_score = 0.0;
+  EXPECT_DOUBLE_EQ(evaluate(strict).flight.kick_speed, slow.flight.kick_speed);
+  strict.min_score = 0.5 * (slow.rating.score + fast.rating.score);
+  EXPECT_GT(evaluate(strict).flight.kick_speed, slow.flight.kick_speed);
+
   // 速い球では受け手が間に合わないなら、間に合う速さにとどめる
   const double slack = slow.flight.ball_travel_time - slow.flight.receiver_travel_time;
   config.feasibility.margin = slack - 0.01;

@@ -644,19 +644,19 @@ void AttackSession::updateCommitted()
   auto config = planner_config_;
   config.feasibility.margin -= KEEP_TIME_TOLERANCE;
   config.friend_lead_time += KEEP_TIME_TOLERANCE;
+  config.min_score *= KEEP_SCORE_RATIO;
   const auto evaluation = evaluatePass(
     *world_model, world_model->ball().pos, plan_.kicker_id, plan_.receiver_id, receive_point,
     config);
   // 一瞬の外れ値ではパスをやめないが、成立しない間は蹴らせない
-  can_kick_pass_ = world_model->ball().detected &&
-                   evaluation.isAcceptable(planner_config_.min_score * KEEP_SCORE_RATIO);
+  can_kick_pass_ = world_model->ball().detected && evaluation.isAcceptable(config.min_score);
   if (const auto reason = getAbortReason(); !reason.empty()) {
     if (reason == "INFEASIBLE") {
       const auto & [failure, feasible, flight, rating] = evaluation;
       RCLCPP_INFO(
         rclcpp::get_logger("AttackSession"),
         "パス不成立: id=%u %s %s 受け手の余裕%.2f秒 確定から%.2f秒", plan_.plan_id,
-        getRejectionReason(evaluation, planner_config_.min_score * KEEP_SCORE_RATIO).c_str(),
+        getRejectionReason(evaluation, config.min_score).c_str(),
         feasible
           ? std::format("敵の余裕{:.2f} 遮蔽{:.2f}", rating.intercept_score, rating.shadow_score)
               .c_str()
