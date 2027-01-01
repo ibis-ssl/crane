@@ -5,7 +5,7 @@ import math
 import os
 import time
 
-from field_helpers import ATTACKING_SIDE, Field
+from field_helpers import ATTACKING_SIDE, DEFENDED_SIDE, Field
 from moving_ball_helpers import wait_for_robots
 from pass_helpers import KICKOFF_DELAY
 
@@ -13,9 +13,9 @@ ROBOT_X = 1.5
 ROLL = 2.5  # 球を置く点から機体まで [m]
 CASES = [
     (angle, side, robot_id, speed)
+    for robot_id in (1, 2)  # 1: 3.9 m/s, 2: 5.5 m/s
     for angle in (30, 45, 55, 65)
     for side in (1, -1)
-    for robot_id in (1, 2)  # 1: 3.9 m/s, 2: 5.5 m/s
     for speed in (2.5, 3.2)
 ]
 
@@ -29,9 +29,12 @@ def trial(field: Field, angle, side, robot_id, speed, offset):
     ux, uy = math.cos(a) * ATTACKING_SIDE, math.sin(a)  # 機体から見た、球の来る側
     px, py = -uy * offset, ux * offset  # 球の線からずらして置く
     field.send_yellow_robot(robot_id, rx + px, ry + py, math.atan2(uy, ux))
+    # 1 台だけだと、crane はその機体をキーパーにする
+    keeper = (field.from_goal_line(DEFENDED_SIDE, 0.3), 0.0)
+    field.send_yellow_robot(0, *keeper, 0.0)
     sx, sy = rx + ux * ROLL, ry + uy * ROLL
     field.send_ball(sx, sy)
-    wait_for_robots(field, {robot_id: (rx + px, ry + py)})
+    wait_for_robots(field, {0: keeper, robot_id: (rx + px, ry + py)})
     comm.change_referee_command("FORCE_START", KICKOFF_DELAY)
     field.send_ball(sx, sy, -ux * speed, -uy * speed)
     get = comm.observer.get_world
@@ -102,7 +105,11 @@ def test_redirect(field: Field):
     shard = int(os.environ.get("BENCH_SHARD", "0"))
     offset = (0.0, 0.1, -0.1, 0.2)[shard]
     for repeat in range(3):
-        for case in CASES:
+        for index, case in enumerate(CASES):
+            if index % (len(CASES) // 2) == 0:
+                field.comm.change_referee_command("HALT", 0.1)
+                field.send_empty_world()
+                time.sleep(3.0)
             try:
                 result = trial(field, *case, offset)
             except AssertionError as e:
