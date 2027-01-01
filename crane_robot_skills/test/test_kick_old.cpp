@@ -79,17 +79,23 @@ TEST(KickOldTest, OrbitsBallWithoutKickingUntilAligned)
   EXPECT_GT(kickPower(2.0, 89.0), 0.0f);
 
   // 球の横速度を打ち消す分だけ、狙う向きは補正される（ここでは 90° から約 15° 手前）。
-  // 補正した向きにそろっても、蹴ってよい位置に入るまでは回り続ける
+  // 補正した向きにそろっても、蹴ってよい位置に入るまでは、蹴らずに回り続ける。
+  // 目標球速で蹴るときは kick_power が 0 のままなので、指令の有無は別の項目で見る
   skill.setParameter("use_target_kick_speed", true);
   skill.setParameter("target_kick_speed", 3.0);
-  EXPECT_FLOAT_EQ(kickPower(90.0, 0.0), 0.0f);
+  const auto isKicking = [&]() {
+    return static_cast<bool>(skill.getRobotCommand().local_planner_config.kick_power_override);
+  };
+  kickPower(90.0, 0.0);
+  EXPECT_FALSE(isKicking());
   msg.ball_info.velocity.x = 0.9;
-  EXPECT_FLOAT_EQ(kickPower(90.0 - 68.0, 75.0 + 30.0), 0.0f);
   kickPower(-22.0, 105.0);
+  EXPECT_FALSE(isKicking());
   EXPECT_GT(skill.getRobotCommand().dribble_power, 0.0f);
   msg.ball_info.velocity.x = 0.0;
+  kickPower(2.0, 89.0);
+  EXPECT_TRUE(isKicking());
   skill.setParameter("use_target_kick_speed", false);
-  EXPECT_GT(kickPower(2.0, 89.0), 0.0f);
 
   // 転がってくる球でも、先に回り始める
   msg.ball_info.velocity.x = -2.0;
