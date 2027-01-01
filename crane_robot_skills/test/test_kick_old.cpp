@@ -97,6 +97,14 @@ TEST(KickOldTest, OrbitsBallWithoutKickingUntilAligned)
   EXPECT_FLOAT_EQ(skill.getRobotCommand().dribble_power, 0.0f);
   msg.ball_info.velocity.x = 0.0;
 
+  // 回り始めた後に球が弾かれたら、回り続けずに従来の動きへ戻る
+  EXPECT_FLOAT_EQ(kickPower(90.0, 0.0), 0.0f);
+  EXPECT_GT(skill.getRobotCommand().dribble_power, 0.0f);
+  msg.ball_info.velocity.y = -2.0;
+  kickPower(90.0, 0.0);
+  EXPECT_FLOAT_EQ(skill.getRobotCommand().dribble_power, 0.0f);
+  msg.ball_info.velocity.y = 0.0;
+
   // 途中で長く中断したら、前の回り込みの時間を引き継がず、初めから回る
   EXPECT_FLOAT_EQ(kickPower(90.0, 0.0), 0.0f);
   std::this_thread::sleep_for(std::chrono::milliseconds(2100));

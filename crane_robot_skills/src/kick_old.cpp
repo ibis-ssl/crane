@@ -180,6 +180,7 @@ auto KickOld::orbitBall(double kick_theta) -> bool
   constexpr double END_HEADING_ERROR = deg2rad(3.0);
   constexpr double END_POSITION_ERROR = deg2rad(8.0);
   constexpr double MAX_START_SPEED = 1.0;  // [m/s]
+  constexpr double MAX_KEEP_SPEED = 1.5;   // [m/s]
   constexpr std::chrono::duration<double> TIMEOUT{2.0};
 
   const auto & ball = world_model()->ball();
@@ -198,10 +199,15 @@ auto KickOld::orbitBall(double kick_theta) -> bool
   }
   orbit_updated_at_ = now;
 
+  // 回っている間に球が弾かれたら、追いかけて回り続けない
+  const double relative_speed = (ball.vel - robot()->vel.linear).norm();
+  if (relative_speed > MAX_KEEP_SPEED) {
+    orbit_started_at_.reset();
+  }
+
   if (!orbit_started_at_) {
     is_orbit_blocked_ &= position_error > START_ANGLE;
     // まだ速く転がっている球のまわりを回ると、球が斜めに当たって弾かれる。先に受け止める
-    const double relative_speed = (ball.vel - robot()->vel.linear).norm();
     if (is_orbit_blocked_ || position_error <= START_ANGLE || relative_speed > MAX_START_SPEED) {
       return false;
     }
