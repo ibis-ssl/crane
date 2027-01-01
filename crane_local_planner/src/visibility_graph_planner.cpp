@@ -55,19 +55,7 @@ VisibilityGraphPlanner::VisibilityGraphPlanner(rclcpp::Node & node)
 
   crane::get_or_declare_parameter(node, "crash_speed_limit", crash_avoidance_.speed_limit);
   crane::get_or_declare_parameter(node, "crash_safety_margin", crash_avoidance_.safety_margin);
-  crane::get_or_declare_parameter(node, "crash_avoidance_distance", crash_avoidance_.distance);
-  crane::get_or_declare_parameter(
-    node, "crash_avoidance_decel_distance", crash_avoidance_.decel_distance);
-  if (crash_avoidance_.distance <= crash_avoidance_.decel_distance) {
-    RCLCPP_ERROR(
-      node.get_logger(),
-      "crash_avoidance_distance (%.2f) は crash_avoidance_decel_distance (%.2f) より"
-      "大きくしてください。既定値に戻します",
-      crash_avoidance_.distance, crash_avoidance_.decel_distance);
-    const visibility_graph::CrashAvoidanceConfig defaults;
-    crash_avoidance_.distance = defaults.distance;
-    crash_avoidance_.decel_distance = defaults.decel_distance;
-  }
+  crane::get_or_declare_parameter(node, "crash_reaction_time", crash_avoidance_.reaction_time);
 
   crane::get_or_declare_parameter(node, "visibility_graph.prediction_horizon", prediction_horizon_);
   crane::get_or_declare_parameter(node, "visibility_graph.safety_margin", safety_margin_);
@@ -333,7 +321,7 @@ auto VisibilityGraphPlanner::addPenaltyAreaApproachFactor(
 
 auto VisibilityGraphPlanner::addCrashAvoidanceFactor(
   crane_msgs::msg::RobotCommand & command, const Point & current, const Vector2 & direction,
-  double max_velocity) const -> void
+  double max_velocity, double deceleration) const -> void
 {
   if (command.local_planner_config.disable_crash_avoidance) {
     return;
@@ -342,7 +330,8 @@ auto VisibilityGraphPlanner::addCrashAvoidanceFactor(
   std::optional<uint8_t> nearest_enemy;
   for (const auto & enemy : world_model->theirs().robotsWhere().available().get()) {
     const double candidate = visibility_graph::crashAvoidanceSpeedLimit(
-      current, direction, enemy->pose.pos, enemy->vel.linear, max_velocity, crash_avoidance_);
+      current, direction, enemy->pose.pos, enemy->vel.linear, max_velocity, deceleration,
+      crash_avoidance_);
     if (candidate < limit) {
       limit = candidate;
       nearest_enemy = enemy->id;
@@ -460,13 +449,14 @@ auto VisibilityGraphPlanner::planSingleRobot(const crane_msgs::msg::RobotCommand
   if (isStopSpeedLimited()) {
     addMaxVelocityFactor(result, "VisibilityGraphPlanner STOP制限", stop_state_max_velocity_);
   }
-  // 保持経路の頂点 1 は射影点（経路への垂線の足）のことがあり、進行方向を表さない。
-  // 接近の向きには、機体に実際に送るサブゴールの方向を使う
-  addCrashAvoidanceFactor(
-    result, current, subgoal - current, resolveMaxVelocityFactors(result, max_velocity_));
   const double max_acceleration = resolveMaxAccelerationFactors(result, planning_acceleration);
   const double deceleration =
     visibility_graph::achievableDeceleration(planning_deceleration, max_acceleration);
+  // 保持経路の頂点 1 は射影点（経路への垂線の足）のことがあり、進行方向を表さない。
+  // 接近の向きには、機体に実際に送るサブゴールの方向を使う
+  addCrashAvoidanceFactor(
+    result, current, subgoal - current, resolveMaxVelocityFactors(result, max_velocity_),
+    deceleration);
   addPenaltyAreaApproachFactor(result, current, deceleration);
   const double max_velocity = resolveMaxVelocityFactors(result, max_velocity_);
 

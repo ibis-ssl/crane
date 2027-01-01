@@ -839,12 +839,12 @@ auto appendLookaheadVertices(
 
 auto crashAvoidanceSpeedLimit(
   const Point & position, const Vector2 & direction, const Point & enemy_position,
-  const Vector2 & enemy_velocity, double max_velocity, const CrashAvoidanceConfig & config)
-  -> double
+  const Vector2 & enemy_velocity, double max_velocity, double deceleration,
+  const CrashAvoidanceConfig & config) -> double
 {
   const Vector2 to_enemy = enemy_position - position;
   const double distance = to_enemy.norm();
-  if (distance >= config.distance || distance < 0.01 || direction.norm() < EPSILON) {
+  if (distance < 0.01 || direction.norm() < EPSILON || deceleration <= 0.0) {
     return max_velocity;
   }
   const Vector2 enemy_direction = to_enemy / distance;
@@ -853,18 +853,16 @@ auto crashAvoidanceSpeedLimit(
     return max_velocity;
   }
 
+  // 以下は 2 台の相対接近速度で考える。敵は今の速度で動き続けるとみなす
   const double enemy_approach = std::max(0.0, -enemy_velocity.dot(enemy_direction));
-  const double safe_approach =
-    std::max(config.min_approach_speed, config.speed_limit - enemy_approach - config.safety_margin);
-  const double factor =
-    1.0 -
-    std::clamp(
-      (distance - config.decel_distance) / (config.distance - config.decel_distance), 0.0, 1.0);
-  const double approach = max_velocity * approach_ratio;
-  const double max_approach = approach * (1.0 - factor) + safe_approach * factor;
-  if (approach <= max_approach) {
-    return max_velocity;
-  }
+  const double contact_speed =
+    std::max(config.speed_limit - config.safety_margin, enemy_approach + config.min_approach_speed);
+  const double gap = std::max(0.0, distance - config.contact_distance);
+  const double lag_speed = deceleration * config.reaction_time;
+  const double braking_speed =
+    std::sqrt(lag_speed * lag_speed + contact_speed * contact_speed + 2.0 * deceleration * gap) -
+    lag_speed;
+  const double max_approach = std::max(contact_speed, braking_speed) - enemy_approach;
   return std::min(max_velocity, max_approach / approach_ratio);
 }
 
