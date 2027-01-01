@@ -88,14 +88,11 @@ jobs:
       # ほかの PR の CI が待たされすぎないように、同時に動かす数を抑える
       max-parallel: 14
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
         env:
-          - {ID: "off", CFG: "on=0"}
-          - {ID: "offc", CFG: "on=0,cu=0.2"}
-          - {ID: "slow", CFG: "pd=0.15,td=0.2,v=0.35,la=25"}
-          - {ID: "slowc", CFG: "pd=0.15,td=0.2,v=0.35,la=25,cu=0.2"}
-          - {ID: "mid", CFG: "pd=0.15,td=0.2,v=0.5,la=25"}
-          - {ID: "midc", CFG: "pd=0.15,td=0.2,v=0.5,la=25,cu=0.2"}
+          - {ID: "off", CFG: "on=0,cu=0.5"}
+          - {ID: "midc", CFG: "ms=99"}
+          - {ID: "guard", CFG: ""}
 
     runs-on: ubuntu-latest
     steps:

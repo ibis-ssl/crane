@@ -39,7 +39,8 @@ struct BallApproachConfig
   double keep_slack = -0.1;  // 選んだ点は、余裕がこれを下回るまで手放さない [s]
   // 触れる直前から、ボールの速さの cushion_ratio 倍で下がって受ける
   double cushion_time = 0.25;  // [s]
-  double cushion_ratio = benchValue("cu", 0.5);
+  // 速く下がりすぎると、受け止めて遅くなった球を置き去りにする
+  double cushion_ratio = benchValue("cu", 0.2);
   double cushion_distance = 0.15;  // 触れる位置からこれより離れていれば、下がらずに寄る [m]
   // 蹴り返すとき、ボールは蹴るまでの間に口の中を横へ流れ、端に当たると大きくそれる。
   // 流れる側へ機体をずらして、口の来た側へ入れる。横の速さが下の値に満たなければ比例して減らす
