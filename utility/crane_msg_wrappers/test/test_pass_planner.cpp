@@ -89,7 +89,7 @@ TEST_F(PassPlannerTest, UsesBallDecelerationFromWorldModel)
     msg.ball_info.physics_config.deceleration = deceleration;
     wm->update(msg);
     const auto evaluation = evaluatePass(*wm, Point(0, 0), 1, 2, target, config);
-    ASSERT_TRUE(evaluation.feasible);
+    ASSERT_EQ(evaluation.failure, PassFailure::NONE);
     // 1.0 m/s で受領点に着く初速
     EXPECT_NEAR(evaluation.flight.kick_speed, std::sqrt(1.0 + 2.0 * deceleration * 4.0), 1e-6);
     const auto & motion = motion_profiles::ENEMY_INTERCEPT;

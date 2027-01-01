@@ -130,7 +130,6 @@ auto evaluatePass(
   if (result.failure != PassFailure::NONE) {
     return result;
   }
-  result.feasible = true;
   result.rating = ratePassCandidate(&world_model, origin, receive_point, flight);
   return result;
 }

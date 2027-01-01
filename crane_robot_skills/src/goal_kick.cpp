@@ -86,37 +86,27 @@ double GoalKick::getBestAngleToShootFromPoint(
       // その場合は相手ゴール中心を狙う
       return getAngle(world_model->getAttackGoalCenter() - from_point);
     }
-    // 隙間のなかで更に良い角度を計算する。
-    // キック角度の最低要求精度をオフセットとしてできるだけ端っこを狙う
-    if (goal_angle_width > minimum_angle_accuracy * 2.0) {
+    if (goal_angle_width <= minimum_angle_accuracy * 2.0) {
+      return best_angle;
+    }
+    // 片側だけをロボットが塞いでいるなら、キック角度の最低要求精度だけ内側に入った、
+    // 反対側（ポスト側）の端を狙う
+    const auto theirs = world_model->theirs().robotsWhere().available().get();
+    const auto is_robot_edge = [&](const Point & edge) {
       // 隙間の端は、塞いでいるロボット（半径 0.1 m）に接する線になる。
       // 丸め誤差で判定が揺れないよう、半径より少し広く取る
       constexpr double EDGE_ROBOT_DISTANCE = 0.12;
-      auto theirs = world_model->theirs().robotsWhere().available().get();
-      auto ret_pos = world_model->getNearestRobotWithDistanceFromSegment(
-        Segment{from_point, intersection_positive.front()}, theirs);
-      auto ret_neg = world_model->getNearestRobotWithDistanceFromSegment(
-        Segment{from_point, intersection_negative.front()}, theirs);
-      if (not ret_pos.has_value() or not ret_neg.has_value()) {
-        return best_angle;
-      } else {
-        if (ret_pos->distance < EDGE_ROBOT_DISTANCE && ret_neg->distance < EDGE_ROBOT_DISTANCE) {
-          // 両方ロボットのときはど真ん中
-          return best_angle;
-        } else if (ret_pos->distance < EDGE_ROBOT_DISTANCE) {
-          // ret_pos側だけにロボットがいるときはneg側から
-          return best_angle - goal_angle_width / 2.0 + minimum_angle_accuracy;
-        } else if (ret_neg->distance < EDGE_ROBOT_DISTANCE) {
-          // ret_neg側だけにロボットがいるときはpos側から
-          return best_angle + goal_angle_width / 2.0 - minimum_angle_accuracy;
-        } else {
-          // どちらもロボットではない場合は真ん中
-          return best_angle;
-        }
-      }
-    } else {
+      const auto nearest =
+        world_model->getNearestRobotWithDistanceFromSegment(Segment{from_point, edge}, theirs);
+      return nearest && nearest->distance < EDGE_ROBOT_DISTANCE;
+    };
+    const bool is_positive_blocked = is_robot_edge(intersection_positive.front());
+    const bool is_negative_blocked = is_robot_edge(intersection_negative.front());
+    if (is_positive_blocked == is_negative_blocked) {
       return best_angle;
     }
+    const double offset = goal_angle_width / 2.0 - minimum_angle_accuracy;
+    return is_positive_blocked ? best_angle - offset : best_angle + offset;
   }
 }
 }  // namespace crane::skills

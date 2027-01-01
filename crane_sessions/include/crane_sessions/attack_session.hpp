@@ -87,7 +87,7 @@ private:
   auto loadFreeKickHistory() const -> std::shared_ptr<SkillAssignmentHistory>;
   void updateFreeKick();
   void startFreeKick();
-  void endFreeKick(bool launched);
+  void endFreeKick();
   void recordFreeKick(const crane_msgs::msg::PlaySituation & play_situation);
   void decideFreeKick();
 
@@ -109,6 +109,8 @@ private:
   /// 確定したパスをやめる理由。なければ空
   auto getAbortReason() -> std::string;
 
+  /// パスが成立しない間と、受け手が割り当たるまでは蹴らない
+  auto canKick() const -> bool;
   auto runAttacker() -> crane_msgs::msg::RobotCommand;
   auto runFreeKicker() -> crane_msgs::msg::RobotCommand;
   auto runReceiver() -> crane_msgs::msg::RobotCommand;

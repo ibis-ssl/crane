@@ -21,11 +21,8 @@ struct WorldModelWrapper;
 
 struct PassPlannerConfig
 {
-  /// 初速の下限 2.0 は下げない。1.5 に下げると、到達速度は設計どおりになるが、遅いパスに
-  /// 出し手自身が追いついて触り直し、成功が 15 試行中 7 回から 4 回に落ちた。
-  /// 上限を上げると飛行時間が縮み、受け手の届く範囲が狭くなって候補がなくなる。
-  /// ball_deceleration は、評価のたびにボールの物理モデルの値で上書きする。
-  ReceiveFeasibilityParams feasibility{.min_initial_speed = 2.0, .max_initial_speed = 5.5};
+  /// ball_deceleration は、評価のたびにボールの物理モデルの値で上書きする
+  ReceiveFeasibilityParams feasibility;
 
   /// 採用するスコアの下限。構造の異なる 3 配置で最良スコアは 0.13〜0.46 だった。
   /// 自ゴールの減点が自ゴールから約 6.8 m 以内で上限に張り付くため、0.5 では成立しない。
@@ -58,13 +55,12 @@ enum class PassFailure {
 struct PassEvaluation
 {
   PassFailure failure = PassFailure::NONE;
-  bool feasible = false;      ///< 受領点が使え、受け手が間に合い、ほかの味方が先に触らないか
-  ReceiveFeasibility flight;  ///< 所要時間と初速。feasible が false でも入る
-  PassRating rating;          ///< feasible のときだけ入る
+  ReceiveFeasibility flight;  ///< 所要時間と初速。成立しなくても入る
+  PassRating rating;          ///< failure が NONE のときだけ入る
 
   [[nodiscard]] auto isAcceptable(double min_score) const -> bool
   {
-    return feasible && std::isfinite(rating.score) && rating.score >= min_score;
+    return failure == PassFailure::NONE && std::isfinite(rating.score) && rating.score >= min_score;
   }
 };
 

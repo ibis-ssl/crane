@@ -69,6 +69,20 @@ TEST_F(GoalKickAngleTest, AimsAtFarEdgeWithoutFlicker)
     EXPECT_LT(getNormVec(aimed).y(), getNormVec(open.center_angle).y()) << "i=" << i;
   }
 }
+
+// 両側が同じ条件（どちらもロボットか、どちらもポスト）なら、隙間の真ん中を狙う
+TEST_F(GoalKickAngleTest, AimsAtCenterWhenBothEdgesAreAlike)
+{
+  auto visualizer = std::make_shared<VisualizerMessageBuilder>("test_goal_kick_angle");
+  const double center = getAngle(wm->getAttackGoalCenter() - ball);
+  for (const auto & enemies :
+       {std::vector<Point>{}, std::vector<Point>{Point(2.0, 0.35), Point(2.0, -0.35)}}) {
+    setEnemies(enemies);
+    const double angle =
+      skills::GoalKick::getBestAngleToShootFromPoint(deg2rad(1.0), ball, wm, visualizer);
+    EXPECT_NEAR(getAngleDiff(angle, center), 0.0, 1e-3) << enemies.size();
+  }
+}
 }  // namespace crane
 
 auto main(int argc, char ** argv) -> int

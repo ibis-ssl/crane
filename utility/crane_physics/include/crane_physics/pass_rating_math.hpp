@@ -21,7 +21,6 @@ struct PassScoreTerms
   double normed_distance_to_their_goal = 0.0;  ///< 敵ゴールへの正規化距離
   double worst_enemy_slack = 1.0;  ///< 敵の安全余裕の最小値 [s]（正=安全, 敵なしは 1.0）
   double shadow_score = 1.0;       ///< パスライン遮蔽係数
-  bool in_penalty_area = false;    ///< 受領点がペナルティエリア内か
 };
 
 /// パス候補スコアと内訳（可視化・上位判断で参照）
@@ -34,7 +33,6 @@ struct PassRating
   double their_goal_factor = 0.0;  ///< 敵ゴール接近係数（乗算）
   double intercept_score = 0.0;    ///< 敵インターセプト係数（乗算）
   double shadow_score = 0.0;       ///< パスライン遮蔽係数（乗算）
-  bool in_penalty_area = false;    ///< true なら score を 0 に落とす
 };
 
 /**
@@ -60,7 +58,6 @@ inline auto combinePassScore(const PassScoreTerms & t) -> PassRating
   r.their_goal_factor = 1.0 - t.normed_distance_to_their_goal * 0.5;
   r.intercept_score = std::clamp(t.worst_enemy_slack, 0.0, 1.0);
   r.shadow_score = t.shadow_score;
-  r.in_penalty_area = t.in_penalty_area;
 
   double score = 1.0;
   score *= r.distance_factor;
@@ -69,9 +66,6 @@ inline auto combinePassScore(const PassScoreTerms & t) -> PassRating
   score *= r.their_goal_factor;
   score *= r.intercept_score;
   score *= r.shadow_score;
-  if (t.in_penalty_area) {
-    score = 0.0;
-  }
   r.score = score;
 
   return r;
