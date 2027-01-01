@@ -23,7 +23,6 @@
 #include <crane_sessions/kick_bench_session.hpp>
 #include <crane_sessions/latency_measurement_session.hpp>
 #include <crane_sessions/marker_session.hpp>
-#include <crane_sessions/our_free_kick_session.hpp>
 #include <crane_sessions/our_penalty_kick_session.hpp>
 #include <crane_sessions/placement_avoidance_session.hpp>
 #include <crane_sessions/placement_target_near_by_positioner_skill_session.hpp>
@@ -67,7 +66,6 @@ auto getSessionFactoryMap() -> const std::unordered_map<std::string, SessionFact
     PLANNER_ENTRY("waiter", WaiterSession),
     PLANNER_ENTRY("our_penalty_kick", OurPenaltyKickSession),
     PLANNER_ENTRY("their_penalty_kick", TheirPenaltyKickSession),
-    PLANNER_ENTRY("our_direct_free", OurDirectFreeKickSession),
     PLANNER_ENTRY("simple_kickoff", SimpleKickOffSkillSession),
     PLANNER_ENTRY("simple_placer", SimplePlacerSession),
     PLANNER_ENTRY("robot_test_session", RobotTestSession),

@@ -22,31 +22,14 @@ namespace
 constexpr double CHIP_KICK_DISTANCE = 2.0;
 constexpr double MOVING_BALL_VELOCITY = 1.0;
 constexpr double ENEMY_SLACK_RECEIVE_THRESHOLD = 0.3;  // RECEIVE抑制: 敵がこの秒数以上早いと諦める
-constexpr double KICK_TIMEOUT_SEC = 3.0;               // KICK状態でボール無接触の場合のタイムアウト
-constexpr double KICK_NO_CONTACT_THRESHOLD_SEC = 0.1;  // ボール接触とみなす最小継続時間
-constexpr double KICK_BALL_STOPPED_VEL = 0.3;          // タイムアウト判定でのボール停止閾値
 }  // namespace
 void Attacker::initialize()
 {
-  setParameter("moving_ball_velocity", MOVING_BALL_VELOCITY);
-
-  addStateFunction(static_cast<int>(AttackerState::ENTRY_POINT), [this]() -> Status {
-    command->setTargetPosition(world_model()->ball().pos);
-    visualizer->circle()
-      .center(robot()->pose.pos)
-      .radius(2.0)
-      .stroke("black")
-      .fill("black", 0.5)
-      .build();
-    return Status::RUNNING;
-  });
-
   // "ENTRY_POINT"のstate functionは実行されない（skill_base.hppのStateMachine::update参照）
   // ので自分への遷移関数で初期化処理を実装
   addTransition(
     static_cast<int>(AttackerState::ENTRY_POINT), static_cast<int>(AttackerState::ENTRY_POINT),
     [this]() -> bool {
-      in_kick_state = false;
       receive_skill.clearVisualizer();
       kick_skill.clearVisualizer();
       goal_kick_skill.clearVisualizer();
@@ -97,7 +80,6 @@ void Attacker::initialize()
         return true;
       } else if ([&]() {
                    // ボール軌道の最近接点がボール現在位置より後方 = ボールが通り過ぎた
-                   if (!world_model()->ball().isMoving(MOVING_BALL_VELOCITY)) return false;
                    auto result =
                      world_model()->ball().getClosestPointToTrajectory(robot()->pose.pos, 5.0);
                    Vector2 ball_dir = world_model()->ball().vel.normalized();
@@ -176,29 +158,7 @@ void Attacker::initialize()
              robot()->getDistance(world_model()->ball().pos) > BALL_CONTROL_DISTANCE;
     });
 
-  // KICK状態でボールに触れずKICK_TIMEOUT_SEC以上経過した場合、ENTRY_POINTへ戻って再割当を待つ
-  addTransition(
-    static_cast<int>(AttackerState::KICK), static_cast<int>(AttackerState::ENTRY_POINT),
-    [this]() -> bool {
-      using std::chrono_literals::operator""s;
-      if (!in_kick_state) return false;
-      // 安価な条件を先に評価して早期リターン
-      bool no_contact = robot()->ball_contact.getContactDuration() <
-                        std::chrono::duration<double>(KICK_NO_CONTACT_THRESHOLD_SEC);
-      if (!no_contact) return false;
-      bool ball_stopped = world_model()->ball().isStopped(KICK_BALL_STOPPED_VEL);
-      if (!ball_stopped) return false;
-      auto elapsed = std::chrono::steady_clock::now() - kick_state_entry_time;
-      return elapsed > std::chrono::duration<double>(KICK_TIMEOUT_SEC);
-    });
-
   addStateFunction(static_cast<int>(AttackerState::KICK), [this]() -> Status {
-    // KICK状態進入時にタイマー開始
-    if (!in_kick_state) {
-      kick_state_entry_time = std::chrono::steady_clock::now();
-      in_kick_state = true;
-    }
-
     // 味方ペナルティエリア内のボールには接近しない（GKに委ねる）
     if (
       world_model()->point_checker.isFriendPenaltyArea(
@@ -226,8 +186,6 @@ void Attacker::initialize()
     switch (action.type) {
       case AttackActionType::GOAL_KICK:
         goal_kick_skill.setParameter("キック角度の最低要求精度[deg]", rad2deg(GOAL_KICK_ANGLE));
-        goal_kick_skill.setParameter("use_target_kick_speed", true);
-        goal_kick_skill.setParameter("target_kick_speed", 6.0);
         goal_kick_skill.setParameter("dribble_power", 0.2);
         return goal_kick_skill.run();
       case AttackActionType::STANDARD_PASS:
@@ -236,8 +194,6 @@ void Attacker::initialize()
         kick_skill.setParameter("use_target_chip_distance", false);
         kick_skill.setParameter("use_target_kick_speed", true);
         kick_skill.setParameter("target_kick_speed", action.pass_speed);
-        kick_skill.setParameter("with_dribble", false);
-        kick_skill.setParameter("dribble_power", 0.0);
         return kick_skill.run();
       case AttackActionType::LOW_CHANCE_GOAL_KICK:
         return goal_kick_skill.run();

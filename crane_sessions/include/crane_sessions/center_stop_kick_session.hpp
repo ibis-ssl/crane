@@ -47,11 +47,6 @@ protected:
   {
     auto skill = std::make_shared<skills::CenterStopKick>(robot_id, world_model);
 
-    // デフォルトパラメータの設定
-    skill->setParameter("target_position", Point(0.0, 0.0));  // フィールド中心にキック
-    skill->setParameter("kick_power_tolerance", 0.01);        // キック力計算精度
-    skill->setParameter("stop_distance_tolerance", 0.05);     // 停止距離許容誤差5cm
-
     RCLCPP_INFO(
       rclcpp::get_logger("CenterStopKickSession"), "CenterStopKickスキル初期化: robot_id=%d",
       robot_id);
