@@ -10,6 +10,9 @@ from moving_ball_helpers import wait_for_robots
 from pass_helpers import KICKOFF_DELAY
 
 ROBOT_X = 1.5
+CONTACT = (
+    0.17  # 球と機体の中心がこれより近づいたら接触 [m]。接触の瞬間はサンプルの間に落ちる
+)
 ROLL = 2.5  # 球を置く点から機体まで [m]
 CASES = [
     (angle, side, robot_id, speed)
@@ -62,7 +65,7 @@ def trial(field: Field, angle, side, robot_id, speed, offset):
         (
             k
             for k, x in enumerate(d)
-            if x < 0.13 and math.hypot(samples[k][1] - sx, samples[k][2] - sy) > 0.5
+            if x < CONTACT and math.hypot(samples[k][1] - sx, samples[k][2] - sy) > 0.5
         ),
         None,
     )
@@ -70,7 +73,7 @@ def trial(field: Field, angle, side, robot_id, speed, offset):
         m = min(range(len(d)), key=d.__getitem__)
     if m is not None:
         rel = []
-        for t, bx, by, x, y, th, _ in samples[max(0, m - 6) : m + 5]:
+        for t, bx, by, x, y, th, _ in samples[max(0, m - 6) : m + 20]:
             c, n = math.cos(th), math.sin(th)
             dx, dy = bx - x, by - y
             rel.append(
@@ -91,7 +94,7 @@ def trial(field: Field, angle, side, robot_id, speed, offset):
         (
             k
             for k, x in enumerate(d)
-            if x < 0.13 and math.hypot(samples[k][1] - sx, samples[k][2] - sy) > 0.5
+            if x < CONTACT and math.hypot(samples[k][1] - sx, samples[k][2] - sy) > 0.5
         ),
         None,
     )
