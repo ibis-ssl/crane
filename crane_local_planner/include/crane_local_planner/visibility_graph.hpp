@@ -468,7 +468,7 @@ struct CrashAvoidanceConfig
   double safety_margin = 0.3;      ///< speed_limit から引く余裕 [m/s]
   double contact_distance = 0.18;  ///< 2 台が接触する中心間距離 [m]
   /// 指令してから減速が始まるまでの遅れ [s]。8番機の実測は 0.21〜0.27
-  double reaction_time = 0.25;
+  double reaction_time = 0.35;
   /// 最も近づくときの中心間距離がこれ以下なら、ぶつかる敵とみなす [m]
   double collision_distance = 0.3;
   /// 最も近づいてもこれ以上離れている敵は制限しない。間は滑らかにつなぐ [m]
