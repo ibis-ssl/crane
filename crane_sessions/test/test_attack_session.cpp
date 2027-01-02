@@ -513,6 +513,67 @@ TEST_F(AttackSessionTest, IgnoresBallMotionWithoutKickCommand)
   step();
   EXPECT_NE(session->getPhase(), Phase::KICKED);
 }
+class ShotTest : public AttackSessionTest
+{
+protected:
+  /// 相手ハーフから、ゴールが見える
+  void SetUp() override
+  {
+    AttackSessionTest::SetUp();
+    msg.goal_size.y = 1.8;
+    setBall(Point(0.3, 0.0), Vector2::Zero());
+    msg.robot_info_ours[0].pose.x = 0.19;
+    msg.robot_info_ours[1].pose.x = 3.5;
+    msg.robot_info_ours[1].pose.y = 2.0;
+    msg.robot_info_ours[2].pose.x = 3.5;
+  }
+
+  void addEnemy(uint8_t id, double x, double y)
+  {
+    crane_msgs::msg::RobotInfo enemy;
+    enemy.id = id;
+    enemy.available_vision = true;
+    enemy.pose.x = x;
+    enemy.pose.y = y;
+    msg.robot_info_theirs.push_back(enemy);
+  }
+
+  /// 遠くから 2 体の敵の間を抜くシュート。敵は球より先にコースへ届く
+  void narrowShot()
+  {
+    addEnemy(1, 5.5, 0.3);
+    addEnemy(2, 5.5, -0.3);
+  }
+
+  auto decideOnce() -> Phase
+  {
+    session->setAllocatedRobots({1});
+    step();
+    EXPECT_GT(
+      wm->getLargestAttackGoalAngleRangeFromPoint(wm->ball().pos).angle_width, deg2rad(3.0));
+    return session->getPhase();
+  }
+};
+
+TEST_F(ShotTest, ShootsWhenEnemyCannotReachShot)
+{
+  addEnemy(1, 4.0, 1.5);
+  EXPECT_EQ(decideOnce(), Phase::DECIDE);
+}
+
+TEST_F(ShotTest, PassesInsteadOfDoomedShot)
+{
+  narrowShot();
+  EXPECT_EQ(decideOnce(), Phase::COMMITTED);
+}
+
+TEST_F(ShotTest, ShootsDoomedShotWithoutReceiver)
+{
+  narrowShot();
+  msg.robot_info_ours.resize(1);
+  EXPECT_EQ(decideOnce(), Phase::DECIDE);
+}
+
 class FreeKickTest : public AttackSessionTest
 {
 protected:

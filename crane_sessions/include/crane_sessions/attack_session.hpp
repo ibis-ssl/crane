@@ -98,6 +98,8 @@ private:
   auto getPassBlockedReason() const -> std::string;
 
   void decide();
+  /// 打っても敵が先に取るシュートか（相手ハーフのみ）
+  auto isShotDoomed() const -> bool;
   auto findPass() const -> std::optional<PassCandidate>;
   void commit(const PassCandidate & candidate);
   void updateCommitted();

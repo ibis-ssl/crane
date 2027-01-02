@@ -6,6 +6,10 @@
 
 #include <algorithm>
 #include <crane_geometry/geometry_operations.hpp>
+#include <crane_physics/ball_physics_model.hpp>
+#include <crane_physics/pass_interception.hpp>
+#include <crane_physics/robot_motion_profile.hpp>
+#include <crane_robot_skills/goal_kick.hpp>
 #include <crane_sessions/attack_session.hpp>
 #include <crane_sessions/rotation_suitability.hpp>
 #include <crane_utils/package.hpp>
@@ -38,6 +42,12 @@ constexpr double KEEP_SCORE_RATIO = 0.6;
 constexpr double KEEP_TIME_TOLERANCE = 0.3;  // [s]
 
 constexpr double COMMIT_TIMEOUT = 5.0;  // [s]
+
+// シュートより敵が線へ先に着く余裕がこの値を下回れば、打つ前にパスを探す [s]。
+// 対戦ログでは、相手ハーフから打ったこの条件のシュート 209 本（60 試合）は 0 点だった
+constexpr double DOOMED_SHOT_SLACK = -0.1;
+constexpr double SHOT_SPEED = 6.0;  // GoalKick の目標球速 [m/s]
+
 // FreeKicker の回り込み（最大 6 秒）と静止（最大 1 秒）が 1 回分収まる長さ [s]。
 // 蹴り始めた後は時間切れにしないので、キックの 3 秒は含めない
 constexpr double FREE_KICK_TIMEOUT = 8.0;
@@ -474,6 +484,17 @@ void AttackSession::decide()
   const double goal_angle_width =
     world_model->getLargestAttackGoalAngleRangeFromPoint(ball.pos).angle_width;
   if (skills::shouldShoot(goal_angle_width, action_.type)) {
+    if (isShotDoomed() && getPassBlockedReason().empty()) {
+      if (const auto candidate = findPass()) {
+        last_no_pass_reason_.clear();
+        RCLCPP_INFO(
+          rclcpp::get_logger("AttackSession"),
+          "取られるシュートの代わりにパス: robot=%d ゴール可視角=%.1f°", owner_id_,
+          rad2deg(goal_angle_width));
+        commit(*candidate);
+        return;
+      }
+    }
     log_no_pass("SHOOT", goal_angle_width);
     action_ = {.type = skills::AttackActionType::GOAL_KICK};
     return;
@@ -495,6 +516,33 @@ void AttackSession::decide()
       goal_angle_width, world_model->getOurRobot(owner_id_)->getDistance(ball.pos),
       std::abs(world_model->getAttackGoalCenter().x() - ball.pos.x()),
       world_model->fieldSize().x())};
+}
+
+auto AttackSession::isShotDoomed() const -> bool
+{
+  const Point ball_pos = world_model->ball().pos;
+  // 自陣からは、取られるシュートでも前へ運べるので対象にしない
+  if (ball_pos.x() * world_model->getAttackSideSign() <= 0.0) {
+    return false;
+  }
+  // Attacker が実際に蹴る向き
+  const double angle = skills::GoalKick::getBestAngleToShootFromPoint(
+    skills::GOAL_KICK_ANGLE, ball_pos, world_model, visualizer);
+  const Vector2 direction = getNormVec(angle);
+  const double goal_distance_x = world_model->getAttackGoalCenter().x() - ball_pos.x();
+  if (direction.x() * goal_distance_x <= 0.0) {
+    return false;
+  }
+  const Point target = ball_pos + direction * (goal_distance_x / direction.x());
+  const StraightPassFlight flight{
+    SHOT_SPEED, world_model->ball().getPhysicsModel()->getDeceleration()};
+  const auto & motion = motion_profiles::ENEMY_INTERCEPT;
+  return std::ranges::any_of(
+    world_model->theirs().robotsWhere().available().get(), [&](const auto & enemy) {
+      return straightPassInterceptionSlack(
+               ball_pos, target, flight, enemy->pose.pos, enemy->vel.linear,
+               motion.max_acceleration, motion.max_velocity) < DOOMED_SHOT_SLACK;
+    });
 }
 
 auto AttackSession::findPass() const -> std::optional<PassCandidate>
