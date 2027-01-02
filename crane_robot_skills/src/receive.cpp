@@ -47,6 +47,16 @@ Status Receive::update()
   }
 
   command->addPlanningFactor("Receive::approach", plan->reachable ? "REACHABLE" : "LATE");
+  // 測定用: 球が近いときの状態（develop には入れない）
+  if (robot()->getDistance(ball.pos) < 0.3) {
+    RCLCPP_INFO(
+      rclcpp::get_logger("RB"),
+      "RB robot=%d redirect=%d reach=%d theta=%.1f target_theta=%.1f pos=%.3f,%.3f "
+      "target=%.3f,%.3f ball=%.3f,%.3f slack=%.2f",
+      static_cast<int>(robot()->id), redirect, plan->reachable, rad2deg(robot()->pose.theta),
+      rad2deg(plan->target_theta), robot()->pose.pos.x(), robot()->pose.pos.y(), plan->target.x(),
+      plan->target.y(), ball.pos.x(), ball.pos.y(), plan->slack());
+  }
   std::ostringstream label;
   label << std::fixed << std::setprecision(2) << plan->slack() << "s";
   visualizer->doubleCircle(plan->contact, 0.06, 0.09, "#ffffff", "#222", 8);

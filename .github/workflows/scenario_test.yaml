@@ -234,6 +234,7 @@ jobs:
 
       - name: Run pytest
         id: pytest
+        timeout-minutes: 30
         env:
           SSL_LOG_RECORDER_FEEDBACK_ENABLED: "false"
           BENCH_SHARD: ${{ matrix.env.SHARD }}

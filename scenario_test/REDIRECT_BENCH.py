@@ -20,7 +20,7 @@ CASES = [
 ]
 
 
-def trial(field: Field, log, angle, side, robot_id, speed, offset):
+def trial(field: Field, angle, side, robot_id, speed, offset):
     comm = field.comm
     comm.change_referee_command("STOP", 1.0)
     field.send_empty_world()
@@ -84,18 +84,8 @@ def trial(field: Field, log, angle, side, robot_id, speed, offset):
                 )
             )
         out["rel"] = rel
-        time.sleep(0.2)
-        wall = samples[m][6]
-        out["log"] = [
-            (
-                kind,
-                round(q["t"] - wall, 2),
-                {a: b for a, b in q.items() if a not in ("t", "kind", "robot")},
-            )
-            for kind in ("factors", "kick_command")
-            for q in log.between(kind, wall - 1.2, wall + 0.3)
-            if q.get("robot", robot_id) == robot_id
-        ][-14:]
+        # crane のログ（RB 行）と突き合わせる時刻
+        out["wall"] = round(samples[m][6], 3)
     # 最初に触れた後、機体から 0.25〜1.2 m 離れる間の球の向きと速さ
     i = next(
         (
@@ -129,7 +119,7 @@ def trial(field: Field, log, angle, side, robot_id, speed, offset):
     return out
 
 
-def test_redirect(field: Field, pass_plan_log):
+def test_redirect(field: Field):
     field.comm.change_referee_command("HALT", 0.1)
     field.send_empty_world()
     time.sleep(3.0)
@@ -142,7 +132,7 @@ def test_redirect(field: Field, pass_plan_log):
                 field.send_empty_world()
                 time.sleep(3.0)
             try:
-                result = trial(field, pass_plan_log, *case, offset)
+                result = trial(field, *case, offset)
             except AssertionError as e:
                 result = {"case": case, "kicked": False, "why": str(e)[:80]}
             result["repeat"] = repeat
