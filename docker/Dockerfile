@@ -70,6 +70,55 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         --from-paths crane ${CRANE_DEPS_WS}/src \
         --ignore-src
 
+# 開発用コンテナ（scripts/dev-container.sh）。ソースは含めず、ワークスペースを bind mount して使う。
+FROM system-deps AS dev
+
+ARG CWM_REVISION=0655d362d09239598470dd404520536a342e573c
+
+# cwm ws build は python3-colcon-override-check の --allow-overriding を使う。
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && \
+    apt-get install -y --no-install-recommends gdb python3-colcon-override-check python3-venv
+
+# ROS が使う Python パッケージを上書きしないよう、cwm は専用の venv に入れる。
+RUN python3 -m venv /opt/cwm && \
+    /opt/cwm/bin/pip install --no-cache-dir \
+        "git+https://github.com/HansRobo/colcon-worktree-manager.git@${CWM_REVISION}" && \
+    ln -s /opt/cwm/bin/cwm /usr/local/bin/cwm
+
+# 引数なしの colcon でも CI と同じ構成にする。並列数は 4 パッケージ × 6 ジョブまで。
+COPY <<'EOT' /etc/crane-dev/colcon-defaults.yaml
+build:
+  base-paths: [src]
+  symlink-install: true
+  parallel-workers: 4
+  cmake-args:
+    - -DCMAKE_BUILD_TYPE=Release
+    - -DBUILD_TESTING=ON
+    - -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+    - -DCMAKE_C_COMPILER_LAUNCHER=ccache
+    - -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+test:
+  base-paths: [src]
+  parallel-workers: 4
+EOT
+
+ENV COLCON_DEFAULTS_FILE=/etc/crane-dev/colcon-defaults.yaml \
+    MAKEFLAGS=-j6 \
+    CCACHE_MAXSIZE=5G \
+    CCACHE_NOHASHDIR=1 \
+    CCACHE_COMPILERCHECK=content
+
+# docker exec は ENTRYPOINT を通らないので、ROS の環境はここで読む（/opt/crane_deps は jazzy まで連鎖する）。
+COPY --chmod=755 <<'EOT' /usr/local/bin/crane-dev-entry
+#!/bin/bash
+[[ -n ${CRANE_DEV_PID_FILE:-} ]] && echo "$$" >"$CRANE_DEV_PID_FILE"
+unset CRANE_DEV_PID_FILE
+source /opt/crane_deps/setup.bash
+exec "$@"
+EOT
+
 FROM system-deps AS build
 
 ARG ROS_DISTRO
