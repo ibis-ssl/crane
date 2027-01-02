@@ -33,6 +33,7 @@ PROGRESS_EVENTS = {
 EVENT_NAMES = {
     "BOT_KICKED_BALL_TOO_FAST": "球速超過",
     "BOT_CRASH_UNIQUE": "衝突",
+    "BOT_CRASH_DRAWN": "衝突（両成敗）",
     "BALL_LEFT_FIELD_TOUCH_LINE": "タッチラインから出した",
     "BALL_LEFT_FIELD_GOAL_LINE": "ゴールラインから出した",
     "PLACEMENT_FAILED": "ボール配置の失敗",
