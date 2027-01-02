@@ -231,6 +231,13 @@ class MatchController:
             pass
         return None
 
+    def _extract_event_teams(self, ev, ev_type: str) -> list[str]:
+        """ゲームイベントを数えるチーム。両成敗の衝突は by_team がないので両方"""
+        if ev_type == "BOT_CRASH_DRAWN":
+            return ["YELLOW", "BLUE"]
+        team = self._extract_event_team(ev)
+        return [team] if team else []
+
     def wait_for_gc_ready(self, timeout: int = 60) -> bool:
         """GCのWebSocket接続が利用可能になるまでポーリング"""
         print(f"Game Controllerの起動を待機中（最大{timeout}秒）...")
@@ -575,8 +582,9 @@ class MatchController:
                             new_event_types.append(ev_type)
 
                             # ファウルイベントのチームと種別を記録
-                            team_str = self._extract_event_team(ev)
-                            if team_str and self.start_time:
+                            for team_str in self._extract_event_teams(ev, ev_type):
+                                if not self.start_time:
+                                    break
                                 t = time.time() - self.start_time
                                 self.foul_event_log.append((t, team_str, ev_type))
                                 counts = self.foul_event_counts.setdefault(team_str, {})
