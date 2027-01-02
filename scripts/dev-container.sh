@@ -109,9 +109,15 @@ run_in_container() {
         status=0
         wait "$child" || status=$?
         [[ -n $signal ]] || break
-        docker exec "$CONTAINER" bash -c 'kill -s "$1" -- "-$(cat "$2")"' _ "$signal" "$pid_file" || true
+        local pending=$signal
         signal=""
+        # 起動直後は PID がまだ書かれていないことがあるので、書かれるまで待ってから伝える。
+        kill -0 "$child" 2>/dev/null &&
+            docker exec "$CONTAINER" bash -c \
+                'for _ in {1..50}; do [[ -s $2 ]] && break; sleep 0.1; done; kill -s "$1" -- "-$(<"$2")"' \
+                _ "$pending" "$pid_file" || true
     done
+    docker exec "$CONTAINER" rm -f "$pid_file" || true
     return "$status"
 }
 
